@@ -27,12 +27,12 @@ Study PDFs, Word documents, Markdown, audio recordings, Microsoft Learn courses,
   - Presented in a **Full-Screen Illuminated Visual Stage** with voice-reactive glow while the professor narrates each visual point.
 - **Immersive Full-Screen Course Experience**
   - Automatic full-screen focus mode when starting a lesson, complete **Detailed Course Table of Contents (Sommaire)** with clickable steps, spoken roadmap enumeration at course launch, animated **Top Full-Screen Progress Bar with live ETA**, `Next step` control, and **Integrated In-App YouTube Player**.
-  - Animated professor video avatar with voice-synced playback and selectable themes (`OriginKit Academy`, `Emerald Studio`, `Night OLED`, `Midnight`, `Day / Warm Paper`).
+  - **Bilingual Animated Professor Avatars (`Aria` & `Léo`)** at 60 FPS with real-time voice lip-sync, eye gaze following the lesson, natural blinking & gestures, plus selectable themes (`OriginKit Academy`, `Emerald Studio`, `Night OLED`, `Midnight`, `Day / Warm Paper`) and animated backdrops (`✦ Wire Terrain 4`, `✦ ASCII Rain`, `✦ Lattice Flight`, `✦ Particle Drift`).
 - **Built-In Free Training Platforms & Profile Badge Sync**
   - **Microsoft Learn** full catalog + public profile & shared Transcript sync (badges, trophies, XP, certifications, completed modules).
   - **Google Training** (24 official free Google Cloud, AI/ML & Web.dev courses) + public profile sync (**Google Cloud Skills Boost**, **Google Developer Profile `g.dev`**, **Credly**).
   - **Amazon AWS Training** (15 official free AWS guides in French & English — Cloud Practitioner, Well-Architected, EC2, S3, IAM, VPC, Lambda, API Gateway, RDS, DynamoDB, EKS, Bedrock GenAI, SageMaker, CloudFormation & CloudWatch) + **Credly / AWS Skill Builder** badge sync.
-  - **CompTIA Training** (12 complete structured free certification courses aligned to official exam objectives — **Tech+/ITF+, A+ Core 1 & 2, Network+, Security+ SY0-701, Cloud+, Linux+, CySA+, PenTest+, SecurityX/CASP+, Server+, Data+ & Project+**) + free YouTube video courses & **Credly** badge sync.
+  - **CompTIA Training** (13 complete structured free certification courses aligned to official exam objectives — **Tech+/ITF+, A+ Core 1 & 2, Network+, Security+ SY0-701, Cloud+, Linux+, CySA+, PenTest+, SecurityX/CASP+, Server+, Data+ & Project+**) + free YouTube video courses & **Credly** badge sync.
   - **Open Courses** (Python, MDN, Kubernetes, Git), **NovaSavo** (courses + certificates sync), **ServiceNow**, and **Udemy** (official transcript / `.srt` / `.vtt` / slides importer).
 - **Active Recall Study Tools**
   - Auto-generated chapter quizzes & exams (answer keys stay server-side in SQLite until submission), spaced-repetition flashcards (SM-2 style scheduling + PDF figure occlusion), structured summaries, interactive mind maps, personal notes, and study audio podcasts.
@@ -124,8 +124,10 @@ chmod +x install.sh start.sh
    - Choose **Local (Piper / Windows SAPI)** for completely offline speech.
 3. **AI Provider**:
    - Use **Local (Ollama)** offline, or paste a free **Google Gemini API key** (from [aistudio.google.com](https://aistudio.google.com/)) or **Groq API key** to enable fast online tutoring, **Gemini Studio contextual AI images**, and **Gemini Live** voice conversations.
-4. **Profile & Badges Sync (Optional)**:
-   - Open **Microsoft Learn** or **Google Training** and expand **My Profile & Badges** to connect your public Microsoft Learn profile / shared Transcript URL, Google Cloud Skills Boost public profile, `g.dev`, or Credly profile.
+4. **ServiceNow REST API (`x-sn-apikey`) & Other API Keys**:
+   - Follow the complete step-by-step guide in **[`INSTALL.md` §5](./INSTALL.md#5-post-install-setup--acquiring-api-keys-voices--platform-connectors)** (or **[`GUIDE_INSTALLATION_ET_COMPILATION.md` §5](./GUIDE_INSTALLATION_ET_COMPILATION.md#5-configuration-initiale--acqu%C3%A9rir-vos-cl%C3%A9s-api-voix-et-connecteurs)** in French) for acquiring **Gemini**, **Groq**, **OpenAI**, **ElevenLabs**, and **ServiceNow PDI (`x-sn-apikey` Inbound Auth Profile → REST API Key → REST API Access Policies)** credentials.
+5. **Profile & Badges Sync (Optional)**:
+   - Open **Microsoft Learn**, **Google Training**, **AWS**, or **CompTIA** and expand **My Profile & Badges** to connect your public Microsoft Learn profile / shared Transcript URL, Google Cloud Skills Boost public profile, `g.dev`, or Credly profile.
 
 ---
 

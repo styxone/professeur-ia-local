@@ -140,16 +140,72 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 -Semantic
 
 ---
 
-## 5. Configuration initiale après installation
+## 5. Configuration initiale — Acquérir vos clés API, voix et connecteurs
 
-1. Cliquer sur le bouton **`⚙️ Paramètres et données`** dans le panneau de gauche (fenêtre modale centrale).
-2. **Voix (100 % gratuit par défaut)** :
-   - **Microsoft Edge Neural TTS** fonctionne immédiatement sans clé API (`Vivienne`, `Rémy`, `Denise`, `Henri`, `Sylvie CA`, `Antoine CA`, `Emma`, `Andrew`).
-   - En mode hors ligne strict, sélectionner **Piper** (`Siwis` / `Tom`) ou la voix système Windows.
-3. **Moteur IA** :
-   - **Local (Ollama)** : fonctionne sans Internet une fois le modèle téléchargé.
-   - **Gemini (recommandé pour vitesse + images contextuelles IA Studio + Gemini Live)** : coller la clé API Gemini gratuite (`aistudio.google.com`) dans la fenêtre Paramètres → cliquer sur **Appliquer**.
-   - **OpenAI / ElevenLabs (optionnels)** : uniquement si vous souhaitez ajouter leurs voix payantes ou la génération photo OpenAI.
+Toutes vos clés API et identifiants externes sont chiffrés localement par utilisateur Windows via **Windows DPAPI** (`%LOCALAPPDATA%\ProfesseurIA\credentials\*.dpapi`) et ne sont **jamais** stockés en clair dans le dépôt. Sous macOS / Linux, vous pouvez également exporter `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY` ou `ELEVENLABS_API_KEY` avant de lancer `./start.sh`.
+
+### 5.1 Voix (100 % gratuites par défaut, sans clé API)
+1. Cliquer sur **`⚙️ Paramètres et données`** dans le panneau de gauche.
+2. **Microsoft Edge Neural TTS** fonctionne immédiatement sans clé API (`Vivienne`, `Rémy`, `Denise`, `Henri`, `Sylvie CA`, `Antoine CA`, `Emma`, `Andrew`).
+3. En mode hors ligne strict, sélectionner **Piper** (`Siwis` / `Tom`) ou la voix système Windows.
+
+### 5.2 Obtenir vos clés API IA (optionnelles si vous utilisez Ollama en local)
+Ouvrez **`⚙️ Paramètres et données` → IA en ligne**, collez votre clé, puis cliquez sur **Appliquer** :
+
+- **Google Gemini *(Recommandé — offre gratuite, débloque le tuteur rapide, les images contextuelles IA Studio et Gemini Live)*** :
+  1. Rendez-vous sur [aistudio.google.com/apikey](https://aistudio.google.com/apikey) avec votre compte Google.
+  2. Cliquez sur **Create API key**, sélectionnez ou créez un projet, puis copiez la clé (`AIza…`).
+  3. Collez-la dans le champ **Clé API Gemini** → **Appliquer**.
+- **Groq *(Gratuit — alternative ultra-rapide Llama / Mixtral)*** :
+  1. Connectez-vous sur [console.groq.com/keys](https://console.groq.com/keys).
+  2. Cliquez sur **Create API Key**, nommez-la (ex. `ProfesseurIA`) et copiez la clé (`gsk_…`).
+  3. Sélectionnez **Groq** dans *IA en ligne*, collez la clé → **Appliquer**.
+- **OpenAI TTS / Images *(Optionnel payant)*** :
+  1. Allez sur [platform.openai.com/api-keys](https://platform.openai.com/api-keys) → **Create new secret key** (`sk-…`).
+  2. Dans *Moteur de lecture (voix)*, choisissez **OpenAI TTS** → collez la clé → **Appliquer**.
+- **ElevenLabs TTS *(Optionnel)*** :
+  1. Allez sur [elevenlabs.io](https://elevenlabs.io/) → icône **Profil → API Keys → Create API Key** (`sk_…`).
+  2. Dans *Moteur de lecture (voix)*, choisissez **ElevenLabs TTS** → collez la clé → **Appliquer**.
+
+### 5.3 Connexion ServiceNow & Clé API (`x-sn-apikey`) — Procédure complète pas à pas
+
+Les versions récentes de ServiceNow (notamment les instances personnelles développeur **PDI** sous **Brazil / Yokohama / Zurich**) restreignent par défaut l’authentification Basic Auth. La méthode recommandée consiste à générer une **Clé API ServiceNow (`x-sn-apikey`)**, qui contourne totalement ce blocage.
+
+#### Prérequis : disposer d’une instance PDI gratuite
+1. Créez un compte gratuit sur [developer.servicenow.com](https://developer.servicenow.com/) et demandez une **Personal Developer Instance** (`devXXXXXX.service-now.com`).
+2. Assurez-vous que l’instance est bien réveillée (cliquez sur **Start Building** si elle est en veille).
+
+#### Méthode A — Clé API ServiceNow (`x-sn-apikey`) *(Recommandée)*
+Dans votre instance ServiceNow, ouvrez le menu **All** (en haut à gauche) et suivez ces 3 étapes exactes :
+
+1. **Créer le profil d’en-tête (`Inbound Authentication Profile`)** :
+   - Tapez **`Inbound Authentication Profile`** → cliquez sur **New** → sélectionnez **`Create API Key authentication profiles`**.
+   - **Name** : `ProfesseurIA Key`
+   - **Auth Parameter** : choisissez **`x-sn-apikey - Auth Header`** → cliquez sur **Submit**.
+2. **Générer la Clé API (`REST API Key`)** :
+   - Tapez **`REST API Key`** → cliquez sur **New**.
+   - **Name** : `ProfesseurIA` · **User** : `admin` (ou un utilisateur API dédié ayant accès en lecture à la Knowledge Base).
+   - **Faites clic droit sur la barre d’en-tête grise → Save** *(important pour rester sur la fiche et afficher le token)*.
+   - Cliquez sur l’**icône cadenas** dans le champ **Token** et **copiez la clé générée**.
+3. **Lier le profil à la Table API (`REST API Access Policies`)** :
+   - Tapez **`REST API Access Policies`** → cliquez sur **New**.
+   - **Name** : `ProfesseurIA Table` · **REST API** : **`Table API`** · cochez **Apply to all tables**.
+   - Ajoutez **`ProfesseurIA Key`** dans le champ **Inbound Authentication Profiles** → cliquez sur **Submit**.
+
+**Connexion dans Professeur IA** :
+- Ouvrez l’onglet **ServiceNow** → saisissez votre instance (`devXXXXXX.service-now.com`) → choisissez **`Clé API ServiceNow (x-sn-apikey)`** → collez le token copié à l’étape 2 → cliquez sur **Tester et connecter**.
+
+#### Méthode B — Basic Auth (`admin` + mot de passe) *(Alternative)*
+1. Sur une PDI neuve, cliquez d’abord sur **Start Building** sur [developer.servicenow.com](https://developer.servicenow.com/) pour activer le mot de passe `admin` (*Manage instance password*).
+2. En cas d’erreur `401` / `403` liée à la restriction Basic Auth :
+   - Ouvrez `sys_user.list` → sélectionnez l’utilisateur (`admin` ou votre utilisateur API) → onglet **Roles** → ajoutez le rôle **`snc_basic_auth_api_access`** → **Save** ; **ou**
+   - Cliquez sur votre **avatar en haut à droite → Elevate Role → cochez `security_admin` → Update**, puis passez la propriété système `glide.authenticate.basic_auth.restriction.enforce` à `false`.
+   - *(Attention à ne pas mélanger le mot de passe `admin` du portail développeur avec celui d’un autre compte utilisateur dédié.)*
+
+### 5.4 Synchronisation des profils, badges et plateformes (optionnel)
+- **Microsoft Learn** : ouvrez *Microsoft Learn* → *Mon profil & Mes badges* → collez votre URL publique (`https://learn.microsoft.com/fr-fr/users/<pseudo>`) et éventuellement votre lien de relevé partagé (*Transcript*).
+- **Formation Google / AWS / CompTIA** : collez votre URL publique **Google Cloud Skills Boost** (`cloudskillsboost.google/public_profiles/...`), **Google Developer (`g.dev/...`)** ou **Credly (`credly.com/users/...`)** pour suivre automatiquement vos badges obtenus.
+- **NovaSavo** : connectez votre compte gratuit dans l’onglet **NovaSavo** (e-mail + mot de passe chiffrés localement par DPAPI) pour synchroniser vos cours et certificats.
 
 ---
 

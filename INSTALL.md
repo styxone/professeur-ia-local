@@ -174,19 +174,73 @@ Then open **`http://127.0.0.1:8000`** in your browser.
 
 ---
 
-## 5. Post-Install Setup (Voices, AI Providers & Profile Badges)
+## 5. Post-Install Setup — Acquiring API Keys, Voices & Platform Connectors
 
+All API keys and connector credentials are encrypted locally per Windows user via **Windows DPAPI** (`%LOCALAPPDATA%\ProfesseurIA\credentials\*.dpapi`) — never saved in plaintext inside the project folder. On macOS/Linux, you can also export `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`, or `ELEVENLABS_API_KEY` as environment variables before launching `./start.sh`.
+
+### 5.1 Voices (No API Key Required by Default)
 1. Click **`⚙️ Settings and data`** (`Paramètres et données`) in the bottom-left sidebar.
-2. **Voices**:
-   - **Microsoft Edge Neural TTS** is ready immediately (free, unlimited, no API key).
-   - Switch to **Piper** or **Local SAPI** for 100% offline audio.
-3. **AI Providers**:
-   - **Ollama (Local)**: select any locally pulled Ollama model from the dropdown.
-   - **Google Gemini (Recommended Free Tier)**: obtain a free key at [aistudio.google.com](https://aistudio.google.com/), paste it in the Gemini key field, and click **Apply**. This unlocks fast Gemini chat, **Gemini Studio contextual AI images**, and **Gemini Live**.
-   - **Groq / OpenAI / ElevenLabs**: optional; enter keys in the same modal if desired. All keys are stored encrypted with Windows DPAPI outside the project directory.
-4. **Course Profile & Badges Sync**:
-   - **Microsoft Learn**: open *Microsoft Learn* → *My Profile & Badges* → paste your public profile URL (`https://learn.microsoft.com/en-us/users/<username>`) and optional shared Transcript URL.
-   - **Google Training**: open *Google Training* → *My Profile & Badges* → paste your public **Google Cloud Skills Boost** (`cloudskillsboost.google/public_profiles/...`), **Google Developer Profile** (`g.dev/...`), or **Credly** (`credly.com/users/...`) URL.
+2. **Microsoft Edge Neural TTS** works immediately (**100% free, unlimited, no API key**).
+3. Switch to **Piper** (`Siwis` / `Tom`) or **Local SAPI** for 100% offline narration.
+
+### 5.2 AI Study Engine Keys (Optional — Skip if Using Local Ollama Only)
+Open **`⚙️ Settings and data` → Online AI** (`IA en ligne`), paste your key, and click **Apply** (`Appliquer`):
+
+- **Google Gemini *(Recommended Free Tier — unlocks fast tutoring, Gemini Studio contextual AI images & Gemini Live)***:
+  1. Sign in at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+  2. Click **Create API key** → choose or create a Google Cloud project → copy the key (`AIza…`).
+  3. Paste it into **Gemini API key** in Settings → **Apply**.
+- **Groq *(Free Tier — ultra-fast Llama/Mixtral fallback)***:
+  1. Sign in at [console.groq.com/keys](https://console.groq.com/keys).
+  2. Click **Create API Key**, name it (e.g., `ProfesseurIA`), and copy the key (`gsk_…`).
+  3. Select **Groq** in Online AI → paste into **Groq API key** → **Apply**.
+- **OpenAI TTS / Image *(Optional Paid)***:
+  1. Go to [platform.openai.com/api-keys](https://platform.openai.com/api-keys) → **Create new secret key** (`sk-…`).
+  2. Select **OpenAI TTS** under Read-aloud engine → paste the key → **Apply**.
+- **ElevenLabs TTS *(Optional Paid/Freemium)***:
+  1. Go to [elevenlabs.io](https://elevenlabs.io/) → click your **Profile icon → API Keys → Create API Key** (`sk_…`).
+  2. Select **ElevenLabs TTS** under Read-aloud engine → paste the key → **Apply**.
+
+### 5.3 ServiceNow Connection & API Key (`x-sn-apikey`) — Exact Step-by-Step Guide
+
+Recent ServiceNow releases (including Personal Developer Instances — PDIs — on **Brazil / Yokohama / Zurich**) restrict legacy Basic Authentication by default. Using a **ServiceNow REST API Key (`x-sn-apikey`)** bypasses Basic Auth restrictions cleanly.
+
+#### Prerequisite: Free Personal Developer Instance (PDI)
+1. Create or sign in to a free developer account at [developer.servicenow.com](https://developer.servicenow.com/).
+2. Request an instance (`devXXXXXX.service-now.com`) and make sure it is awake (click **Start Building** if it is hibernating).
+
+#### Method A — ServiceNow API Key (`x-sn-apikey`) *(Recommended)*
+Inside your ServiceNow instance, open the top-left **All** navigator menu and complete these 3 steps:
+
+1. **Create an Inbound Authentication Profile**:
+   - Search **`Inbound Authentication Profile`** → click **New** → choose **`Create API Key authentication profiles`**.
+   - **Name**: `ProfesseurIA Key`
+   - **Auth Parameter**: select **`x-sn-apikey - Auth Header`** → click **Submit**.
+2. **Generate the REST API Key (Token)**:
+   - Search **`REST API Key`** → click **New**.
+   - **Name**: `ProfesseurIA` · **User**: `admin` (or a dedicated API user with KB read access).
+   - **Right-click the grey header bar → Save** (important: do not just click Submit before copying!).
+   - Click the **lock icon** next to the **Token** field and **copy the generated API key**.
+3. **Link the Key Profile to the Table API**:
+   - Search **`REST API Access Policies`** → click **New**.
+   - **Name**: `ProfesseurIA Table` · **REST API**: **`Table API`** · check **Apply to all tables**.
+   - In **Inbound Authentication Profiles**, add **`ProfesseurIA Key`** → click **Submit**.
+
+**Connect inside Professeur IA**:
+- Open the **ServiceNow** tab → enter your instance (`devXXXXXX.service-now.com`) → set Authentication to **`ServiceNow API Key (x-sn-apikey)`** → paste the Token from Step 2 → click **Test & Save connection**.
+
+#### Method B — Basic Authentication (`admin` + Password) *(Alternative)*
+1. On a brand-new PDI, click **Start Building** on [developer.servicenow.com](https://developer.servicenow.com/) first so your admin password (found under **Manage instance password**) is activated.
+2. If ServiceNow returns HTTP `401`/`403` due to Basic Auth restriction:
+   - Open `sys_user.list` → open your user (`admin` or dedicated user) → **Roles** tab → add **`snc_basic_auth_api_access`** → **Save**; **or**
+   - Click your **avatar (top-right) → Elevate Role → check `security_admin` → Update**, then set system property `glide.authenticate.basic_auth.restriction.enforce` to `false`.
+   - *(Note: never mix the Developer Portal `admin` password with a separate custom user account's password.)*
+
+### 5.4 Course Profile & Badges Sync (Optional, Read-Only)
+- **Microsoft Learn**: open *Microsoft Learn* → *My Profile & Badges* → paste your public profile URL (`https://learn.microsoft.com/en-us/users/<username>`) and optional shared Transcript URL.
+- **Google Training**: open *Google Training* → *My Profile & Badges* → paste your public **Google Cloud Skills Boost** (`cloudskillsboost.google/public_profiles/...`), **Google Developer Profile** (`g.dev/...`), or **Credly** (`credly.com/users/...`) URL.
+- **AWS & CompTIA**: connect your public **Credly** (`credly.com/users/...`) profile URL inside the **AWS** or **CompTIA** tab to display your earned certifications & badges.
+- **NovaSavo**: sign in inside the **NovaSavo** tab with your free NovaSavo account email and password (stored encrypted with DPAPI) to sync your courses and certificates.
 
 ---
 
