@@ -4984,11 +4984,12 @@ function ensureOpenLevelOptions() {
 }
 
 function setLearnPlatform(platform, {reload = true} = {}) {
-  const valid = ["microsoft", "google", "open", "all-open"].includes(platform) ? platform : "microsoft";
+  const valid = ["microsoft", "google", "aws", "open", "all-open"].includes(platform) ? platform : "microsoft";
   const changed = learnCatalog.platform !== valid;
   learnCatalog.platform = valid;
   learnCatalog.pathUid = "";
   const isMs = valid === "microsoft";
+  const isAws = valid === "aws";
 
   document.querySelectorAll("#learnPlatformTabs [data-learn-platform]").forEach(btn => {
     const active = btn.dataset.learnPlatform === valid;
@@ -5000,15 +5001,17 @@ function setLearnPlatform(platform, {reload = true} = {}) {
   if (titleEl) {
     if (valid === "microsoft") titleEl.textContent = t("Formation Microsoft Learn (100 % gratuit)", "Microsoft Learn Training (Free)");
     else if (valid === "google") titleEl.textContent = t("Formation Google (100 % gratuit)", "Google Training (100% Free)");
+    else if (valid === "aws") titleEl.textContent = t("Formation Amazon AWS (100 % gratuit)", "Amazon AWS Training (100% Free)");
     else if (valid === "open") titleEl.textContent = t("Formations Open Source · Python, MDN, Kubernetes & Git", "Open Source Courses · Python, MDN, Kubernetes & Git");
-    else titleEl.textContent = t("Formations Google & Open Source (100 % gratuit)", "Google & Open Source Courses (100% Free)");
+    else titleEl.textContent = t("Formations Google, AWS & Open Source (100 % gratuit)", "Google, AWS & Open Source Courses (100% Free)");
   }
 
   if (byId("msLearnRefresh")) byId("msLearnRefresh").hidden = !isMs;
   if (byId("msLearnProductWrap")) byId("msLearnProductWrap").hidden = !isMs;
   if (byId("msLearnRoleWrap")) byId("msLearnRoleWrap").hidden = !isMs;
   if (byId("msLearnChips")) byId("msLearnChips").hidden = !isMs;
-  if (byId("openLearnChips")) byId("openLearnChips").hidden = isMs;
+  if (byId("awsLearnChips")) byId("awsLearnChips").hidden = !isAws;
+  if (byId("openLearnChips")) byId("openLearnChips").hidden = isMs || isAws;
   if (!isMs) ensureOpenLevelOptions();
 
   if (changed) {
@@ -5021,11 +5024,14 @@ function setLearnPlatform(platform, {reload = true} = {}) {
     }
     document.querySelectorAll("#msLearnChips .ms-chip").forEach((c, i) => c.classList.toggle("is-active", i === 0));
     document.querySelectorAll("#openLearnChips .ms-chip").forEach((c, i) => c.classList.toggle("is-active", i === 0));
+    document.querySelectorAll("#awsLearnChips .ms-chip").forEach((c, i) => c.classList.toggle("is-active", i === 0));
   }
   const navGoogle = byId("navGoogleLearn");
-  if (navGoogle && !byId("msLearn").hidden) {
-    navGoogle.setAttribute("aria-pressed", String(valid === "google"));
-    document.querySelector('[data-panel="msLearn"]')?.setAttribute("aria-pressed", String(valid !== "google"));
+  const navAws = byId("navAwsLearn");
+  if (!byId("msLearn").hidden) {
+    if (navGoogle) navGoogle.setAttribute("aria-pressed", String(valid === "google"));
+    if (navAws) navAws.setAttribute("aria-pressed", String(valid === "aws"));
+    document.querySelector('[data-panel="msLearn"]')?.setAttribute("aria-pressed", String(valid !== "google" && valid !== "aws"));
   }
   if (reload) void loadLearnCatalog({page: 1});
   renderExternalProfileBox();
@@ -5057,8 +5063,8 @@ function renderExternalProfileBox() {
   const box = byId("learnProfileSyncBox");
   if (!box) return;
   const isMs = learnCatalog.platform === "microsoft";
-  const isGoogle = learnCatalog.platform === "google" || learnCatalog.platform === "all-open";
-  box.hidden = !isMs && !isGoogle;
+  const isGoogleOrAws = ["google", "aws", "all-open"].includes(learnCatalog.platform);
+  box.hidden = !isMs && !isGoogleOrAws;
   if (box.hidden) return;
 
   const msForm = byId("msProfileSyncForm");
@@ -5073,7 +5079,9 @@ function renderExternalProfileBox() {
   if (sumTxt) {
     sumTxt.textContent = isMs
       ? t("🏅 Mon profil & Mes badges Microsoft Learn", "🏅 My Microsoft Learn Profile & Badges")
-      : t("🏅 Mon profil & Mes badges Google", "🏅 My Google Profile & Badges");
+      : (learnCatalog.platform === "aws"
+        ? t("🏅 Mon profil & Mes badges AWS (Credly / Skill Builder)", "🏅 My AWS Profile & Badges (Credly / Skill Builder)")
+        : t("🏅 Mon profil & Mes badges Google / Credly", "🏅 My Google / Credly Profile & Badges"));
   }
   if (pill) {
     if (active?.connected) {
@@ -5529,7 +5537,9 @@ function renderLearnCatalog(payload) {
       ? t("🏅 Valider sur Microsoft Learn ↗", "🏅 Validate on Microsoft Learn ↗")
       : (item.provider === "google"
         ? t("🏅 Valider sur Google ↗", "🏅 Validate on Google ↗")
-        : (item.provider_name || "Microsoft Learn") + " ↗");
+        : (item.provider === "aws"
+          ? t("🏅 Guide officiel AWS ↗", "🏅 Official AWS Guide ↗")
+          : (item.provider_name || "Microsoft Learn") + " ↗"));
     const ext = node("a", extLabel, "ms-card-link");
     ext.href = item.url;
     ext.target = "_blank";
@@ -5632,6 +5642,18 @@ byId("openGoogleLearn")?.addEventListener("click", () => {
 });
 byId("navGoogleLearn")?.addEventListener("click", () => {
   setLearnPlatform("google", {reload: false});
+  learnCatalog.stale = true;
+  showPanel("msLearn");
+});
+byId("openAwsLearn")?.addEventListener("click", () => {
+  if (document.querySelector("main")?.classList.contains("right-collapsed")) byId("toggleRightPanel")?.click();
+  setLearnPlatform("aws", {reload: false});
+  learnCatalog.stale = true;
+  showPanel("msLearn");
+  document.querySelector(".classroom")?.scrollIntoView({behavior: "smooth", block: "start"});
+});
+byId("navAwsLearn")?.addEventListener("click", () => {
+  setLearnPlatform("aws", {reload: false});
   learnCatalog.stale = true;
   showPanel("msLearn");
 });
@@ -6102,6 +6124,13 @@ document.querySelectorAll("#openLearnChips [data-open-topic]").forEach(chip => {
   chip.addEventListener("click", () => {
     document.querySelectorAll("#openLearnChips .ms-chip").forEach(c => c.classList.toggle("is-active", c === chip));
     byId("msLearnQuery").value = chip.dataset.openTopic || "";
+    void loadLearnCatalog({page: 1});
+  });
+});
+document.querySelectorAll("#awsLearnChips [data-aws-topic]").forEach(chip => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll("#awsLearnChips .ms-chip").forEach(c => c.classList.toggle("is-active", c === chip));
+    byId("msLearnQuery").value = chip.dataset.awsTopic || "";
     void loadLearnCatalog({page: 1});
   });
 });

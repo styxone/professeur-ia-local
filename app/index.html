@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=originkit-v23">
-  <script src="/assets/particle-drift.js?v=originkit-v23" defer></script>
-  <script src="/assets/study.js?v=originkit-v23" defer></script>
+  <link rel="stylesheet" href="/assets/study.css?v=originkit-v24">
+  <script src="/assets/particle-drift.js?v=originkit-v24" defer></script>
+  <script src="/assets/study.js?v=originkit-v24" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -96,6 +96,10 @@
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#orbit"></use></svg>
           <span data-en="Google">Google</span>
         </button>
+        <button id="openAwsLearn" type="button" class="ms-learn-shortcut aws-learn-shortcut" title="Formation Amazon AWS (gratuit)">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#cloud"></use></svg>
+          <span data-en="AWS">AWS</span>
+        </button>
         <button id="openUdemyLearn" type="button" class="ms-learn-shortcut udemy-learn-shortcut" title="Mes cours Udemy">
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#notebook"></use></svg>
           <span data-en="Udemy">Udemy</span>
@@ -110,7 +114,7 @@
         </button>
       </div>
       <form id="linkForm">
-        <label for="link" data-en="Course link (Microsoft, Google, NovaSavo, Python…)">Lien d’un cours (Microsoft, Google, NovaSavo, Python…)</label>
+        <label for="link" data-en="Course link (Microsoft, Google, AWS, NovaSavo, Python…)">Lien d’un cours (Microsoft, Google, AWS, NovaSavo, Python…)</label>
         <input id="link" type="url" placeholder="https://…" required>
         <label class="check"><input id="authorized" type="checkbox" required><span data-en="I am authorized to import this content">Je suis autorisé à importer ce contenu</span></label>
         <button data-en="Import from link">Importer depuis le lien</button>
@@ -166,6 +170,10 @@
       <button id="navGoogleLearn" type="button" class="nav-google-learn" aria-pressed="false" title="Formation Google">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#orbit"></use></svg>
         <span data-en="Google Training">Formation Google</span>
+      </button>
+      <button id="navAwsLearn" type="button" class="nav-aws-learn" aria-pressed="false" title="Formation Amazon AWS (gratuit)">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#cloud"></use></svg>
+        <span data-en="AWS Training">Formation AWS</span>
       </button>
       <button data-panel="udemyPane" class="nav-udemy" aria-pressed="false" title="Mes cours Udemy">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#notebook"></use></svg>
@@ -527,8 +535,9 @@
         <div id="learnPlatformTabs" class="learn-platform-tabs" role="tablist" aria-label="Plateformes de formation gratuite">
           <button type="button" class="platform-tab is-active" role="tab" aria-selected="true" data-learn-platform="microsoft" data-en="Microsoft Learn">Microsoft Learn</button>
           <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="google" data-en="Google Training (24)">Formation Google (24)</button>
+          <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="aws" data-en="AWS Training (15)">Formation AWS (15)</button>
           <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="open" data-en="Python · MDN · K8s · Git (11)">Python · MDN · K8s · Git (11)</button>
-          <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="all-open" data-en="All Google + Open (35)">Tout Google + Open (35)</button>
+          <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="all-open" data-en="All Google + AWS + Open (50)">Tout Google + AWS + Open (50)</button>
         </div>
         <details id="learnProfileSyncBox" class="learn-profile-sync-box">
           <summary>
@@ -565,6 +574,7 @@
                 <button type="button" id="googleProfileDisconnectBtn" class="danger" hidden data-en="Disconnect">Déconnecter</button>
                 <a class="ms-card-link" href="https://www.cloudskillsboost.google/profile/paths" target="_blank" rel="noopener noreferrer" data-en="Google Skills Boost ↗">Google Skills Boost ↗</a>
                 <a class="ms-card-link" href="https://developers.google.com/profile" target="_blank" rel="noopener noreferrer" data-en="Google Developer Profile ↗">Google Developer Profile ↗</a>
+                <a class="ms-card-link" href="https://skillbuilder.aws/" target="_blank" rel="noopener noreferrer" data-en="AWS Skill Builder ↗">AWS Skill Builder ↗</a>
               </div>
             </form>
             <p id="learnProfileSyncStatus" class="profile-sync-status" role="status" aria-live="polite"></p>
@@ -599,6 +609,18 @@
           <button type="button" class="ms-chip" data-open-topic="git">Git</button>
           <button type="button" class="ms-chip" data-open-topic="securite" data-en="Security">Sécurité</button>
           <button type="button" class="ms-chip" data-open-topic="redaction" data-en="Technical Writing">Rédaction tech</button>
+        </div>
+        <div id="awsLearnChips" class="ms-learn-chips" role="group" aria-label="Thèmes Amazon AWS" hidden>
+          <button type="button" class="ms-chip is-active" data-aws-topic="" data-en="All">Tous</button>
+          <button type="button" class="ms-chip" data-aws-topic="cloud practitioner">Cloud Practitioner</button>
+          <button type="button" class="ms-chip" data-aws-topic="ec2">EC2 &amp; Compute</button>
+          <button type="button" class="ms-chip" data-aws-topic="s3">S3 &amp; Stockage</button>
+          <button type="button" class="ms-chip" data-aws-topic="iam">IAM &amp; Sécurité</button>
+          <button type="button" class="ms-chip" data-aws-topic="vpc">VPC &amp; Réseau</button>
+          <button type="button" class="ms-chip" data-aws-topic="lambda">Lambda &amp; Serverless</button>
+          <button type="button" class="ms-chip" data-aws-topic="bases de donnees" data-en="Databases">Bases de données</button>
+          <button type="button" class="ms-chip" data-aws-topic="bedrock">IA &amp; Bedrock</button>
+          <button type="button" class="ms-chip" data-aws-topic="devops">Kubernetes &amp; DevOps</button>
         </div>
         <div class="ms-learn-filters">
           <label><span data-en="Type">Type</span>

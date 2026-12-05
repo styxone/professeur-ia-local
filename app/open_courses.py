@@ -14,12 +14,14 @@ OPEN_COURSE_HOSTS = {
     "developers.google.com",
     "cloud.google.com",
     "docs.cloud.google.com",
+    "docs.aws.amazon.com",
     "docs.python.org",
     "developer.mozilla.org",
     "kubernetes.io",
     "git-scm.com",
 }
 GOOGLE_HOSTS = {"web.dev", "developers.google.com", "cloud.google.com", "docs.cloud.google.com"}
+AWS_HOSTS = {"docs.aws.amazon.com"}
 YOUTUBE_HOST = "www.youtube.com"
 MAX_LESSONS = 24
 _VIDEO_CACHE = {}
@@ -543,6 +545,232 @@ OPEN_COURSES = [
         "products": ["Kubernetes", "Réseau"],
         "roles": ["Administrateur", "Développeur"],
     },
+    # ───────────────────────── AMAZON WEB SERVICES (AWS) — OFFICIEL GRATUIT ─────────────────────────
+    {
+        "uid": "aws.cloud.overview",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "path",
+        "title": "AWS Cloud Practitioner — Vue d’ensemble d’Amazon Web Services",
+        "summary": "Introduction officielle gratuite au cloud AWS : infrastructure mondiale, calcul, stockage, bases de données, réseau, sécurité et facturation cloud.",
+        "url": "https://docs.aws.amazon.com/fr_fr/whitepapers/latest/aws-overview/introduction.html",
+        "child_prefix": "/whitepapers/latest/aws-overview/",
+        "duration": 240,
+        "children": 12,
+        "levels": ["Débutant"],
+        "products": ["AWS", "Cloud Practitioner"],
+        "roles": ["Architecte cloud", "Débutant"],
+    },
+    {
+        "uid": "aws.wellarchitected.framework",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "path",
+        "title": "AWS Well-Architected Framework — Les 6 piliers d’architecture Cloud",
+        "summary": "Concevoir des systèmes cloud fiables, sécurisés, performants, durables et optimisés en coûts selon le cadre officiel AWS Solutions Architect.",
+        "url": "https://docs.aws.amazon.com/fr_fr/wellarchitected/latest/framework/welcome.html",
+        "child_prefix": "/wellarchitected/latest/framework/",
+        "duration": 240,
+        "children": 10,
+        "levels": ["Intermédiaire"],
+        "products": ["AWS", "Architecture"],
+        "roles": ["Architecte cloud", "DevOps"],
+    },
+    {
+        "uid": "aws.ec2.concepts",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "path",
+        "title": "Amazon EC2 — Machines virtuelles, instances et calcul Cloud AWS",
+        "summary": "Maîtriser Amazon Elastic Compute Cloud : familles d’instances, AMI, volumes EBS, groupes de sécurité, clés SSH et mise à l’échelle.",
+        "url": "https://docs.aws.amazon.com/fr_fr/AWSEC2/latest/UserGuide/concepts.html",
+        "child_prefix": "/AWSEC2/latest/UserGuide/",
+        "duration": 180,
+        "children": 10,
+        "levels": ["Débutant", "Intermédiaire"],
+        "products": ["AWS", "EC2", "Compute"],
+        "roles": ["Administrateur", "Architecte cloud"],
+    },
+    {
+        "uid": "aws.s3.guide",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "path",
+        "title": "Amazon S3 — Stockage d’objets, classes de stockage et sécurité",
+        "summary": "Apprendre à créer et sécuriser des compartiments S3, gérer les versions, le chiffrement, les politiques d’accès et le cycle de vie des données.",
+        "url": "https://docs.aws.amazon.com/fr_fr/AmazonS3/latest/userguide/Welcome.html",
+        "child_prefix": "/AmazonS3/latest/userguide/",
+        "duration": 180,
+        "children": 10,
+        "levels": ["Débutant"],
+        "products": ["AWS", "S3", "Stockage"],
+        "roles": ["Administrateur", "Développeur"],
+    },
+    {
+        "uid": "aws.iam.security",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "path",
+        "title": "AWS IAM — Gestion des identités, rôles, politiques et sécurité",
+        "summary": "Contrôler finement l’accès aux ressources AWS : utilisateurs, groupes, rôles temporaires, principe du moindre privilège et MFA.",
+        "url": "https://docs.aws.amazon.com/fr_fr/IAM/latest/UserGuide/introduction.html",
+        "child_prefix": "/IAM/latest/UserGuide/",
+        "duration": 180,
+        "children": 10,
+        "levels": ["Débutant", "Intermédiaire"],
+        "products": ["AWS", "IAM", "Sécurité"],
+        "roles": ["Sécurité", "Administrateur"],
+    },
+    {
+        "uid": "aws.vpc.networking",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "path",
+        "title": "Amazon VPC — Réseaux virtuels privés, sous-réseaux et routage",
+        "summary": "Construire une architecture réseau AWS isolée : plages CIDR, sous-réseaux publics/privés, passerelles NAT, tables de routage et peering.",
+        "url": "https://docs.aws.amazon.com/fr_fr/vpc/latest/userguide/what-is-amazon-vpc.html",
+        "child_prefix": "/vpc/latest/userguide/",
+        "duration": 180,
+        "children": 10,
+        "levels": ["Intermédiaire"],
+        "products": ["AWS", "VPC", "Réseau"],
+        "roles": ["Architecte cloud", "Administrateur"],
+    },
+    {
+        "uid": "aws.lambda.serverless",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "module",
+        "title": "AWS Lambda — Architecture sans serveur (Serverless) et événements",
+        "summary": "Exécuter du code sans gérer de serveurs : déclencheurs événementiels, runtimes Python/Node, permissions, scalabilité automatique et facturation à la milliseconde.",
+        "url": "https://docs.aws.amazon.com/fr_fr/lambda/latest/dg/welcome.html",
+        "child_prefix": "/lambda/latest/dg/",
+        "duration": 150,
+        "children": 9,
+        "levels": ["Débutant", "Intermédiaire"],
+        "products": ["AWS", "Lambda", "Serverless"],
+        "roles": ["Développeur", "Architecte cloud"],
+    },
+    {
+        "uid": "aws.apigateway.rest",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "module",
+        "title": "Amazon API Gateway — Concevoir et sécuriser des API REST & WebSocket",
+        "summary": "Publier, sécuriser, limiter et superviser des API HTTP, REST et WebSocket connectées à AWS Lambda et aux microservices.",
+        "url": "https://docs.aws.amazon.com/fr_fr/apigateway/latest/developerguide/welcome.html",
+        "child_prefix": "/apigateway/latest/developerguide/",
+        "duration": 120,
+        "children": 8,
+        "levels": ["Intermédiaire"],
+        "products": ["AWS", "API Gateway", "Serverless"],
+        "roles": ["Développeur", "Architecte cloud"],
+    },
+    {
+        "uid": "aws.rds.databases",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "module",
+        "title": "Amazon RDS — Bases de données relationnelles managées (PostgreSQL, MySQL)",
+        "summary": "Déployer et administrer des bases SQL hautement disponibles sur AWS : Multi-AZ, réplicas de lecture, sauvegardes automatiques et chiffrement.",
+        "url": "https://docs.aws.amazon.com/fr_fr/AmazonRDS/latest/UserGuide/Welcome.html",
+        "child_prefix": "/AmazonRDS/latest/UserGuide/",
+        "duration": 150,
+        "children": 9,
+        "levels": ["Intermédiaire"],
+        "products": ["AWS", "RDS", "Bases de données"],
+        "roles": ["Administrateur", "Développeur"],
+    },
+    {
+        "uid": "aws.dynamodb.nosql",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "module",
+        "title": "Amazon DynamoDB — Bases de données NoSQL clé-valeur à très faible latence",
+        "summary": "Modéliser des tables NoSQL scalables : clés de partition et de tri, index secondaires GSI/LSI, flux DynamoDB Streams et capacité à la demande.",
+        "url": "https://docs.aws.amazon.com/fr_fr/amazondynamodb/latest/developerguide/Introduction.html",
+        "child_prefix": "/amazondynamodb/latest/developerguide/",
+        "duration": 150,
+        "children": 9,
+        "levels": ["Intermédiaire"],
+        "products": ["AWS", "DynamoDB", "Bases de données"],
+        "roles": ["Développeur", "Architecte cloud"],
+    },
+    {
+        "uid": "aws.bedrock.genai",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "path",
+        "title": "Amazon Bedrock — IA générative, LLM et Agents sur AWS",
+        "summary": "Créer des applications d’intelligence artificielle générative sur AWS : modèles de fondation, RAG (Knowledge Bases), garde-fous et agents autonomes.",
+        "url": "https://docs.aws.amazon.com/fr_fr/bedrock/latest/userguide/what-is-bedrock.html",
+        "child_prefix": "/bedrock/latest/userguide/",
+        "duration": 180,
+        "children": 10,
+        "levels": ["Débutant", "Intermédiaire"],
+        "products": ["AWS", "IA générative", "Bedrock"],
+        "roles": ["Ingénieur IA", "Développeur"],
+    },
+    {
+        "uid": "aws.sagemaker.ml",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "path",
+        "title": "Amazon SageMaker — Machine Learning de bout en bout sur AWS",
+        "summary": "Préparer les données, entraîner, optimiser et déployer des modèles de Machine Learning en production avec Amazon SageMaker.",
+        "url": "https://docs.aws.amazon.com/fr_fr/sagemaker/latest/dg/whatis.html",
+        "child_prefix": "/sagemaker/latest/dg/",
+        "duration": 210,
+        "children": 10,
+        "levels": ["Intermédiaire"],
+        "products": ["AWS", "Machine Learning", "SageMaker"],
+        "roles": ["Ingénieur IA", "Data Scientist"],
+    },
+    {
+        "uid": "aws.eks.kubernetes",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "module",
+        "title": "Amazon EKS — Orchestration Kubernetes managée sur AWS",
+        "summary": "Déployer et exploiter des clusters Kubernetes sur AWS : nœuds managés, Fargate, réseau VPC CNI, sécurité IAM et mise à l’échelle.",
+        "url": "https://docs.aws.amazon.com/fr_fr/eks/latest/userguide/what-is-eks.html",
+        "child_prefix": "/eks/latest/userguide/",
+        "duration": 180,
+        "children": 9,
+        "levels": ["Avancé"],
+        "products": ["AWS", "Kubernetes", "DevOps"],
+        "roles": ["DevOps", "Architecte cloud"],
+    },
+    {
+        "uid": "aws.cloudformation.iac",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "module",
+        "title": "AWS CloudFormation — Infrastructure as Code (IaC) automatisée",
+        "summary": "Décrire et provisionner toute votre infrastructure AWS sous forme de modèles YAML/JSON reproductibles avec piles, paramètres et détection de dérive.",
+        "url": "https://docs.aws.amazon.com/fr_fr/AWSCloudFormation/latest/UserGuide/Welcome.html",
+        "child_prefix": "/AWSCloudFormation/latest/UserGuide/",
+        "duration": 150,
+        "children": 9,
+        "levels": ["Intermédiaire"],
+        "products": ["AWS", "CloudFormation", "DevOps"],
+        "roles": ["DevOps", "Architecte cloud"],
+    },
+    {
+        "uid": "aws.cloudwatch.monitoring",
+        "provider": "aws",
+        "provider_name": "Amazon AWS (Officiel FR)",
+        "kind": "module",
+        "title": "Amazon CloudWatch — Métriques, journaux, alarmes et observabilité",
+        "summary": "Surveiller la santé et les performances de vos ressources AWS en temps réel : tableaux de bord, CloudWatch Logs, alarmes et automatisation.",
+        "url": "https://docs.aws.amazon.com/fr_fr/AmazonCloudWatch/latest/monitoring/WhatIsCloudWatch.html",
+        "child_prefix": "/AmazonCloudWatch/latest/monitoring/",
+        "duration": 120,
+        "children": 8,
+        "levels": ["Débutant", "Intermédiaire"],
+        "products": ["AWS", "CloudWatch", "DevOps"],
+        "roles": ["Administrateur", "DevOps"],
+    },
     # ───────────────────────── PRO GIT BOOK (FR) ─────────────────────────
     {
         "uid": "git.probook.fr",
@@ -586,6 +814,13 @@ def _with_locale(url, language):
     if host in GOOGLE_HOSTS:
         hl = "fr" if language == "fr" else "en"
         return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, f"hl={hl}", ""))
+    if host in AWS_HOSTS:
+        path = parsed.path
+        if language == "en" and path.startswith("/fr_fr/"):
+            path = path[len("/fr_fr"):]
+        elif language == "fr" and not path.startswith("/fr_fr/"):
+            path = "/fr_fr" + path
+        return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ""))
 
 
@@ -667,7 +902,7 @@ def query_open_courses(*, provider="all", q="", kind="all", level="", page=1, pa
     tokens = [tok for tok in _fold(q).split() if tok]
     filtered = []
     for item in OPEN_COURSES:
-        if provider in {"google", "open"} and item["provider"] != provider:
+        if provider in {"google", "aws", "open"} and item["provider"] != provider:
             continue
         if kind in {"path", "module"} and item["kind"] != kind:
             continue
@@ -711,10 +946,12 @@ def query_open_courses(*, provider="all", q="", kind="all", level="", page=1, pa
         }
 
     google_total = sum(1 for c in OPEN_COURSES if c["provider"] == "google")
+    aws_total = sum(1 for c in OPEN_COURSES if c["provider"] == "aws")
     open_total = sum(1 for c in OPEN_COURSES if c["provider"] == "open")
     return {
         "catalog_total": len(OPEN_COURSES),
         "google_total": google_total,
+        "aws_total": aws_total,
         "open_total": open_total,
         "paths_total": sum(1 for c in OPEN_COURSES if c["kind"] == "path"),
         "modules_total": sum(1 for c in OPEN_COURSES if c["kind"] == "module"),

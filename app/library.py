@@ -269,7 +269,7 @@ def _imported_open_keys():
 
 @router.get("/learn/open-courses")
 def learn_open_courses(
-    provider: Literal["all", "google", "open"] = "all",
+    provider: Literal["all", "google", "aws", "open"] = "all",
     q: str = Query(default="", max_length=200),
     kind: Literal["all", "path", "module"] = "all",
     level: str = Query(default="", max_length=40),

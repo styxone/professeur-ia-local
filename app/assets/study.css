@@ -5135,3 +5135,15 @@ header.top {
   font-size: .8rem;
   padding: .42rem .58rem;
 }
+
+/* AWS accent tint */
+.aws-learn-shortcut,
+.nav-aws-learn {
+  border-color: rgba(251, 146, 60, 0.45);
+}
+.aws-learn-shortcut:hover,
+.nav-aws-learn:hover,
+.nav-aws-learn[aria-pressed="true"] {
+  border-color: rgba(251, 146, 60, 0.85);
+  box-shadow: 0 0 12px rgba(251, 146, 60, 0.28);
+}
