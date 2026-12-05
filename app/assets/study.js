@@ -1447,7 +1447,7 @@ async function displayPage(page) {
       scrollReaderToTop();
     }
     byId("readerStatus").textContent = unit
-      ? (unit.language.startsWith("en") && byId("language").value === "fr"
+      ? (String(unit.language || "").startsWith("en") && byId("language").value === "fr"
         ? "Unité en anglais. Le tuteur peut l’expliquer en français." : "")
       : preview.original ? "" :
       t("Texte enregistré. Réimportez le PDF pour afficher sa mise en page.",

@@ -495,7 +495,7 @@ def import_comptia_course(url_or_uid: str, language: str, save) -> dict:
         f"Portail officiel CompTIA : {official_url}"
     )
     pages.append(intro_text)
-    units.append({"title": "Présentation et plan d’examen", "url": official_url})
+    units.append({"title": "Présentation et plan d’examen", "url": official_url, "language": "fr"})
 
     for idx, (mod_title, mod_body) in enumerate(course["modules"], 1):
         full_page = (
@@ -505,7 +505,7 @@ def import_comptia_course(url_or_uid: str, language: str, save) -> dict:
             f"puis validez vos acquis avec le quiz du chapitre et les fiches mémoire dans Professeur IA."
         )
         pages.append(full_page)
-        units.append({"title": mod_title, "url": official_url})
+        units.append({"title": mod_title, "url": official_url, "language": "fr"})
 
     # Final page: Official exam & Credly badge guide
     exam_page = (
@@ -516,7 +516,7 @@ def import_comptia_course(url_or_uid: str, language: str, save) -> dict:
         f"connectez votre profil public Credly dans l’onglet Formation CompTIA pour afficher votre certification dans Professeur IA."
     )
     pages.append(exam_page)
-    units.append({"title": "Examen officiel CompTIA & Badge Credly", "url": official_url})
+    units.append({"title": "Examen officiel CompTIA & Badge Credly", "url": official_url, "language": "fr"})
 
     attachment = (
         "source",
