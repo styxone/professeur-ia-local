@@ -27,6 +27,7 @@ Study PDFs, Word documents, Markdown, audio recordings, Microsoft Learn courses,
   - Presented in a **Full-Screen Illuminated Visual Stage** with voice-reactive glow while the professor narrates each visual point.
 - **Immersive Full-Screen Course Experience**
   - Automatic full-screen focus mode when starting a lesson, complete **Detailed Course Table of Contents (Sommaire)** with clickable steps, spoken roadmap enumeration at course launch, animated **Top Full-Screen Progress Bar with live ETA**, `Next step` control, and **Integrated In-App YouTube Player**.
+  - **Interactive First-Launch Onboarding Tour (`🧭 Guide`)**: automatically highlights and explains every key button on first startup with a glowing spotlight cutout, conversational bilingual (FR/EN) guidance, optional spoken narration (`🔊 Listen`), keyboard navigation (`←`/`→`/`Esc`), and 1-click replay anytime from the top bar.
   - **Bilingual Animated Professor Avatars (`Aria` & `Léo`)** at 60 FPS with real-time voice lip-sync, eye gaze following the lesson, natural blinking & gestures, plus selectable themes (`OriginKit Academy`, `Emerald Studio`, `Night OLED`, `Midnight`, `Day / Warm Paper`) and animated backdrops (`✦ Wire Terrain 4`, `✦ ASCII Rain`, `✦ Lattice Flight`, `✦ Particle Drift`).
 - **Built-In Free Training Platforms & Profile Badge Sync**
   - **Microsoft Learn** full catalog + public profile & shared Transcript sync (badges, trophies, XP, certifications, completed modules).

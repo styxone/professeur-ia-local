@@ -14,7 +14,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Python bytecode compilation failed.' }
 
 if (Get-Command node -ErrorAction SilentlyContinue) {
     Write-Host '[1/3] Checking JavaScript syntax...'
-    foreach ($jsFile in @('app\assets\study.js', 'app\assets\anime-professor.js', 'app\assets\particle-drift.js')) {
+    foreach ($jsFile in @('app\assets\study.js', 'app\assets\anime-professor.js', 'app\assets\particle-drift.js', 'app\assets\onboarding-tour.js')) {
         if (Test-Path -LiteralPath $jsFile) {
             node --check $jsFile
             if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed for $jsFile." }

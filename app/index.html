@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=originkit-v28">
-  <script src="/assets/particle-drift.js?v=originkit-v28" defer></script>
-  <script src="/assets/anime-professor.js?v=originkit-v28" defer></script>
-  <script src="/assets/study.js?v=originkit-v28" defer></script>
+  <link rel="stylesheet" href="/assets/study.css?v=originkit-v29">
+  <script src="/assets/particle-drift.js?v=originkit-v29" defer></script>
+  <script src="/assets/anime-professor.js?v=originkit-v29" defer></script>
+  <script src="/assets/onboarding-tour.js?v=originkit-v29" defer></script>
+  <script src="/assets/study.js?v=originkit-v29" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -52,6 +53,7 @@
         <span class="hud-voice-dot" aria-hidden="true"></span>
         <span id="activeVoiceText">Voix · Locale</span>
       </div>
+      <button id="startOnboardingTourBtn" type="button" class="hud-btn guide-tour-btn" title="Lancer la visite guidée interactive des boutons" data-en="🧭 Guide">🧭 Guide</button>
       <button id="quickNightToggle" type="button" class="hud-btn night-toggle-btn" aria-pressed="false" title="Activer / désactiver le mode lecture de nuit" data-en="🌙 Night">🌙 Nuit</button>
       <button id="openAvatarPicker" type="button" class="hud-btn avatar-picker-btn" title="Choisir ou personnaliser l’avatar du professeur" data-en="🎭 Avatar">🎭 Avatar</button>
       <label class="theme-picker bg-picker">
