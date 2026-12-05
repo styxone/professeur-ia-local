@@ -3,6 +3,7 @@ param(
     [switch]$SkipTests
 )
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 Set-Location -LiteralPath $PSScriptRoot
 
 $python = if (Test-Path '.venv\Scripts\python.exe') { (Resolve-Path '.venv\Scripts\python.exe').Path } else { 'python' }
@@ -13,8 +14,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Python bytecode compilation failed.' }
 
 if (Get-Command node -ErrorAction SilentlyContinue) {
     Write-Host '[1/3] Checking JavaScript syntax...'
-    node --check app\assets\study.js
-    if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed.' }
+    foreach ($jsFile in @('app\assets\study.js', 'app\assets\anime-professor.js', 'app\assets\particle-drift.js')) {
+        if (Test-Path -LiteralPath $jsFile) {
+            node --check $jsFile
+            if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed for $jsFile." }
+        }
+    }
 }
 
 if (-not $SkipTests) {
