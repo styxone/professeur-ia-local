@@ -4984,12 +4984,13 @@ function ensureOpenLevelOptions() {
 }
 
 function setLearnPlatform(platform, {reload = true} = {}) {
-  const valid = ["microsoft", "google", "aws", "open", "all-open"].includes(platform) ? platform : "microsoft";
+  const valid = ["microsoft", "google", "aws", "comptia", "open", "all-open"].includes(platform) ? platform : "microsoft";
   const changed = learnCatalog.platform !== valid;
   learnCatalog.platform = valid;
   learnCatalog.pathUid = "";
   const isMs = valid === "microsoft";
   const isAws = valid === "aws";
+  const isComptia = valid === "comptia";
 
   document.querySelectorAll("#learnPlatformTabs [data-learn-platform]").forEach(btn => {
     const active = btn.dataset.learnPlatform === valid;
@@ -5002,8 +5003,9 @@ function setLearnPlatform(platform, {reload = true} = {}) {
     if (valid === "microsoft") titleEl.textContent = t("Formation Microsoft Learn (100 % gratuit)", "Microsoft Learn Training (Free)");
     else if (valid === "google") titleEl.textContent = t("Formation Google (100 % gratuit)", "Google Training (100% Free)");
     else if (valid === "aws") titleEl.textContent = t("Formation Amazon AWS (100 % gratuit)", "Amazon AWS Training (100% Free)");
+    else if (valid === "comptia") titleEl.textContent = t("Formation CompTIA — A+, Network+, Security+, Cloud+, Linux+… (100 % gratuit)", "CompTIA Training — A+, Network+, Security+, Cloud+, Linux+… (100% Free)");
     else if (valid === "open") titleEl.textContent = t("Formations Open Source · Python, MDN, Kubernetes & Git", "Open Source Courses · Python, MDN, Kubernetes & Git");
-    else titleEl.textContent = t("Formations Google, AWS & Open Source (100 % gratuit)", "Google, AWS & Open Source Courses (100% Free)");
+    else titleEl.textContent = t("Formations Google, AWS, CompTIA & Open Source (100 % gratuit)", "Google, AWS, CompTIA & Open Source Courses (100% Free)");
   }
 
   if (byId("msLearnRefresh")) byId("msLearnRefresh").hidden = !isMs;
@@ -5011,7 +5013,8 @@ function setLearnPlatform(platform, {reload = true} = {}) {
   if (byId("msLearnRoleWrap")) byId("msLearnRoleWrap").hidden = !isMs;
   if (byId("msLearnChips")) byId("msLearnChips").hidden = !isMs;
   if (byId("awsLearnChips")) byId("awsLearnChips").hidden = !isAws;
-  if (byId("openLearnChips")) byId("openLearnChips").hidden = isMs || isAws;
+  if (byId("comptiaLearnChips")) byId("comptiaLearnChips").hidden = !isComptia;
+  if (byId("openLearnChips")) byId("openLearnChips").hidden = isMs || isAws || isComptia;
   if (!isMs) ensureOpenLevelOptions();
 
   if (changed) {
@@ -5025,13 +5028,16 @@ function setLearnPlatform(platform, {reload = true} = {}) {
     document.querySelectorAll("#msLearnChips .ms-chip").forEach((c, i) => c.classList.toggle("is-active", i === 0));
     document.querySelectorAll("#openLearnChips .ms-chip").forEach((c, i) => c.classList.toggle("is-active", i === 0));
     document.querySelectorAll("#awsLearnChips .ms-chip").forEach((c, i) => c.classList.toggle("is-active", i === 0));
+    document.querySelectorAll("#comptiaLearnChips .ms-chip").forEach((c, i) => c.classList.toggle("is-active", i === 0));
   }
   const navGoogle = byId("navGoogleLearn");
   const navAws = byId("navAwsLearn");
+  const navComptia = byId("navComptiaLearn");
   if (!byId("msLearn").hidden) {
     if (navGoogle) navGoogle.setAttribute("aria-pressed", String(valid === "google"));
     if (navAws) navAws.setAttribute("aria-pressed", String(valid === "aws"));
-    document.querySelector('[data-panel="msLearn"]')?.setAttribute("aria-pressed", String(valid !== "google" && valid !== "aws"));
+    if (navComptia) navComptia.setAttribute("aria-pressed", String(valid === "comptia"));
+    document.querySelector('[data-panel="msLearn"]')?.setAttribute("aria-pressed", String(!["google", "aws", "comptia"].includes(valid)));
   }
   if (reload) void loadLearnCatalog({page: 1});
   renderExternalProfileBox();
@@ -5063,7 +5069,7 @@ function renderExternalProfileBox() {
   const box = byId("learnProfileSyncBox");
   if (!box) return;
   const isMs = learnCatalog.platform === "microsoft";
-  const isGoogleOrAws = ["google", "aws", "all-open"].includes(learnCatalog.platform);
+  const isGoogleOrAws = ["google", "aws", "comptia", "all-open"].includes(learnCatalog.platform);
   box.hidden = !isMs && !isGoogleOrAws;
   if (box.hidden) return;
 
@@ -5081,7 +5087,9 @@ function renderExternalProfileBox() {
       ? t("🏅 Mon profil & Mes badges Microsoft Learn", "🏅 My Microsoft Learn Profile & Badges")
       : (learnCatalog.platform === "aws"
         ? t("🏅 Mon profil & Mes badges AWS (Credly / Skill Builder)", "🏅 My AWS Profile & Badges (Credly / Skill Builder)")
-        : t("🏅 Mon profil & Mes badges Google / Credly", "🏅 My Google / Credly Profile & Badges"));
+        : (learnCatalog.platform === "comptia"
+          ? t("🏅 Mon profil & Mes badges CompTIA (Credly)", "🏅 My CompTIA Profile & Badges (Credly)")
+          : t("🏅 Mon profil & Mes badges Google / Credly", "🏅 My Google / Credly Profile & Badges")));
   }
   if (pill) {
     if (active?.connected) {
@@ -5425,16 +5433,20 @@ function renderLearnCatalog(payload) {
       ? (payload.google_total || payload.total)
       : learnCatalog.platform === "aws"
         ? (payload.aws_total || payload.total)
-        : learnCatalog.platform === "open"
-          ? (payload.open_total || payload.total)
-          : payload.catalog_total;
+        : learnCatalog.platform === "comptia"
+          ? (payload.comptia_total || payload.total)
+          : learnCatalog.platform === "open"
+            ? (payload.open_total || payload.total)
+            : payload.catalog_total;
     const scopeName = learnCatalog.platform === "google"
       ? t("formations officielles Google gratuites (IA, Machine Learning, Web.dev, Rédaction tech)", "official free Google courses (AI, ML, Web.dev, Tech Writing)")
       : learnCatalog.platform === "aws"
         ? t("formations officielles Amazon AWS gratuites en français (Cloud Practitioner, EC2, S3, IAM, Lambda, Bedrock…)", "official free Amazon AWS courses (Cloud Practitioner, EC2, S3, IAM, Lambda, Bedrock…)")
-        : learnCatalog.platform === "open"
-          ? t("formations open-source gratuites en français (Python, MDN Web, Kubernetes, Pro Git)", "free open-source courses (Python, MDN Web, Kubernetes, Pro Git)")
-          : t("formations gratuites Google, AWS & Open Source vérifiées — import multi-chapitres en 1 clic", "verified free Google, AWS & Open Source courses — 1-click multi-chapter import");
+        : learnCatalog.platform === "comptia"
+          ? t("cours complets CompTIA gratuits alignés sur les objectifs officiels (A+, Network+, Security+, Cloud+, Linux+, CySA+, PenTest+…)", "free structured CompTIA exam courses (A+, Network+, Security+, Cloud+, Linux+, CySA+, PenTest+…)")
+          : learnCatalog.platform === "open"
+            ? t("formations open-source gratuites en français (Python, MDN Web, Kubernetes, Pro Git)", "free open-source courses (Python, MDN Web, Kubernetes, Pro Git)")
+            : t("formations gratuites Google, AWS, CompTIA & Open Source — import multi-chapitres en 1 clic", "verified free Google, AWS, CompTIA & Open Source courses — 1-click multi-chapter import");
     meta.textContent = scopeCount.toLocaleString(byId("language").value === "en" ? "en-US" : "fr-FR") + " " + scopeName;
   }
 
@@ -5543,9 +5555,11 @@ function renderLearnCatalog(payload) {
         ? t("🏅 Valider sur Google ↗", "🏅 Validate on Google ↗")
         : (item.provider === "aws"
           ? t("🏅 Guide officiel AWS ↗", "🏅 Official AWS Guide ↗")
-          : (item.provider_name || "Microsoft Learn") + " ↗"));
+          : (item.provider === "comptia"
+            ? t("🏅 Objectifs officiels CompTIA ↗", "🏅 Official CompTIA Objectives ↗")
+            : (item.provider_name || "Microsoft Learn") + " ↗")));
     const ext = node("a", extLabel, "ms-card-link");
-    ext.href = item.url;
+    ext.href = item.official_url || item.url;
     ext.target = "_blank";
     ext.rel = "noopener noreferrer";
     actions.append(ext);
@@ -5658,6 +5672,18 @@ byId("openAwsLearn")?.addEventListener("click", () => {
 });
 byId("navAwsLearn")?.addEventListener("click", () => {
   setLearnPlatform("aws", {reload: false});
+  learnCatalog.stale = true;
+  showPanel("msLearn");
+});
+byId("openComptiaLearn")?.addEventListener("click", () => {
+  if (document.querySelector("main")?.classList.contains("right-collapsed")) byId("toggleRightPanel")?.click();
+  setLearnPlatform("comptia", {reload: false});
+  learnCatalog.stale = true;
+  showPanel("msLearn");
+  document.querySelector(".classroom")?.scrollIntoView({behavior: "smooth", block: "start"});
+});
+byId("navComptiaLearn")?.addEventListener("click", () => {
+  setLearnPlatform("comptia", {reload: false});
   learnCatalog.stale = true;
   showPanel("msLearn");
 });
@@ -6135,6 +6161,13 @@ document.querySelectorAll("#awsLearnChips [data-aws-topic]").forEach(chip => {
   chip.addEventListener("click", () => {
     document.querySelectorAll("#awsLearnChips .ms-chip").forEach(c => c.classList.toggle("is-active", c === chip));
     byId("msLearnQuery").value = chip.dataset.awsTopic || "";
+    void loadLearnCatalog({page: 1});
+  });
+});
+document.querySelectorAll("#comptiaLearnChips [data-comptia-topic]").forEach(chip => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll("#comptiaLearnChips .ms-chip").forEach(c => c.classList.toggle("is-active", c === chip));
+    byId("msLearnQuery").value = chip.dataset.comptiaTopic || "";
     void loadLearnCatalog({page: 1});
   });
 });

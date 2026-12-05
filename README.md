@@ -32,6 +32,7 @@ Study PDFs, Word documents, Markdown, audio recordings, Microsoft Learn courses,
   - **Microsoft Learn** full catalog + public profile & shared Transcript sync (badges, trophies, XP, certifications, completed modules).
   - **Google Training** (24 official free Google Cloud, AI/ML & Web.dev courses) + public profile sync (**Google Cloud Skills Boost**, **Google Developer Profile `g.dev`**, **Credly**).
   - **Amazon AWS Training** (15 official free AWS guides in French & English — Cloud Practitioner, Well-Architected, EC2, S3, IAM, VPC, Lambda, API Gateway, RDS, DynamoDB, EKS, Bedrock GenAI, SageMaker, CloudFormation & CloudWatch) + **Credly / AWS Skill Builder** badge sync.
+  - **CompTIA Training** (12 complete structured free certification courses aligned to official exam objectives — **Tech+/ITF+, A+ Core 1 & 2, Network+, Security+ SY0-701, Cloud+, Linux+, CySA+, PenTest+, SecurityX/CASP+, Server+, Data+ & Project+**) + free YouTube video courses & **Credly** badge sync.
   - **Open Courses** (Python, MDN, Kubernetes, Git), **NovaSavo** (courses + certificates sync), **ServiceNow**, and **Udemy** (official transcript / `.srt` / `.vtt` / slides importer).
 - **Active Recall Study Tools**
   - Auto-generated chapter quizzes & exams (answer keys stay server-side in SQLite until submission), spaced-repetition flashcards (SM-2 style scheduling + PDF figure occlusion), structured summaries, interactive mind maps, personal notes, and study audio podcasts.

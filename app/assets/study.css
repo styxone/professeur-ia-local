@@ -5147,3 +5147,15 @@ header.top {
   border-color: rgba(251, 146, 60, 0.85);
   box-shadow: 0 0 12px rgba(251, 146, 60, 0.28);
 }
+
+/* CompTIA accent tint */
+.comptia-learn-shortcut,
+.nav-comptia-learn {
+  border-color: rgba(244, 63, 94, 0.45);
+}
+.comptia-learn-shortcut:hover,
+.nav-comptia-learn:hover,
+.nav-comptia-learn[aria-pressed="true"] {
+  border-color: rgba(244, 63, 94, 0.85);
+  box-shadow: 0 0 12px rgba(244, 63, 94, 0.28);
+}

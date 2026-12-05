@@ -15,7 +15,7 @@ from urllib.parse import urljoin, urlsplit
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, SecretStr
 
-from . import credentials, core, diagnostics, gemini_live, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, web_study
+from . import comptia, credentials, core, diagnostics, gemini_live, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, web_study
 
 router = APIRouter()
 
@@ -269,7 +269,7 @@ def _imported_open_keys():
 
 @router.get("/learn/open-courses")
 def learn_open_courses(
-    provider: Literal["all", "google", "aws", "open"] = "all",
+    provider: Literal["all", "google", "aws", "comptia", "open"] = "all",
     q: str = Query(default="", max_length=200),
     kind: Literal["all", "path", "module"] = "all",
     level: str = Query(default="", max_length=40),
@@ -529,6 +529,8 @@ def import_link(q: Link):
             core.save_extracted,
             fetch_json=lambda url: fetch_json_page(url, {learn_import.HOST}),
         )
+    if comptia.find_comptia_course(q.url):
+        return comptia.import_comptia_course(q.url, q.language, core.save_extracted)
     if open_courses.is_open_course_url(q.url):
         return open_courses.import_open_course(q.url, q.language,
                                                lambda url: fetch_web_page(url, open_courses.OPEN_COURSE_HOSTS)[2],
@@ -772,7 +774,7 @@ def document_preview(document_id: str):
     result = {"pages": doc["pages"], "original": original is not None}
     for item in store.items(document_id, "source"):
         source = item["payload"]
-        if source.get("provider") in {"microsoft-learn", "open-course", "udemy", "servicenow", "novasavo"} and source.get("units"):
+        if source.get("provider") in {"microsoft-learn", "open-course", "comptia", "udemy", "servicenow", "novasavo"} and source.get("units"):
             result["units"] = source["units"]
             break
     return result
@@ -784,7 +786,7 @@ def lesson_chapters(document_id: str):
     pages = {chunk["page"] for chunk in doc["chunks"]}
     for item in store.items(document_id, "source"):
         source = item["payload"]
-        if source.get("provider") in {"microsoft-learn", "open-course", "udemy", "servicenow", "novasavo"} and source.get("units"):
+        if source.get("provider") in {"microsoft-learn", "open-course", "comptia", "udemy", "servicenow", "novasavo"} and source.get("units"):
             return [{"start": index, "end": index, "title": unit["title"]}
                     for index, unit in enumerate(source["units"], 1)
                     if index in pages and unit.get("text_available", True)]

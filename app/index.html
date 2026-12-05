@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=originkit-v24">
-  <script src="/assets/particle-drift.js?v=originkit-v24" defer></script>
-  <script src="/assets/study.js?v=originkit-v24" defer></script>
+  <link rel="stylesheet" href="/assets/study.css?v=originkit-v25">
+  <script src="/assets/particle-drift.js?v=originkit-v25" defer></script>
+  <script src="/assets/study.js?v=originkit-v25" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -100,6 +100,10 @@
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#cloud"></use></svg>
           <span data-en="AWS">AWS</span>
         </button>
+        <button id="openComptiaLearn" type="button" class="ms-learn-shortcut comptia-learn-shortcut" title="Formation CompTIA A+, Network+, Security+… (gratuit)">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#shield"></use></svg>
+          <span data-en="CompTIA">CompTIA</span>
+        </button>
         <button id="openUdemyLearn" type="button" class="ms-learn-shortcut udemy-learn-shortcut" title="Mes cours Udemy">
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#notebook"></use></svg>
           <span data-en="Udemy">Udemy</span>
@@ -174,6 +178,10 @@
       <button id="navAwsLearn" type="button" class="nav-aws-learn" aria-pressed="false" title="Formation Amazon AWS (gratuit)">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#cloud"></use></svg>
         <span data-en="AWS Training">Formation AWS</span>
+      </button>
+      <button id="navComptiaLearn" type="button" class="nav-comptia-learn" aria-pressed="false" title="Formation CompTIA (A+, Network+, Security+, Cloud+, Linux+…)">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#shield"></use></svg>
+        <span data-en="CompTIA Training">Formation CompTIA</span>
       </button>
       <button data-panel="udemyPane" class="nav-udemy" aria-pressed="false" title="Mes cours Udemy">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#notebook"></use></svg>
@@ -536,8 +544,9 @@
           <button type="button" class="platform-tab is-active" role="tab" aria-selected="true" data-learn-platform="microsoft" data-en="Microsoft Learn">Microsoft Learn</button>
           <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="google" data-en="Google Training (24)">Formation Google (24)</button>
           <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="aws" data-en="AWS Training (15)">Formation AWS (15)</button>
+          <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="comptia" data-en="CompTIA Training (12)">Formation CompTIA (12)</button>
           <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="open" data-en="Python · MDN · K8s · Git (11)">Python · MDN · K8s · Git (11)</button>
-          <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="all-open" data-en="All Google + AWS + Open (50)">Tout Google + AWS + Open (50)</button>
+          <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="all-open" data-en="All Catalogs (62)">Tout le catalogue (62)</button>
         </div>
         <details id="learnProfileSyncBox" class="learn-profile-sync-box">
           <summary>
@@ -621,6 +630,20 @@
           <button type="button" class="ms-chip" data-aws-topic="bases de donnees" data-en="Databases">Bases de données</button>
           <button type="button" class="ms-chip" data-aws-topic="bedrock">IA &amp; Bedrock</button>
           <button type="button" class="ms-chip" data-aws-topic="devops">Kubernetes &amp; DevOps</button>
+        </div>
+        <div id="comptiaLearnChips" class="ms-learn-chips" role="group" aria-label="Thèmes CompTIA" hidden>
+          <button type="button" class="ms-chip is-active" data-comptia-topic="" data-en="All">Tous</button>
+          <button type="button" class="ms-chip" data-comptia-topic="a+">A+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="network+">Network+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="security+">Security+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="cloud+">Cloud+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="linux+">Linux+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="cysa+">CySA+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="pentest+">PenTest+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="securityx">SecurityX / CASP+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="tech+">Tech+ / ITF+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="server+">Server+</button>
+          <button type="button" class="ms-chip" data-comptia-topic="data+">Data+ &amp; Project+</button>
         </div>
         <div class="ms-learn-filters">
           <label><span data-en="Type">Type</span>

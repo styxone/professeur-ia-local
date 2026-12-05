@@ -9,6 +9,8 @@ from urllib.parse import quote_plus, urljoin, urlsplit, urlunsplit
 
 from fastapi import HTTPException
 
+from . import comptia
+
 OPEN_COURSE_HOSTS = {
     "web.dev",
     "developers.google.com",
@@ -787,6 +789,7 @@ OPEN_COURSES = [
         "products": ["Git", "GitHub"],
         "roles": ["Développeur", "Étudiant"],
     },
+    *comptia.comptia_catalog_entries(),
 ]
 
 
@@ -902,7 +905,7 @@ def query_open_courses(*, provider="all", q="", kind="all", level="", page=1, pa
     tokens = [tok for tok in _fold(q).split() if tok]
     filtered = []
     for item in OPEN_COURSES:
-        if provider in {"google", "aws", "open"} and item["provider"] != provider:
+        if provider in {"google", "aws", "comptia", "open"} and item["provider"] != provider:
             continue
         if kind in {"path", "module"} and item["kind"] != kind:
             continue
@@ -936,6 +939,7 @@ def query_open_courses(*, provider="all", q="", kind="all", level="", page=1, pa
             "title": item["title"],
             "summary": item["summary"],
             "url": item["url"],
+            "official_url": item.get("official_url", item["url"]),
             "duration": item["duration"],
             "children": item["children"],
             "levels": item["levels"],
@@ -947,11 +951,13 @@ def query_open_courses(*, provider="all", q="", kind="all", level="", page=1, pa
 
     google_total = sum(1 for c in OPEN_COURSES if c["provider"] == "google")
     aws_total = sum(1 for c in OPEN_COURSES if c["provider"] == "aws")
+    comptia_total = sum(1 for c in OPEN_COURSES if c["provider"] == "comptia")
     open_total = sum(1 for c in OPEN_COURSES if c["provider"] == "open")
     return {
         "catalog_total": len(OPEN_COURSES),
         "google_total": google_total,
         "aws_total": aws_total,
+        "comptia_total": comptia_total,
         "open_total": open_total,
         "paths_total": sum(1 for c in OPEN_COURSES if c["kind"] == "path"),
         "modules_total": sum(1 for c in OPEN_COURSES if c["kind"] == "module"),
