@@ -1,0 +1,17 @@
+.venv/
+v/
+.models/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.sqlite3*
+*.db
+*.log
+*.dpapi
+.env
+.env.*
+dist/
+build/
+*.spec
+generated_images/
+learning_profiles.json

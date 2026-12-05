@@ -1,0 +1,1245 @@
+<!doctype html>
+<html lang="fr" data-theme="originkit">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Professeur IA local</title>
+  <link rel="stylesheet" href="/assets/study.css?v=originkit-v23">
+  <script src="/assets/particle-drift.js?v=originkit-v23" defer></script>
+  <script src="/assets/study.js?v=originkit-v23" defer></script>
+</head>
+<body>
+  <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div class="top-processing-edge-track" aria-hidden="true"><span id="topProcessingEdgeFill"></span></div>
+    <div class="top-processing-banner">
+      <span class="top-processing-spinner" aria-hidden="true"></span>
+      <span id="topProcessingLabel" class="top-processing-label" data-en="Processing…">Traitement en cours…</span>
+      <span class="top-processing-mini-track" aria-hidden="true"><span id="topProcessingMiniFill"></span></span>
+      <strong id="topProcessingPct" class="top-processing-pct">0 %</strong>
+      <span id="topProcessingEta" class="top-processing-eta"></span>
+    </div>
+  </div>
+  <canvas id="latticeFlightCanvas" class="originkit-bg-canvas lattice-flight-canvas" aria-hidden="true"></canvas>
+  <canvas id="particleDriftCanvas" class="originkit-bg-canvas particle-drift-canvas" aria-hidden="true"></canvas>
+  <header class="top">
+    <div class="top-left">
+      <button id="toggleSidebar" type="button" class="icon-btn" aria-pressed="false" title="Afficher / masquer la bibliothèque" aria-label="Afficher ou masquer la bibliothèque">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#panel-left"></use></svg>
+      </button>
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="brand-orbit" viewBox="0 0 40 40" aria-hidden="true">
+            <circle class="orbit-ring" cx="20" cy="20" r="16" />
+            <circle class="orbit-dot" cx="34" cy="12" r="2.6" />
+          </svg>
+          <b>P</b>
+        </span>
+        <span class="brand-copy">
+          <strong>Professeur IA</strong>
+          <small id="brandThemeTag" aria-hidden="true">ORIGINKIT ACADEMY</small>
+        </span>
+      </a>
+    </div>
+    <div class="top-controls">
+      <div class="hud-pill" aria-hidden="true">
+        <span class="hud-dot"></span>
+        <span id="enginePillText">Ollama local</span>
+      </div>
+      <div id="activeVoicePill" class="hud-pill hud-voice-pill" role="status" aria-live="polite" title="Voix de lecture actuellement active">
+        <span class="hud-voice-dot" aria-hidden="true"></span>
+        <span id="activeVoiceText">Voix · Locale</span>
+      </div>
+      <button id="quickNightToggle" type="button" class="hud-btn night-toggle-btn" aria-pressed="false" title="Activer / désactiver le mode lecture de nuit" data-en="🌙 Night">🌙 Nuit</button>
+      <button id="openAvatarPicker" type="button" class="hud-btn avatar-picker-btn" title="Choisir ou personnaliser l’avatar du professeur" data-en="🎭 Avatar">🎭 Avatar</button>
+      <label class="theme-picker bg-picker">
+        <span class="sr" data-en="Animated background">Fond animé</span>
+        <select id="bgEffectSelect" class="bg-effect-select" aria-label="Fond animé OriginKit">
+          <option value="lattice" data-en="✦ Lattice Flight">✦ Lattice Flight</option>
+          <option value="particles" data-en="✦ Particle Drift">✦ Particle Drift</option>
+          <option value="off" data-en="Static background">Fond fixe</option>
+        </select>
+      </label>
+      <label class="theme-picker">
+        <span class="sr" data-en="Theme">Thème</span>
+        <select id="themeSelect" aria-label="Thème visuel">
+          <option value="originkit" data-en="✨ OriginKit Academy">✨ OriginKit Academy</option>
+          <option value="emerald" data-en="Emerald Studio">Emerald Studio</option>
+          <option value="night" data-en="Night OLED (Reading)">🌙 Nuit sombre (OLED)</option>
+          <option value="midnight" data-en="Midnight Dark">🌌 Bleu minuit</option>
+          <option value="paper" data-en="Day / Warm Paper">☀️ Jour / Papier</option>
+        </select>
+      </label>
+      <button id="toggleWideMode" type="button" class="hud-btn" aria-pressed="false" data-en="Wide view">Vue large</button>
+      <button id="toggleRightPanel" type="button" class="icon-btn" aria-pressed="false" title="Afficher / masquer le panneau droit" aria-label="Afficher ou masquer le panneau droit">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#panel-right"></use></svg>
+      </button>
+      <label class="lang-picker"><span class="sr" data-en="Language">Langue</span><select id="language"><option value="fr">Français</option><option value="en">English</option></select></label>
+    </div>
+  </header>
+  <div id="voiceNoticeToast" class="voice-notice-toast" hidden role="status" aria-live="polite"></div>
+  <main>
+    <aside>
+      <div class="section-title"><h2 data-en="Library">Bibliothèque</h2><span id="libraryCount" class="count-badge"></span></div>
+      <form id="uploadForm" class="upload-zone">
+        <label class="file-label" for="file" data-en="Choose a PDF, Word, subtitles (.srt/.vtt), Markdown, audio or video">Choisir un PDF, Word, sous-titres (.srt/.vtt), Markdown, audio ou vidéo</label>
+        <input id="file" type="file" required accept=".pdf,.docx,.md,.srt,.vtt,.wav,.mp3,.ogg,.webm,.m4a,.mp4,.mov,.mkv,.flac">
+        <button class="primary" data-en="Import file">Importer le fichier</button>
+      </form>
+      <label for="documents" data-en="Study source">Support de cours</label>
+      <select id="documents"></select>
+      <div class="sidebar-platforms" role="group" aria-label="Plateformes de formation">
+        <button id="openMsLearn" type="button" class="ms-learn-shortcut" title="Formation Microsoft Learn (gratuit)">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#ms-learn"></use></svg>
+          <span data-en="Microsoft">Microsoft</span>
+        </button>
+        <button id="openGoogleLearn" type="button" class="ms-learn-shortcut google-learn-shortcut" title="Formation Google & Open (gratuit)">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#orbit"></use></svg>
+          <span data-en="Google">Google</span>
+        </button>
+        <button id="openUdemyLearn" type="button" class="ms-learn-shortcut udemy-learn-shortcut" title="Mes cours Udemy">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#notebook"></use></svg>
+          <span data-en="Udemy">Udemy</span>
+        </button>
+        <button id="openServiceNow" type="button" class="ms-learn-shortcut snow-learn-shortcut" title="ServiceNow (API REST & Formations)">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#zap"></use></svg>
+          <span data-en="ServiceNow">ServiceNow</span>
+        </button>
+        <button id="openNovaSavo" type="button" class="ms-learn-shortcut novasavo-learn-shortcut" title="NovaSavo — Cours gratuits & Certificats">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg?v=2#graduation"></use></svg>
+          <span data-en="NovaSavo">NovaSavo</span>
+        </button>
+      </div>
+      <form id="linkForm">
+        <label for="link" data-en="Course link (Microsoft, Google, NovaSavo, Python…)">Lien d’un cours (Microsoft, Google, NovaSavo, Python…)</label>
+        <input id="link" type="url" placeholder="https://…" required>
+        <label class="check"><input id="authorized" type="checkbox" required><span data-en="I am authorized to import this content">Je suis autorisé à importer ce contenu</span></label>
+        <button data-en="Import from link">Importer depuis le lien</button>
+      </form>
+      <div class="sidebar-actions">
+        <button id="indexDocument" data-en="Build semantic index" hidden>Créer l’index sémantique</button>
+        <button id="deleteDocument" class="danger" data-en="Delete source">Supprimer le support</button>
+        <button id="openSettingsModal" type="button" class="settings-launch-btn" title="Ouvrir les paramètres IA, voix et profil"><span aria-hidden="true">⚙️</span> <span data-en="Settings and data">Paramètres et données</span></button>
+      </div>
+    </aside>
+    <nav class="study-nav" aria-label="Étude / Study">
+      <button id="toggleNavIcons" type="button" class="nav-compact-toggle" aria-pressed="false" title="Basculer entre icônes seules et icônes avec texte" data-en="Icons only">⊟ Icônes</button>
+      <button data-panel="tutor" aria-pressed="true" title="Professeur">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#brain"></use></svg>
+        <span data-en="Tutor">Professeur</span>
+      </button>
+      <button data-panel="voiceRoom" aria-pressed="false" title="Conversation vocale">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#waves"></use></svg>
+        <span data-en="Conversation">Conversation</span>
+      </button>
+      <button data-panel="quiz" aria-pressed="false" title="Quiz">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#zap"></use></svg>
+        <span>Quiz</span>
+      </button>
+      <button data-panel="cards" aria-pressed="false" title="Fiches mémoire">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#shapes"></use></svg>
+        <span data-en="Flashcards">Fiches</span>
+      </button>
+      <button data-panel="summaryPane" aria-pressed="false" title="Résumé">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#scroll-text"></use></svg>
+        <span data-en="Summary">Résumé</span>
+      </button>
+      <button data-panel="audio" aria-pressed="false" title="Podcast / Audio">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#music"></use></svg>
+        <span data-en="Podcast">Audio</span>
+      </button>
+      <button data-panel="notesPane" aria-pressed="false" title="Notes">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#notebook"></use></svg>
+        <span data-en="Notes">Notes</span>
+      </button>
+      <button data-panel="mindmap" aria-pressed="false" title="Carte mentale">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#orbit"></use></svg>
+        <span data-en="Mind map">Carte mentale</span>
+      </button>
+      <button data-panel="progress" aria-pressed="false" title="Progression">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#chart-bar"></use></svg>
+        <span data-en="Progress">Progression</span>
+      </button>
+      <button data-panel="msLearn" class="nav-ms-learn" aria-pressed="false" title="Formation Microsoft">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#ms-learn"></use></svg>
+        <span data-en="Microsoft Training">Formation Microsoft</span>
+      </button>
+      <button id="navGoogleLearn" type="button" class="nav-google-learn" aria-pressed="false" title="Formation Google">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#orbit"></use></svg>
+        <span data-en="Google Training">Formation Google</span>
+      </button>
+      <button data-panel="udemyPane" class="nav-udemy" aria-pressed="false" title="Mes cours Udemy">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#notebook"></use></svg>
+        <span data-en="Udemy">Udemy</span>
+      </button>
+      <button data-panel="servicenowPane" class="nav-servicenow" aria-pressed="false" title="ServiceNow (API & Formations)">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#zap"></use></svg>
+        <span data-en="ServiceNow">ServiceNow</span>
+      </button>
+      <button data-panel="novasavoPane" class="nav-novasavo" aria-pressed="false" title="NovaSavo (Cours gratuits & Certificats)">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg?v=2#graduation"></use></svg>
+        <span data-en="NovaSavo">NovaSavo</span>
+      </button>
+    </nav>
+    <section id="reader" class="workspace pdf-reader" hidden aria-label="Lecteur de document">
+      <div class="reader-toolbar">
+        <button id="pagePrev" data-en="Previous page">Page précédente</button>
+        <label for="pageNumber" data-en="Page">Page</label>
+        <input id="pageNumber" type="number" min="1" value="1">
+        <span id="pageTotal"></span>
+        <select id="learnUnits" aria-label="Unités du cours" hidden></select>
+        <a id="learnSource" target="_blank" rel="noopener noreferrer" data-en="Open in Microsoft Learn" hidden>Ouvrir dans Microsoft Learn</a>
+        <button id="pageNext" data-en="Next page">Page suivante</button>
+        <label for="pdfZoom" data-en="Zoom">Zoom</label>
+        <select id="pdfZoom"><option value="fit" data-en="Fit width">Ajuster</option><option>125 %</option><option>150 %</option><option>200 %</option></select>
+        <button id="studyTimer" type="button" data-en="Start timer">Démarrer le minuteur</button>
+        <output id="studyElapsed" hidden></output>
+        <button id="focusCourseBtn" type="button" class="focus-course-btn" aria-pressed="false" data-en="Course focus">Mode grand écran</button>
+        <button id="pdfDownload" data-en="Download PDF">Télécharger le PDF</button>
+      </div>
+      <div id="readerCourseBar" class="reader-course-bar">
+        <button id="readerStartLesson" type="button" data-en="Start lesson">Commencer la leçon</button>
+        <button id="readerContinueBtn" type="button" class="primary" data-en="Continue course ▶">Continuer le cours ▶</button>
+        <button id="readerNextStepBtn" type="button" data-en="Next step ⏭">Étape suivante</button>
+        <button id="readerQuizBtn" type="button" data-en="Chapter quiz">Quiz du chapitre</button>
+        <button id="readerIllustrateBtn" type="button" class="ai-image-btn" data-en="🎨 AI illustrate section">🎨 Illustrer avec l’IA</button>
+      </div>
+      <form id="readerFind" class="reader-toolbar">
+        <label for="readerQuery" data-en="Search document">Rechercher dans le document</label>
+        <input id="readerQuery" type="search" required minlength="2" maxlength="100">
+        <button data-en="Search">Rechercher</button>
+        <select id="readerMatches" aria-label="Pages trouvées / Matching pages" hidden></select>
+      </form>
+      <div id="readerTeachingBanner" class="reader-teaching-banner" hidden aria-live="polite">
+        <div class="teaching-head">
+          <span class="teaching-pulse" aria-hidden="true"></span>
+          <strong id="readerTeachingTitle" data-en="Live tutor explanation">Explication du professeur en direct</strong>
+          <span id="readerTeachingStep" class="teaching-step-badge" hidden></span>
+          <div class="teaching-head-actions">
+            <button id="toggleTeachingBanner" type="button" class="teaching-mini-btn" aria-expanded="true" data-en="Compact">Réduire</button>
+            <button id="readerStopAudio" type="button" class="teaching-mini-btn" data-en="Stop audio" hidden>Arrêter</button>
+          </div>
+        </div>
+        <div id="readerTeachingCaption" class="teaching-live-text"></div>
+        <div class="teaching-progress-track" aria-hidden="true"><span id="readerSpeechProgressBar"></span></div>
+      </div>
+      <p id="readerStatus" role="status"></p>
+      <section id="readerRoadmapDock" class="reader-roadmap-dock" hidden aria-label="Plan complet des leçons du cours">
+        <div class="reader-visual-head">
+          <div class="roadmap-title-wrap">
+            <strong id="readerRoadmapTitle" data-en="Detailed course table of contents">🗺️ Sommaire détaillé du cours</strong>
+            <span id="readerRoadmapProgress" class="teaching-step-badge"></span>
+          </div>
+          <div class="actions">
+            <button id="toggleRoadmapListBtn" type="button" class="teaching-mini-btn" aria-expanded="true" data-en="Compact">Réduire</button>
+            <button id="closeRoadmapDockBtn" type="button" class="teaching-mini-btn" data-en="Hide">Masquer</button>
+          </div>
+        </div>
+        <ol id="readerRoadmapList" class="reader-roadmap-list"></ol>
+      </section>
+      <section id="readerYoutubeDock" class="reader-youtube-dock" hidden aria-label="Lecteur YouTube intégré dans Professeur IA">
+        <div class="reader-visual-head">
+          <strong id="readerYoutubeTitle" data-en="YouTube video in Professeur IA">▶ Vidéo YouTube sur Professeur IA</strong>
+          <div class="actions">
+            <button id="readerYoutubeSwitchAiBtn" type="button" class="primary" hidden data-en="🤖 Switch to AI course">🤖 Suivre avec Professeur IA</button>
+            <a id="readerYoutubeExtLink" class="ms-card-link" data-external-youtube="1" target="_blank" rel="noopener noreferrer" data-en="Open on YouTube ↗">Ouvrir sur YouTube ↗</a>
+            <button id="closeReaderYoutubeBtn" type="button" data-en="Close">✕ Fermer</button>
+          </div>
+        </div>
+        <div class="reader-youtube-frame-box">
+          <iframe id="readerYoutubeIframe" title="Lecteur YouTube intégré" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+        </div>
+      </section>
+      <div class="reader-page" id="readerPageStage"><img id="pdfImage" alt="" hidden><div id="pdfText" hidden></div></div>
+      <section id="readerQuizDock" class="reader-quiz-dock" hidden aria-label="Quiz sur l’écran principal">
+        <div class="reader-visual-head">
+          <strong id="readerQuizTitle" data-en="Chapter quiz">Quiz du chapitre</strong>
+          <button id="hideReaderQuiz" type="button" data-en="Close">Fermer</button>
+        </div>
+        <div id="readerQuizBody"></div>
+      </section>
+      <section id="readerVisualDock" class="reader-visual-dock" hidden aria-label="Illustration de la section expliquée">
+        <div class="reader-visual-head">
+          <strong id="readerVisualTitle" data-en="Visual explanation of this section">Illustration de la section expliquée</strong>
+          <div class="actions">
+            <button id="expandReaderVisualBtn" type="button" data-en="Full screen">🔍 Plein écran</button>
+            <button id="hideReaderVisual" type="button" data-en="Hide">Masquer</button>
+          </div>
+        </div>
+        <div id="readerVisualBody"></div>
+      </section>
+    </section>
+    <section class="workspace classroom">
+      <div class="workspace-header">
+        <div class="hero-orbital" aria-hidden="true">
+          <span class="orb-ring orb-ring-a"></span>
+          <span class="orb-ring orb-ring-b"></span>
+          <span class="orb-core"></span>
+        </div>
+        <div class="hero-copy">
+          <h1 id="title" data-en="Study workspace">Espace d’étude</h1>
+          <p id="sourceMeta"></p>
+          <button id="toggleReader" type="button" data-en="Document view">Vue document</button>
+        </div>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <details id="webLookup">
+        <summary data-en="Search the web">Chercher sur le Web</summary>
+        <form id="webQuestionForm">
+          <label for="webQuestion" data-en="Question to send">Question à envoyer</label>
+          <input id="webQuestion" type="search" required minlength="3" maxlength="500">
+          <label for="webProvider" data-en="Search source">Source de recherche</label>
+          <select id="webProvider">
+            <option value="wikipedia" data-en="Wikipedia + local tutor">Wikipédia + professeur local</option>
+            <option value="google" disabled data-en="Google Search with Gemini (billing may apply)">Recherche Google avec Gemini (frais possibles)</option>
+          </select>
+          <button type="submit" data-en="Search and explain">Chercher et expliquer</button>
+        </form>
+        <article id="webAnswer" class="study-item" aria-live="polite" hidden></article>
+      </details>
+      <section id="tutor" class="panel">
+        <div class="segmented-switch chat-mode-switch" role="group" aria-label="Mode de discussion">
+          <button type="button" id="chatModeSource" class="seg-btn is-active" aria-pressed="true" data-en="Chat with source">Chat avec la source</button>
+          <button type="button" id="chatModeAi" class="seg-btn" aria-pressed="false" data-en="Chat with AI">Chat avec l’IA</button>
+        </div>
+        <div class="controls">
+          <label for="sessions" data-en="Conversation">Conversation</label><select id="sessions"></select>
+          <label for="level" data-en="Level">Niveau</label><select id="level">
+            <option value="beginner" data-en="Beginner">Débutant</option>
+            <option value="intermediate" data-en="Intermediate">Intermédiaire</option>
+            <option value="advanced" data-en="Advanced">Avancé</option>
+          </select>
+        </div>
+        <div id="tutorPager" class="turn-pager" hidden></div>
+        <div id="conversation" class="conversation" aria-live="polite"></div>
+        <div class="actions">
+          <button id="lesson" data-en="Start a lesson">Commencer une leçon</button>
+          <button id="next" data-en="Next step">Étape suivante</button>
+          <button id="summary" data-en="Summarize">Faire une synthèse</button>
+        </div>
+        <form id="questionForm" class="composer-box">
+          <label for="question" data-en="Your question or answer">Votre question ou réponse</label>
+          <textarea id="question" maxlength="4000" rows="3" placeholder="Demandez ce que vous voulez à Professeur IA…"></textarea>
+          <div class="actions">
+            <button class="primary" data-en="Send">Envoyer</button>
+            <button type="button" id="requestVisual" data-en="Explain with a visual">Expliquer avec un visuel</button>
+            <button type="button" id="requestIllustration" data-en="Illustration">Illustration</button>
+            <button type="button" id="requestAiImage" class="ai-image-btn" data-en="🎨 AI Image">🎨 Image IA</button>
+            <button type="button" id="mic" data-en="Record a question">Enregistrer une question</button>
+          </div>
+        </form>
+        <div class="audio-controls">
+          <label class="check"><input type="checkbox" id="autoRead"><span data-en="Read replies aloud">Lire les réponses à voix haute</span></label>
+          <button id="repeat" data-en="Repeat">Répéter</button>
+          <button id="stopSpeak" data-en="Stop audio">Arrêter la lecture</button>
+          <p id="tutorAudioStatus" role="status"></p>
+          <div id="tutorAudio"></div>
+        </div>
+      </section>
+      <section id="voiceRoom" class="panel" hidden>
+        <div class="voice-room-head">
+          <h2 data-en="Conversation">Conversation</h2>
+          <button id="voiceConversation" class="voice-start" type="button" aria-pressed="false">
+            <span class="voice-mic" aria-hidden="true"></span>
+            <span id="voiceLabel" data-en="Start conversation">Démarrer la conversation</span>
+          </button>
+          <div class="voice-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <label for="voiceEngine" data-en="Voice engine">Moteur vocal</label>
+          <select id="voiceEngine"><option value="local" data-en="Local voice">Voix locale</option><option value="gemini">Gemini Live</option></select>
+          <label id="liveConsentRow" class="check" hidden><input id="liveConsent" type="checkbox">
+            <span data-en="I allow sending my microphone recordings, excerpts and recent turns to Google for this conversation.">J’autorise l’envoi de mes enregistrements micro, d’extraits et des échanges récents à Google pour cette conversation.</span>
+          </label>
+          <label class="check web-fallback-row"><input id="allowWebFallback" type="checkbox">
+            <span data-en="Allow local AI to search the Web (Wikipedia) when the course doesn’t have the answer">Autoriser l’IA locale à chercher sur le Web (Wikipédia) si le cours ne répond pas</span>
+          </label>
+          <progress id="voicePreparation" max="2" value="0" aria-label="Préparation / Preparation"></progress>
+          <p id="voiceState" role="status" data-en="Start the microphone to check the tutor.">Démarre le micro pour vérifier que le professeur répond.</p>
+          <button id="voiceInterrupt" type="button" data-en="Interrupt and speak" hidden>Interrompre et parler</button>
+          <button id="followConversationLesson" type="button" data-en="Explain the course page by page">Expliquer le cours page par page</button>
+          <div id="voicePlayer"></div>
+        </div>
+        <div id="voicePager" class="turn-pager" hidden></div>
+        <div id="voiceTranscript" class="conversation" aria-live="polite"></div>
+        <form id="voiceQuestionForm" class="composer-box">
+          <label for="voiceQuestion" data-en="Write a question or follow-up">Écris une question ou une relance</label>
+          <textarea id="voiceQuestion" rows="2" maxlength="4000" required></textarea>
+          <button class="primary" data-en="Send">Envoyer</button>
+        </form>
+      </section>
+      <section id="quiz" class="panel" hidden>
+        <div class="feature-hero">
+          <h2 data-en="Think you master it? Prove it.">Vous pensez maîtriser ? Prouvez-le.</h2>
+          <p data-en="Professeur IA analyzes your course and builds targeted quizzes with cited explanations.">Professeur IA analyse votre support et crée un quiz adapté avec explications citées.</p>
+        </div>
+        <div class="actions">
+          <button id="createQuiz" class="primary" data-en="New quiz">Nouveau quiz</button>
+          <button id="createExam" data-en="New exam">Nouvel examen</button>
+          <select id="quizHistory" aria-label="Historique des quiz / Quiz history"></select>
+        </div>
+        <div class="actions">
+          <label for="quizChapter" data-en="Chapter">Chapitre</label>
+          <select id="quizChapter" disabled></select>
+          <button id="createChapterQuiz" type="button" data-en="Create chapter quiz" disabled>Créer le quiz du chapitre</button>
+        </div>
+        <h2 id="chapterQuizTitle"></h2>
+        <form id="quizForm"><div id="quizQuestions"></div><button class="primary" id="submitQuiz" hidden data-en="Submit answers">Remettre mes réponses</button></form>
+        <div id="quizResults"></div>
+        <button id="nextChapterQuiz" type="button" data-en="Quiz for the next chapter" hidden>Quiz du chapitre suivant</button>
+        <button id="continueLesson" type="button" data-en="Continue the lesson" hidden>Continuer la leçon</button>
+      </section>
+      <section id="cards" class="panel" hidden>
+        <div class="cards-coverage-card">
+          <div class="coverage-head">
+            <span data-en="Overall syllabus coverage">Couverture globale du programme</span>
+            <strong id="cardsCoveragePct">0 %</strong>
+          </div>
+          <div class="coverage-bar"><span id="cardsCoverageFill"></span></div>
+        </div>
+        <div class="cards-cta-stack">
+          <button id="reviewCardsBtn" type="button" class="primary cards-big-cta" data-en="Review flashcards">Réviser (0 à revoir)</button>
+          <button id="createCards" class="cards-secondary-cta" data-en="Generate flashcards">Créer des fiches</button>
+        </div>
+        <div class="cards-quick-links">
+          <button id="toggleManualCard" type="button" class="link-btn" data-en="+ Create a flashcard">+ Créer une fiche</button>
+          <button id="toggleAllCards" type="button" class="link-btn" data-en="Browse all cards">Voir les fiches</button>
+        </div>
+        <form id="manualCardForm" class="study-item manual-card-form" hidden>
+          <h3 data-en="New manual flashcard">Nouvelle fiche manuelle</h3>
+          <label for="manualCardQ" data-en="Question (front)">Question (recto)</label>
+          <input id="manualCardQ" type="text" required minlength="2" maxlength="800" placeholder="Ex. Qu’est-ce qu’un groupe de ressources Azure ?">
+          <label for="manualCardA" data-en="Answer (back)">Réponse (verso)</label>
+          <textarea id="manualCardA" rows="3" required maxlength="1200" placeholder="Conteneur logique regroupant des ressources Azure liées…"></textarea>
+          <div class="actions">
+            <button type="submit" class="primary" data-en="Save flashcard">Enregistrer la fiche</button>
+            <button type="button" id="cancelManualCard" data-en="Cancel">Annuler</button>
+          </div>
+        </form>
+        <div id="cardsDeckSummary" class="deck-summary-card" hidden></div>
+        <div id="cardView"></div>
+        <div id="allCardsList" class="all-cards-list" hidden></div>
+        <details id="pdfFiguresBox" class="pdf-figures-box" hidden>
+          <summary><span data-en="Figures in this PDF">Figures de ce PDF</span> <span id="pdfFiguresCount" class="count-badge">0</span></summary>
+          <p class="figures-hint" data-en="Mask labels on any diagram to create an interactive image-occlusion flashcard.">Masquez les étiquettes d’un schéma pour créer une carte à masques interactive.</p>
+          <div id="pdfFiguresGrid" class="pdf-figures-grid"></div>
+        </details>
+      </section>
+      <section id="summaryPane" class="panel" hidden>
+        <div class="summary-head-bar">
+          <h2 data-en="Summary">Résumé</h2>
+          <div class="summary-controls">
+            <label class="check"><input type="checkbox" id="summaryIllustration"><span data-en="Include an illustration">Inclure une illustration</span></label>
+            <button id="generateSummary" class="primary" data-en="Generate summary">Générer un résumé</button>
+          </div>
+        </div>
+        <div id="summaryProgress" class="summary-progress" hidden>
+          <div class="progress-orbit-ring" aria-hidden="true"></div>
+          <h3 data-en="Distilling key ideas into a clear thread">On condense l’essentiel en un fil clair</h3>
+          <p id="summaryProgressMeta" class="summary-progress-meta">Résumé · Étape 1 sur 4</p>
+          <ol class="summary-steps">
+            <li data-step="1" data-en="Reading your source">Lecture de votre source</li>
+            <li data-step="2" data-en="Identifying key concepts">Repérage des notions clés</li>
+            <li data-step="3" data-en="Writing your summary">Rédaction de votre résumé</li>
+            <li data-step="4" data-en="Checking against your source">Vérification par rapport à votre source</li>
+          </ol>
+          <div class="did-you-know">
+            <strong data-en="Did you know?">Le saviez-vous ?</strong>
+            <p data-en="Real progress often comes from making or refining a summary, not only reading it.">Le vrai progrès vient souvent de faire ou de retoucher un résumé, pas seulement de le lire.</p>
+          </div>
+        </div>
+        <div id="summaryResults"></div>
+      </section>
+      <section id="audio" class="panel" hidden>
+        <div class="feature-hero">
+          <h2 data-en="Listen once. Remember longer.">Écoutez-le une fois. Retenez-le plus longtemps.</h2>
+          <p data-en="Choose a duration and target specific chapters or the entire source.">Choisissez la durée et les chapitres à transformer en podcast ou cours audio.</p>
+        </div>
+        <div class="podcast-builder">
+          <div class="builder-group">
+            <span class="builder-label" data-en="Duration">Durée</span>
+            <div class="pill-group" id="podcastDurationGroup" role="radiogroup" aria-label="Durée du podcast">
+              <button type="button" class="pill-choice is-active" data-duration="short" aria-pressed="true" data-en="Short · ~3 min">Court · environ 3 min</button>
+              <button type="button" class="pill-choice" data-duration="medium" aria-pressed="false" data-en="Medium · ~7 min">Moyen · environ 7 min</button>
+              <button type="button" class="pill-choice" data-duration="long" aria-pressed="false" data-en="Long · ~12 min">Long · environ 12 min</button>
+            </div>
+          </div>
+          <div class="builder-group">
+            <span class="builder-label" data-en="Generate podcast on">Générer un podcast sur</span>
+            <details id="podcastChapterPicker" class="chapter-picker">
+              <summary id="podcastChapterSummary" data-en="Entire source">Toute la source</summary>
+              <div id="podcastChapterList" class="chapter-checklist"></div>
+            </details>
+          </div>
+          <div class="actions">
+            <button id="createPodcast" class="primary" data-en="Create a podcast">Créer un podcast</button>
+            <button id="createAudioLesson" data-en="Create an audio lesson">Créer un cours audio</button>
+          </div>
+        </div>
+        <div id="podcasts"></div>
+        <audio id="player" controls hidden></audio>
+        <button id="stopPodcast" data-en="Stop audio">Arrêter la lecture</button>
+      </section>
+      <section id="notesPane" class="panel notes-panel" hidden>
+        <div class="notes-topbar">
+          <select id="noteSelector" aria-label="Mes notes"></select>
+          <div class="notes-topbar-actions">
+            <span id="noteCardsCount" class="count-badge">0</span>
+            <button id="notesReviewBtn" type="button" class="primary" data-en="Review">▶ Réviser</button>
+            <button id="newNoteBtn" type="button" data-en="New note">Nouvelle note</button>
+          </div>
+        </div>
+        <div class="notes-callout">
+          <div>
+            <strong data-en="Turn your notes into flashcards">Vos notes deviennent des cartes</strong>
+            <p data-en="Write Q:/R:, Term : Definition, or headings and convert them in one click.">Écrivez Q:/R:, Terme : Définition ou des sections, puis convertissez en 1 clic.</p>
+          </div>
+          <button id="convertNoteToCards" type="button" class="primary" data-en="Convert to cards">Créer des fiches</button>
+        </div>
+        <input id="noteTitle" class="note-title-input" type="text" maxlength="240" placeholder="Le titre va ici…">
+        <div class="note-templates" role="group" aria-label="Modèles de notes">
+          <span class="templates-label" data-en="Start from a template">Partir d’un modèle</span>
+          <button type="button" class="tpl-chip" data-note-tpl="course" data-en="Course sheet">Fiche de cours</button>
+          <button type="button" class="tpl-chip" data-note-tpl="exam" data-en="Exam prep">Préparation d’examen</button>
+          <button type="button" class="tpl-chip" data-note-tpl="lab" data-en="Lab report">Compte rendu de TP</button>
+          <button type="button" class="tpl-chip" data-note-tpl="article" data-en="Article reading">Lecture d’article</button>
+          <button type="button" class="tpl-chip" data-note-tpl="cornell" data-en="Cornell method">Méthode Cornell</button>
+        </div>
+        <textarea id="noteContent" class="note-editor" rows="12" maxlength="40000" placeholder="Prenez vos notes ici… (Astuce : utilisez « Terme : Définition » ou « Q: … / R: … » pour créer des fiches automatiquement)"></textarea>
+        <div class="actions notes-footer">
+          <button id="saveNoteBtn" type="button" class="primary" data-en="Save note">Enregistrer la note</button>
+          <button id="exportNoteBtn" type="button" data-en="Export Markdown">Exporter (.md)</button>
+          <button id="deleteNoteBtn" type="button" class="danger" data-en="Delete note" hidden>Supprimer</button>
+          <span id="noteStatus" role="status"></span>
+        </div>
+      </section>
+      <section id="mindmap" class="panel" hidden>
+        <h2 data-en="Mind map">Carte mentale</h2>
+        <button id="generateMindmap" class="primary" data-en="Generate mind map">Créer une carte mentale</button>
+        <div id="mindmapResults"></div>
+      </section>
+      <section id="progress" class="panel" hidden><div id="metrics" class="metrics"></div><div id="studyPlan"></div></section>
+      <section id="msLearn" class="panel ms-learn-panel" hidden>
+        <div class="ms-learn-head">
+          <div class="ms-learn-title-block">
+            <h2 id="msLearnTitle" data-en="Microsoft Learn Training (Free)">Formation Microsoft Learn (100 % gratuit)</h2>
+            <p id="msLearnMeta" class="ms-learn-meta" data-en="Browse official free courses and import any course directly into Professeur IA.">Parcourez tous les cours gratuits en français et importez-les directement dans Professeur IA.</p>
+          </div>
+          <button id="msLearnRefresh" type="button" data-en="Refresh catalog">Actualiser le catalogue</button>
+        </div>
+        <div id="learnPlatformTabs" class="learn-platform-tabs" role="tablist" aria-label="Plateformes de formation gratuite">
+          <button type="button" class="platform-tab is-active" role="tab" aria-selected="true" data-learn-platform="microsoft" data-en="Microsoft Learn">Microsoft Learn</button>
+          <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="google" data-en="Google Training (24)">Formation Google (24)</button>
+          <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="open" data-en="Python · MDN · K8s · Git (11)">Python · MDN · K8s · Git (11)</button>
+          <button type="button" class="platform-tab" role="tab" aria-selected="false" data-learn-platform="all-open" data-en="All Google + Open (35)">Tout Google + Open (35)</button>
+        </div>
+        <details id="learnProfileSyncBox" class="learn-profile-sync-box">
+          <summary>
+            <span id="learnProfileSyncSummaryText" data-en="🏅 Connect my profile & sync badges">🏅 Mon profil &amp; Mes badges (Microsoft Learn / Google)</span>
+            <span id="learnProfileSyncPill" class="profile-sync-pill" data-en="Not connected">Non connecté</span>
+          </summary>
+          <div class="learn-profile-sync-body">
+            <p id="learnProfileSyncNote" class="profile-sync-note" data-en="Connect your public profile URL to import your official badges, certifications and completed courses into Professeur IA. Final quizzes/labs are validated on the official site via the Validate link on each course.">Connectez l’URL de votre profil public pour afficher et actualiser vos badges, certifications et cours terminés dans Professeur IA. La validation finale des examens et badges s’effectue sur le site officiel via le bouton « Valider ↗ » de chaque cours.</p>
+            <form id="msProfileSyncForm" class="profile-sync-form">
+              <div class="profile-sync-fields">
+                <label><span data-en="Microsoft Learn public profile URL or username">Profil public Microsoft Learn (URL ou pseudo)</span>
+                  <input id="msProfileUrl" type="text" maxlength="500" placeholder="https://learn.microsoft.com/fr-fr/users/mon-pseudo">
+                </label>
+                <label><span data-en="Shared Transcript URL (optional — for certifications & modules)">Lien de partage du relevé Transcript (optionnel — certifications &amp; modules)</span>
+                  <input id="msTranscriptUrl" type="url" maxlength="500" placeholder="https://learn.microsoft.com/fr-fr/users/…/transcript/…">
+                </label>
+              </div>
+              <div class="actions">
+                <button type="submit" class="primary" data-en="Connect & sync Microsoft Learn">Connecter &amp; synchroniser</button>
+                <button type="button" id="msProfileRefreshBtn" hidden data-en="Refresh badges">Actualiser mes badges</button>
+                <button type="button" id="msProfileDisconnectBtn" class="danger" hidden data-en="Disconnect">Déconnecter</button>
+                <a class="ms-card-link" href="https://learn.microsoft.com/fr-fr/users/me/achievements" target="_blank" rel="noopener noreferrer" data-en="My Microsoft Learn profile ↗">Mon profil Microsoft Learn ↗</a>
+              </div>
+            </form>
+            <form id="googleProfileSyncForm" class="profile-sync-form" hidden>
+              <div class="profile-sync-fields">
+                <label><span data-en="Google Cloud Skills Boost, g.dev or Credly public profile URL">URL de profil public Google Cloud Skills Boost, g.dev ou Credly</span>
+                  <input id="googleProfileUrl" type="url" maxlength="500" placeholder="https://www.cloudskillsboost.google/public_profiles/… ou https://g.dev/… ou https://www.credly.com/users/…">
+                </label>
+              </div>
+              <div class="actions">
+                <button type="submit" class="primary" data-en="Connect & sync Google">Connecter &amp; synchroniser</button>
+                <button type="button" id="googleProfileRefreshBtn" hidden data-en="Refresh Google badges">Actualiser mes badges</button>
+                <button type="button" id="googleProfileDisconnectBtn" class="danger" hidden data-en="Disconnect">Déconnecter</button>
+                <a class="ms-card-link" href="https://www.cloudskillsboost.google/profile/paths" target="_blank" rel="noopener noreferrer" data-en="Google Skills Boost ↗">Google Skills Boost ↗</a>
+                <a class="ms-card-link" href="https://developers.google.com/profile" target="_blank" rel="noopener noreferrer" data-en="Google Developer Profile ↗">Google Developer Profile ↗</a>
+              </div>
+            </form>
+            <p id="learnProfileSyncStatus" class="profile-sync-status" role="status" aria-live="polite"></p>
+            <div id="learnProfileBadgesResult" class="profile-badges-result" hidden></div>
+          </div>
+        </details>
+        <form id="msLearnSearchForm" class="ms-learn-search">
+          <label class="sr" for="msLearnQuery" data-en="Search free online courses">Rechercher une formation gratuite</label>
+          <input id="msLearnQuery" type="search" maxlength="200"
+                 placeholder="Rechercher un cours (Azure, Google Cloud, IA, Machine Learning, Python, Web, Git…)">
+          <button type="submit" class="primary" data-en="Search">Rechercher</button>
+        </form>
+        <div id="msLearnChips" class="ms-learn-chips" role="group" aria-label="Thèmes rapides">
+          <button type="button" class="ms-chip is-active" data-ms-topic="" data-en="All">Tous</button>
+          <button type="button" class="ms-chip" data-ms-topic="azure">Azure</button>
+          <button type="button" class="ms-chip" data-ms-topic="ai" data-en="AI & Copilot">IA &amp; Copilot</button>
+          <button type="button" class="ms-chip" data-ms-topic="m365">Microsoft 365</button>
+          <button type="button" class="ms-chip" data-ms-topic="power-platform">Power Platform</button>
+          <button type="button" class="ms-chip" data-ms-topic="dotnet">.NET &amp; C#</button>
+          <button type="button" class="ms-chip" data-ms-topic="github">GitHub</button>
+          <button type="button" class="ms-chip" data-ms-topic="security" data-en="Security">Sécurité</button>
+          <button type="button" class="ms-chip" data-ms-topic="python">Python</button>
+        </div>
+        <div id="openLearnChips" class="ms-learn-chips" role="group" aria-label="Thèmes Google et Open" hidden>
+          <button type="button" class="ms-chip is-active" data-open-topic="" data-en="All">Tous</button>
+          <button type="button" class="ms-chip" data-open-topic="google cloud">Google Cloud</button>
+          <button type="button" class="ms-chip" data-open-topic="machine learning" data-en="AI & ML">IA &amp; Machine Learning</button>
+          <button type="button" class="ms-chip" data-open-topic="web" data-en="Web & HTML/CSS">Web &amp; HTML/CSS</button>
+          <button type="button" class="ms-chip" data-open-topic="javascript">JavaScript</button>
+          <button type="button" class="ms-chip" data-open-topic="python">Python</button>
+          <button type="button" class="ms-chip" data-open-topic="kubernetes">Kubernetes</button>
+          <button type="button" class="ms-chip" data-open-topic="git">Git</button>
+          <button type="button" class="ms-chip" data-open-topic="securite" data-en="Security">Sécurité</button>
+          <button type="button" class="ms-chip" data-open-topic="redaction" data-en="Technical Writing">Rédaction tech</button>
+        </div>
+        <div class="ms-learn-filters">
+          <label><span data-en="Type">Type</span>
+            <select id="msLearnKind">
+              <option value="all" data-en="All courses">Cours, parcours &amp; modules</option>
+              <option value="course" data-en="Certification courses">Cours certifiants (MD-102, AZ-900…)</option>
+              <option value="path" data-en="Learning paths">Parcours complets</option>
+              <option value="module" data-en="Modules">Modules</option>
+            </select>
+          </label>
+          <label id="msLearnProductWrap"><span data-en="Product">Produit</span>
+            <select id="msLearnProduct"><option value="" data-en="All products">Tous les produits</option></select>
+          </label>
+          <label><span data-en="Level">Niveau</span>
+            <select id="msLearnLevel"><option value="" data-en="All levels">Tous les niveaux</option></select>
+          </label>
+          <label id="msLearnRoleWrap"><span data-en="Role">Rôle</span>
+            <select id="msLearnRole"><option value="" data-en="All roles">Tous les rôles</option></select>
+          </label>
+        </div>
+        <div id="msLearnPathBanner" class="ms-learn-path-banner" hidden></div>
+        <p id="msLearnStatus" class="ms-learn-status" role="status" aria-live="polite"></p>
+        <div id="msLearnGrid" class="ms-learn-grid"></div>
+        <div id="msLearnPager" class="ms-learn-pager" hidden></div>
+      </section>
+      <section id="udemyPane" class="panel udemy-panel" hidden>
+        <div class="ms-learn-head">
+          <div class="ms-learn-title-block">
+            <h2 data-en="My Udemy Courses">Mes cours Udemy</h2>
+            <p class="ms-learn-meta" data-en="Study your own Udemy courses in Professeur IA using official transcripts, subtitles (.srt/.vtt), notes, PDFs or videos.">Étudiez vos propres cours Udemy avec Professeur IA : collez la transcription officielle d’Udemy, importez vos sous-titres (.srt/.vtt), slides PDF ou ressources pour générer le cours, les quiz et les fiches.</p>
+          </div>
+          <a class="udemy-open-btn" href="https://www.udemy.com/home/my-courses/" target="_blank" rel="noopener noreferrer" data-en="Open My Udemy Courses ↗">Ouvrir Mes cours Udemy ↗</a>
+        </div>
+        <form id="udemyImportForm" class="udemy-card">
+          <h3 data-en="1. Paste a Udemy transcript or lesson notes">1. Coller une transcription ou des notes Udemy</h3>
+          <p class="udemy-hint" data-en="In the Udemy player, open the Transcript tab, copy the text and paste it below. Separate multiple chapters with ## Chapter title.">Dans le lecteur Udemy, cliquez sur l’onglet <strong>Transcription</strong>, copiez le texte et collez-le ici. Astuce : séparez plusieurs chapitres avec <code>## Titre du chapitre</code>.</p>
+          <div class="udemy-fields">
+            <label><span data-en="Udemy course title">Titre du cours Udemy</span>
+              <input id="udemyCourseTitle" type="text" required minlength="2" maxlength="180" placeholder="Ex. Formation complète Azure AZ-900, Python Pro…">
+            </label>
+            <label><span data-en="Chapter / lesson title (optional)">Titre du chapitre / de la leçon (optionnel)</span>
+              <input id="udemyChapterTitle" type="text" maxlength="160" placeholder="Ex. Section 1 — Introduction au Cloud">
+            </label>
+          </div>
+          <div class="udemy-fields">
+            <label><span data-en="Add to an existing course (optional)">Ajouter comme nouveau chapitre d’un cours existant (optionnel)</span>
+              <select id="udemyAppendDoc"><option value="" data-en="Create a new Udemy course">Créer un nouveau cours Udemy</option></select>
+            </label>
+            <label><span data-en="Udemy course URL (optional)">Lien de votre cours Udemy (optionnel)</span>
+              <input id="udemyCourseUrl" type="url" maxlength="1000" placeholder="https://www.udemy.com/course/…">
+            </label>
+          </div>
+          <label for="udemyTranscript" data-en="Transcript or notes">Transcription ou notes du cours</label>
+          <textarea id="udemyTranscript" rows="8" required minlength="20" maxlength="1200000" placeholder="Collez la transcription Udemy (ou un contenu .vtt / .srt / Markdown)…"></textarea>
+          <div class="actions">
+            <button type="submit" class="primary" data-en="Import into Professeur IA">Importer dans Professeur IA</button>
+            <span id="udemyStatus" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+        <form id="udemyFileForm" class="udemy-card">
+          <h3 data-en="2. Import Udemy resource files or subtitles">2. Importer des fichiers Udemy (sous-titres, PDF, slides, vidéos)</h3>
+          <p class="udemy-hint" data-en="Upload downloadable resources from your Udemy course (.srt, .vtt, .txt, .md, .pdf, .docx, .mp4, .mp3).">Importez directement les ressources téléchargées depuis l’onglet <strong>Ressources</strong> d’Udemy : sous-titres <code>.srt</code> / <code>.vtt</code>, notes <code>.txt</code> / <code>.md</code>, slides <code>.pdf</code> / <code>.docx</code> ou vidéos <code>.mp4</code>.</p>
+          <div class="udemy-file-row">
+            <input id="udemyFile" type="file" required accept=".srt,.vtt,.txt,.md,.pdf,.docx,.mp4,.mp3,.wav,.m4a,.webm,.mov,.mkv,.ogg,.flac">
+            <button type="submit" class="primary" data-en="Import file">Importer ce fichier</button>
+          </div>
+        </form>
+      </section>
+      <section id="servicenowPane" class="panel snow-panel" hidden>
+        <div class="ms-learn-head">
+          <div class="ms-learn-title-block">
+            <h2 data-en="ServiceNow (REST API & Courses)">ServiceNow (API REST &amp; Formations)</h2>
+            <p class="ms-learn-meta" data-en="Connect your ServiceNow PDI or enterprise instance via official REST API to import Knowledge Base articles, or browse official portals & video courses.">Connectez votre instance ServiceNow (PDI gratuite ou entreprise) via l’API REST officielle pour importer vos articles Knowledge Base (<code>kb_knowledge</code>), ou accédez à ServiceNow University et aux cours vidéo.</p>
+          </div>
+          <div class="snow-portal-links">
+            <a class="udemy-open-btn" href="https://learning.servicenow.com/" target="_blank" rel="noopener noreferrer" data-en="ServiceNow University ↗">ServiceNow University ↗</a>
+            <a class="udemy-open-btn snow-dev-btn" href="https://developer.servicenow.com/" target="_blank" rel="noopener noreferrer" data-en="Developer Portal (PDI) ↗">Developer Portal (PDI) ↗</a>
+          </div>
+        </div>
+        <form id="snowConfigForm" class="udemy-card">
+          <div class="ms-learn-head">
+            <h3 data-en="1. Connect your ServiceNow instance (REST API)">1. Connecter votre instance ServiceNow (API REST chiffrée DPAPI)</h3>
+            <span id="snowConnBadge" class="ms-badge" data-en="Not connected">Non connecté</span>
+          </div>
+          <div class="udemy-fields">
+            <label><span data-en="ServiceNow instance">Instance ServiceNow (*.service-now.com)</span>
+              <input id="snowInstance" type="text" required maxlength="200" placeholder="ex. dev123456.service-now.com">
+            </label>
+            <label><span data-en="Authentication">Authentification</span>
+              <select id="snowAuthMode">
+                <option value="basic" data-en="Basic (Username + Password)">Basic (Utilisateur + Mot de passe)</option>
+                <option value="apikey" data-en="ServiceNow API Key (x-sn-apikey)">Clé API ServiceNow (x-sn-apikey)</option>
+                <option value="bearer" data-en="OAuth2 Bearer Token">Token OAuth2 (Bearer)</option>
+              </select>
+            </label>
+          </div>
+          <div class="udemy-fields">
+            <label id="snowUserWrap"><span data-en="Username">Nom d’utilisateur</span>
+              <input id="snowUsername" type="text" value="admin" maxlength="120" autocomplete="off" placeholder="admin">
+            </label>
+            <label><span id="snowSecretLabel" data-en="Password or OAuth token">Mot de passe ou token OAuth2</span>
+              <input id="snowSecret" type="password" required maxlength="2048" autocomplete="off">
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="primary" data-en="Test & Save connection">Tester et connecter</button>
+            <button id="snowDisconnectBtn" type="button" class="danger" hidden data-en="Disconnect">Déconnecter</button>
+            <span id="snowConfigStatus" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+        <div id="snowKbBox" class="udemy-card" hidden>
+          <h3 data-en="2. Search & import Knowledge Base (kb_knowledge)">2. Rechercher et importer depuis votre Knowledge Base (<code>kb_knowledge</code>)</h3>
+          <form id="snowKbSearchForm" class="ms-learn-search">
+            <input id="snowKbQuery" type="search" maxlength="120" placeholder="Rechercher un article KB (ex. VPN, Incident, CMDB, KB0010…)">
+            <button type="submit" class="primary" data-en="Search KB">Rechercher</button>
+            <button id="snowImportSelectedBtn" type="button" hidden data-en="Import selected articles">Importer la sélection</button>
+          </form>
+          <p id="snowKbStatus" class="ms-learn-status" role="status" aria-live="polite"></p>
+          <div id="snowKbGrid" class="ms-learn-grid"></div>
+        </div>
+        <div class="udemy-card">
+          <h3 data-en="3. ServiceNow Learning Paths & YouTube Video Courses">3. Parcours ServiceNow University &amp; Cours vidéo YouTube</h3>
+          <div id="snowTracksGrid" class="ms-learn-grid"></div>
+        </div>
+      </section>
+      <section id="novasavoPane" class="panel novasavo-panel" hidden>
+        <div class="ms-learn-head">
+          <div class="ms-learn-title-block">
+            <h2 data-en="NovaSavo — Free Courses & Certificates">NovaSavo — Formations Gratuites &amp; Certificats</h2>
+            <p class="ms-learn-meta" data-en="Search and import free French courses from NovaSavo into Professeur IA, connect your NovaSavo account (DPAPI encrypted) to synchronize and download your official certificates.">Recherchez et importez gratuitement les cours de <strong>NovaSavo</strong> dans Professeur IA, et connectez votre compte NovaSavo (chiffré localement DPAPI) pour synchroniser et télécharger vos certificats officiels.</p>
+          </div>
+          <div class="snow-portal-links">
+            <a class="udemy-open-btn" href="https://novasavo.com/courses" target="_blank" rel="noopener noreferrer" data-en="NovaSavo Catalog ↗">Catalogue NovaSavo ↗</a>
+            <a class="udemy-open-btn snow-dev-btn" href="https://novasavo.com/dashboard/certificates" target="_blank" rel="noopener noreferrer" data-en="My Certificates ↗">Mes certificats ↗</a>
+          </div>
+        </div>
+
+        <form id="novasavoConfigForm" class="udemy-card">
+          <div class="ms-learn-head">
+            <h3 data-en="1. Connect your NovaSavo account (Certificates sync)">1. Connecter votre compte NovaSavo (Suivi &amp; Certificats)</h3>
+            <span id="novasavoConnBadge" class="ms-badge" data-en="Not connected">Non connecté</span>
+          </div>
+          <p class="udemy-hint" data-en="Connect your NovaSavo login to sync your certificates and unlocked lessons. Credentials are encrypted locally on Windows (DPAPI).">Connectez votre compte NovaSavo pour synchroniser vos certificats et les télécharger directement après vos examens officiels (identifiants chiffrés localement sous Windows DPAPI).</p>
+          <div class="udemy-fields">
+            <label><span data-en="NovaSavo email">Adresse e-mail NovaSavo</span>
+              <input id="novasavoEmail" type="email" required maxlength="160" autocomplete="username" placeholder="vous@exemple.com">
+            </label>
+            <label><span data-en="NovaSavo password">Mot de passe NovaSavo</span>
+              <input id="novasavoPassword" type="password" required maxlength="256" autocomplete="current-password">
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="primary" data-en="Connect & sync account">Connecter et synchroniser</button>
+            <button id="novasavoRefreshCertsBtn" type="button" hidden data-en="Refresh certificates">Actualiser mes certificats</button>
+            <button id="novasavoDisconnectBtn" type="button" class="danger" hidden data-en="Disconnect">Déconnecter</button>
+            <a class="ms-card-link" href="https://novasavo.com/register" target="_blank" rel="noopener noreferrer" data-en="Create free account ↗">Créer un compte gratuit ↗</a>
+            <span id="novasavoConfigStatus" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+
+        <div id="novasavoCertBox" class="udemy-card" hidden>
+          <div class="ms-learn-head">
+            <h3 data-en="My NovaSavo Certificates">Mes certificats NovaSavo</h3>
+            <a class="ms-card-link" href="https://novasavo.com/certificate-verification" target="_blank" rel="noopener noreferrer" data-en="Verify a certificate ↗">Vérifier un certificat ↗</a>
+          </div>
+          <p id="novasavoCertStatus" class="ms-learn-status" role="status" aria-live="polite"></p>
+          <div id="novasavoCertList" class="ms-learn-grid"></div>
+        </div>
+
+        <div class="udemy-card">
+          <h3 data-en="2. Search & import free NovaSavo courses">2. Rechercher et importer un cours gratuit NovaSavo</h3>
+          <form id="novasavoSearchForm" class="ms-learn-search">
+            <input id="novasavoQuery" type="search" maxlength="120" placeholder="Rechercher un cours NovaSavo (ex. Python, Réseaux, Power BI, Comptabilité, Anglais…)">
+            <button type="submit" class="primary" data-en="Search">Rechercher</button>
+          </form>
+          <form id="novasavoUrlForm" class="ms-learn-search" style="margin-top:.55rem;">
+            <input id="novasavoCourseUrl" type="url" maxlength="600" placeholder="Ou collez directement un lien https://novasavo.com/course/…">
+            <button type="submit" data-en="Import URL">Importer ce lien</button>
+          </form>
+          <p id="novasavoCatalogStatus" class="ms-learn-status" role="status" aria-live="polite"></p>
+          <div id="novasavoCatalogGrid" class="ms-learn-grid"></div>
+        </div>
+      </section>
+    </section>
+  </main>
+  <dialog id="courseModeDialog" class="course-mode-dialog" aria-labelledby="courseModeTitle">
+    <div class="mindmap-dialog-header">
+      <h2 id="courseModeTitle" data-en="Watch video or study with AI?">Vidéo YouTube ou cours avec l’IA ?</h2>
+      <button id="closeCourseMode" type="button" data-en="Close">Fermer</button>
+    </div>
+    <p id="courseModeQuestion" class="course-mode-question"></p>
+    <div class="course-mode-choices">
+      <button id="chooseCourseVideoBtn" type="button" class="choice-btn-video" data-en="Watch YouTube video">▶ Regarder la vidéo YouTube</button>
+      <button id="chooseCourseAiBtn" type="button" class="primary choice-btn-ai" data-en="Follow course with AI">🤖 Suivre le cours avec l’IA</button>
+    </div>
+    <div id="courseVideoPlayerWrap" class="course-video-player-wrap" hidden>
+      <div class="course-video-frame-box">
+        <iframe id="courseVideoIframe" title="Cours vidéo YouTube" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+      </div>
+      <div class="actions course-video-actions">
+        <a id="courseVideoExtLink" class="ms-card-link" data-external-youtube="1" target="_blank" rel="noopener noreferrer" data-en="Open on YouTube ↗">Ouvrir sur YouTube ↗</a>
+        <button id="pinCourseVideoToPageBtn" type="button" data-en="📌 Play on main page">📌 Afficher sur la page</button>
+        <button id="switchToAiCourseBtn" type="button" class="primary" data-en="Switch to AI course">Passer au cours interactif avec l’IA</button>
+      </div>
+    </div>
+    <div id="courseVideoList" class="course-video-list"></div>
+  </dialog>
+  <dialog id="maskDialog" aria-labelledby="maskDialogTitle">
+    <div class="mindmap-dialog-header">
+      <h2 id="maskDialogTitle" data-en="Create image-occlusion card">Créer une carte à masques</h2>
+      <button id="closeMaskDialog" type="button" data-en="Close">Fermer</button>
+    </div>
+    <p class="figures-hint" data-en="Click and drag on the figure to place masks over the labels you want to hide.">Cliquez et glissez sur la figure pour masquer les étiquettes à mémoriser.</p>
+    <div class="mask-editor-stage" id="maskEditorStage">
+      <img id="maskEditorImg" alt="">
+      <div id="maskEditorOverlay" class="mask-overlay"></div>
+    </div>
+    <div class="mask-editor-form">
+      <label for="maskCardTitle" data-en="Card question">Question de la carte</label>
+      <input id="maskCardTitle" type="text" maxlength="400" placeholder="Retrouvez les éléments masqués sur ce schéma">
+      <label for="maskCardNotes" data-en="Expected labels / explanation">Éléments masqués / réponse</label>
+      <input id="maskCardNotes" type="text" maxlength="800" placeholder="Ex. 1. Portail Azure, 2. Groupe de ressources…">
+      <div class="actions">
+        <button id="saveMaskCard" type="button" class="primary" data-en="Save masked card">Enregistrer la carte à masques</button>
+        <button id="clearMasks" type="button" data-en="Clear masks">Effacer les masques</button>
+        <span id="maskCountInfo">0 masque</span>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="illustrationDialog" aria-labelledby="illustrationDialogTitle">
+    <div class="mindmap-dialog-header">
+      <h2 id="illustrationDialogTitle" data-en="Illustration">Illustration</h2>
+      <button id="closeIllustration" class="mindmap-window mindmap-restore" data-en="Close">Fermer</button>
+    </div>
+    <div id="illustrationDialogBody"></div>
+  </dialog>
+  <dialog id="mindmapDialog" aria-labelledby="mindmapDialogTitle">
+    <div class="mindmap-dialog-header">
+      <h2 id="mindmapDialogTitle" data-en="Mind map">Carte mentale</h2>
+      <button id="closeMindmap" class="mindmap-window mindmap-restore" data-en="Return to panel">Réduire</button>
+    </div>
+    <div id="mindmapDialogBody"></div>
+  </dialog>
+  <dialog id="sourceDialog">
+    <h2 data-en="Source excerpt">Extrait du support</h2>
+    <p class="script" id="sourceText"></p>
+    <button id="closeSource" data-en="Close">Fermer</button>
+  </dialog>
+  <section id="fullscreenVisualStage" class="fullscreen-visual-stage" hidden role="dialog" aria-modal="true" aria-labelledby="fsVisualTitle">
+    <div class="fs-visual-shell">
+      <header class="fs-visual-head">
+        <div class="fs-visual-title-wrap">
+          <span class="fs-visual-live-pill" data-en="✦ Live visual explanation">✦ Explication de l’illustration</span>
+          <h2 id="fsVisualTitle" data-en="Course illustration">Illustration du cours</h2>
+        </div>
+        <div class="fs-visual-actions">
+          <button id="fsVisualPauseBtn" type="button" data-en="⏸ Pause">⏸ Pause</button>
+          <button id="fsVisualCloseBtn" type="button" class="primary" data-en="✕ Back to course">✕ Retour au cours</button>
+        </div>
+      </header>
+      <div id="fsVisualFrame" class="fs-visual-frame">
+        <div id="fsVisualBody" class="fs-visual-body"></div>
+      </div>
+      <div id="fsVisualCaption" class="fs-visual-caption" aria-live="polite"></div>
+    </div>
+  </section>
+  <aside id="professorAvatarDock" class="professor-avatar-dock" hidden aria-live="polite" aria-label="Avatar du professeur animé">
+    <div class="avatar-stage">
+      <div class="avatar-waves" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div id="avatarPortraitFrame" class="avatar-portrait-frame">
+        <img id="profPose0" class="prof-avatar-photo prof-pose-layer is-active" src="/assets/professor-temi.jpg?v=originkit-v9" alt="Temi — Professeure IA">
+        <img id="profPose1" class="prof-avatar-photo prof-pose-layer" src="/assets/professor-temi-1.jpg?v=originkit-v9" alt="" aria-hidden="true">
+        <img id="profPose2" class="prof-avatar-photo prof-pose-layer" src="/assets/professor-temi-2.jpg?v=originkit-v9" alt="" aria-hidden="true">
+        <img id="profPose3" class="prof-avatar-photo prof-pose-layer" src="/assets/professor-temi-3.jpg?v=originkit-v9" alt="" aria-hidden="true">
+        <video id="profAvatarVideo" class="prof-avatar-video" muted loop playsinline preload="auto" poster="/assets/professor-temi.jpg?v=originkit-v9" hidden></video>
+        <div class="avatar-eq" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+      <!-- Illustrated Gesturing Avatar: Temi (Female Professor) -->
+      <svg id="profTemiSvg" class="professor-svg" viewBox="0 0 180 180" role="img" aria-label="Temi — Professeure IA animée" hidden>
+        <defs>
+          <clipPath id="temiClip"><rect x="8" y="6" width="164" height="164" rx="22"/></clipPath>
+          <linearGradient id="temiBg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#3b2c25"/>
+            <stop offset="55%" stop-color="#29202a"/>
+            <stop offset="100%" stop-color="#171928"/>
+          </linearGradient>
+          <linearGradient id="temiSkin" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#b56c42"/>
+            <stop offset="100%" stop-color="#8b4b29"/>
+          </linearGradient>
+          <linearGradient id="temiShirt" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#ffffff"/>
+            <stop offset="100%" stop-color="#e2e8f0"/>
+          </linearGradient>
+          <linearGradient id="temiWand" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#818cf8"/>
+            <stop offset="100%" stop-color="#2dd4bf"/>
+          </linearGradient>
+        </defs>
+        <g clip-path="url(#temiClip)">
+          <!-- Warm sunlit library background -->
+          <rect x="8" y="6" width="164" height="164" fill="url(#temiBg)"/>
+          <rect x="14" y="28" width="38" height="110" rx="3" fill="#4a3222" opacity="0.72"/>
+          <rect x="128" y="28" width="38" height="110" rx="3" fill="#4a3222" opacity="0.72"/>
+          <!-- Colorful books -->
+          <rect x="18" y="42" width="6" height="22" rx="1" fill="#38bdf8" opacity="0.7"/>
+          <rect x="26" y="46" width="5" height="18" rx="1" fill="#f59e0b" opacity="0.75"/>
+          <rect x="33" y="40" width="6" height="24" rx="1" fill="#ef4444" opacity="0.65"/>
+          <rect x="41" y="45" width="6" height="19" rx="1" fill="#34d399" opacity="0.7"/>
+          <rect x="133" y="42" width="6" height="22" rx="1" fill="#fbbf24" opacity="0.75"/>
+          <rect x="141" y="45" width="6" height="19" rx="1" fill="#60a5fa" opacity="0.7"/>
+          <rect x="149" y="40" width="6" height="24" rx="1" fill="#f472b6" opacity="0.68"/>
+          <rect x="157" y="46" width="5" height="18" rx="1" fill="#2dd4bf" opacity="0.72"/>
+          <!-- Warm sunlit beams -->
+          <polygon points="8,6 76,6 44,170 8,170" fill="#fde68a" opacity="0.09"/>
+          <!-- Torso & crisp white collared blouse -->
+          <g class="prof-torso">
+            <path d="M44 174 C45 128 60 116 90 116 C120 116 135 128 136 174 Z" fill="url(#temiShirt)"/>
+            <polygon points="90,118 76,142 90,152 104,142" fill="#8b4b29" opacity="0.28"/>
+            <path d="M72 118 L89 144 L78 148 L64 126 Z" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+            <path d="M108 118 L91 144 L102 148 L116 126 Z" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+            <line x1="90" y1="145" x2="90" y2="172" stroke="#cbd5e1" stroke-width="1.3"/>
+            <circle cx="90" cy="156" r="1.7" fill="#94a3b8"/>
+          </g>
+          <!-- Left gesturing arm -->
+          <g class="prof-arm-left">
+            <path d="M52 134 Q28 138 28 110" fill="none" stroke="url(#temiShirt)" stroke-width="14" stroke-linecap="round"/>
+            <circle cx="28" cy="105" r="8.2" fill="url(#temiSkin)"/>
+            <path d="M23 102 Q27 94 33 101" fill="none" stroke="#8b4b29" stroke-width="1.4" stroke-linecap="round"/>
+          </g>
+          <!-- Right gesturing arm + glowing pointer wand -->
+          <g class="prof-arm-right">
+            <path d="M128 134 Q150 134 152 100" fill="none" stroke="url(#temiShirt)" stroke-width="14" stroke-linecap="round"/>
+            <line x1="152" y1="98" x2="164" y2="48" stroke="url(#temiWand)" stroke-width="3.2" stroke-linecap="round"/>
+            <circle class="prof-wand-tip" cx="164" cy="46" r="4.8" fill="#2dd4bf"/>
+            <circle cx="152" cy="98" r="8.2" fill="url(#temiSkin)"/>
+          </g>
+          <!-- Animated Head (Temi) -->
+          <g class="prof-head">
+            <rect x="81" y="102" width="18" height="22" rx="8" fill="url(#temiSkin)"/>
+            <!-- High braided top-knot bun -->
+            <ellipse cx="90" cy="27" rx="22" ry="15" fill="#181415"/>
+            <path d="M72 25 Q90 17 108 25 M70 30 Q90 23 110 30 M74 20 Q90 13 106 20" fill="none" stroke="#332a2c" stroke-width="2" stroke-linecap="round"/>
+            <!-- Hair base around head -->
+            <path d="M59 72 C58 43 72 34 90 34 C108 34 122 43 121 72 C115 54 103 48 90 48 C77 48 65 54 59 72 Z" fill="#181415"/>
+            <!-- Ears & Gold Hoop Earrings -->
+            <circle cx="59" cy="76" r="5.5" fill="url(#temiSkin)"/>
+            <circle cx="121" cy="76" r="5.5" fill="url(#temiSkin)"/>
+            <circle cx="57.5" cy="87" r="9" fill="none" stroke="#fbbf24" stroke-width="2.4"/>
+            <circle cx="122.5" cy="87" r="9" fill="none" stroke="#fbbf24" stroke-width="2.4"/>
+            <!-- Face oval -->
+            <ellipse cx="90" cy="75" rx="30" ry="33" fill="url(#temiSkin)"/>
+            <!-- Soft cheek glow -->
+            <ellipse cx="71" cy="82" rx="6" ry="3.5" fill="#d97757" opacity="0.28"/>
+            <ellipse cx="109" cy="82" rx="6" ry="3.5" fill="#d97757" opacity="0.28"/>
+            <!-- Expressive eyebrows -->
+            <path class="prof-brows" d="M67 62 Q76 57 84 61 M96 61 Q104 57 113 62" fill="none" stroke="#181415" stroke-width="2.4" stroke-linecap="round"/>
+            <!-- Blinking eyes with warm sparkle -->
+            <g class="prof-eyes">
+              <ellipse cx="76" cy="71" rx="5.2" ry="3.8" fill="#ffffff"/>
+              <ellipse cx="104" cy="71" rx="5.2" ry="3.8" fill="#ffffff"/>
+              <circle cx="76.5" cy="71" r="2.7" fill="#1a1210"/>
+              <circle cx="104.5" cy="71" r="2.7" fill="#1a1210"/>
+              <circle cx="77.6" cy="69.8" r="0.95" fill="#ffffff"/>
+              <circle cx="105.6" cy="69.8" r="0.95" fill="#ffffff"/>
+              <path d="M69 69 Q76 66 82 69 M98 69 Q104 66 111 69" fill="none" stroke="#181415" stroke-width="1.6" stroke-linecap="round"/>
+            </g>
+            <!-- Nose -->
+            <path d="M90 73 L88 82 Q90 84 92 82" fill="none" stroke="#6c361a" stroke-width="1.7" stroke-linecap="round"/>
+            <!-- Dynamic lip-synced talking mouth + warm smile -->
+            <g class="prof-mouth-wrap">
+              <ellipse id="profTemiMouth" class="prof-mouth" cx="90" cy="93" rx="10" ry="2.6" fill="#5e1f19"/>
+              <path class="prof-smile" d="M78 90 Q90 100 102 90 Q90 95 78 90 Z" fill="#ffffff" stroke="#7f2b22" stroke-width="1.5"/>
+            </g>
+          </g>
+        </g>
+        <rect x="8" y="6" width="164" height="164" rx="22" fill="none" stroke="url(#temiWand)" stroke-width="2.2" opacity="0.72"/>
+      </svg>
+
+      <!-- Illustrated Gesturing Avatar: Male Professor (Beard + Blue Shirt & Grey Sweater) -->
+      <svg id="profMaleSvg" class="professor-svg" viewBox="0 0 180 180" role="img" aria-label="Professeur IA masculin animé" hidden>
+        <defs>
+          <clipPath id="maleClip"><rect x="8" y="6" width="164" height="164" rx="22"/></clipPath>
+          <linearGradient id="maleBg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#362c24"/>
+            <stop offset="100%" stop-color="#141d26"/>
+          </linearGradient>
+          <linearGradient id="maleSkin" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#8b5030"/>
+            <stop offset="100%" stop-color="#65351c"/>
+          </linearGradient>
+          <linearGradient id="maleShirt" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#dbeafe"/>
+            <stop offset="100%" stop-color="#93c5fd"/>
+          </linearGradient>
+          <linearGradient id="maleSweater" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#64748b"/>
+            <stop offset="100%" stop-color="#475569"/>
+          </linearGradient>
+          <linearGradient id="maleWand" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#818cf8"/>
+          </linearGradient>
+        </defs>
+        <g clip-path="url(#maleClip)">
+          <!-- Warm classroom with green chalkboard -->
+          <rect x="8" y="6" width="164" height="164" fill="url(#maleBg)"/>
+          <rect x="102" y="20" width="64" height="84" rx="4" fill="#14532d" stroke="#92400e" stroke-width="3.5" opacity="0.9"/>
+          <path d="M114 42 L152 42 M114 56 L146 56 M114 70 L138 70" stroke="#bbf7d0" stroke-width="1.6" stroke-linecap="round" opacity="0.38"/>
+          <rect x="14" y="22" width="28" height="72" rx="3" fill="#fef3c7" opacity="0.22"/>
+          <!-- Torso: Light-blue collared shirt + Grey sweater knotted over shoulders -->
+          <g class="prof-torso">
+            <path d="M38 174 C39 126 56 114 90 114 C124 114 141 126 142 174 Z" fill="url(#maleShirt)"/>
+            <path d="M74 115 L90 135 L106 115" fill="none" stroke="#60a5fa" stroke-width="2"/>
+            <!-- Draped grey knit sweater over shoulders & chest knot -->
+            <path d="M40 144 C46 117 65 112 78 122 L90 138 L102 122 C115 112 134 117 140 144 C128 134 114 134 102 146 L90 156 L78 146 C66 134 52 134 40 144 Z" fill="url(#maleSweater)"/>
+            <path d="M82 146 L76 174 L89 174 L91 154 Z" fill="#475569"/>
+            <path d="M98 146 L104 174 L91 174 L89 154 Z" fill="#64748b"/>
+            <rect x="81" y="138" width="18" height="14" rx="5" fill="#475569" stroke="#334155" stroke-width="1"/>
+          </g>
+          <!-- Left gesturing arm -->
+          <g class="prof-arm-left">
+            <path d="M48 136 Q26 140 26 112" fill="none" stroke="url(#maleShirt)" stroke-width="15" stroke-linecap="round"/>
+            <circle cx="26" cy="107" r="8.6" fill="url(#maleSkin)"/>
+          </g>
+          <!-- Right gesturing arm + glowing pointer wand -->
+          <g class="prof-arm-right">
+            <path d="M132 136 Q152 134 154 100" fill="none" stroke="url(#maleShirt)" stroke-width="15" stroke-linecap="round"/>
+            <line x1="154" y1="98" x2="166" y2="48" stroke="url(#maleWand)" stroke-width="3.2" stroke-linecap="round"/>
+            <circle class="prof-wand-tip" cx="166" cy="46" r="4.8" fill="#38bdf8"/>
+            <circle cx="154" cy="98" r="8.6" fill="url(#maleSkin)"/>
+          </g>
+          <!-- Animated Head (Male Professor) -->
+          <g class="prof-head">
+            <rect x="80" y="102" width="20" height="22" rx="8" fill="url(#maleSkin)"/>
+            <circle cx="57" cy="75" r="6" fill="url(#maleSkin)"/>
+            <circle cx="123" cy="75" r="6" fill="url(#maleSkin)"/>
+            <ellipse cx="90" cy="72" rx="32" ry="35" fill="url(#maleSkin)"/>
+            <!-- Short cropped hair -->
+            <path d="M58 64 C59 40 73 33 90 33 C107 33 121 40 122 64 C115 48 103 44 90 44 C77 44 65 48 58 64 Z" fill="#181515"/>
+            <!-- Full salt-and-pepper beard -->
+            <path d="M58 76 C59 102 72 114 90 114 C108 114 121 102 122 76 C116 86 108 87 102 86 C96 84 84 84 78 86 C72 87 64 86 58 76 Z" fill="#1c1917"/>
+            <!-- Distinguished silver-grey beard accents -->
+            <path d="M77 104 Q90 113 103 104 Q96 108 90 107 Q84 108 77 104 Z" fill="#94a3b8" opacity="0.65"/>
+            <path d="M68 95 Q74 103 82 106 M112 95 Q106 103 98 106" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" opacity="0.45"/>
+            <!-- Eyebrows -->
+            <path class="prof-brows" d="M66 59 Q75 55 83 59 M97 59 Q105 55 114 59" fill="none" stroke="#181515" stroke-width="2.7" stroke-linecap="round"/>
+            <!-- Blinking eyes -->
+            <g class="prof-eyes">
+              <ellipse cx="75" cy="68" rx="5" ry="3.6" fill="#ffffff"/>
+              <ellipse cx="105" cy="68" rx="5" ry="3.6" fill="#ffffff"/>
+              <circle cx="75.5" cy="68" r="2.6" fill="#140f0d"/>
+              <circle cx="105.5" cy="68" r="2.6" fill="#140f0d"/>
+              <circle cx="76.5" cy="66.8" r="0.9" fill="#ffffff"/>
+              <circle cx="106.5" cy="66.8" r="0.9" fill="#ffffff"/>
+            </g>
+            <!-- Nose -->
+            <path d="M90 70 L87 79 Q90 82 93 79" fill="none" stroke="#4d2410" stroke-width="1.9" stroke-linecap="round"/>
+            <!-- Dynamic lip-synced talking mouth + bright warm smile -->
+            <g class="prof-mouth-wrap">
+              <ellipse id="profMaleMouth" class="prof-mouth" cx="90" cy="92" rx="10.5" ry="2.7" fill="#5b1c17"/>
+              <path class="prof-smile" d="M77 89 Q90 99 103 89 Q90 94 77 89 Z" fill="#ffffff" stroke="#5b1c17" stroke-width="1.4"/>
+            </g>
+          </g>
+        </g>
+        <rect x="8" y="6" width="164" height="164" rx="22" fill="none" stroke="url(#maleWand)" stroke-width="2.2" opacity="0.72"/>
+      </svg>
+    </div>
+    <div class="avatar-meta">
+      <span id="avatarStateBadge" class="avatar-state-badge" data-en="Temi explains…">Temi explique…</span>
+      <div class="avatar-controls">
+        <button id="avatarStyleBtn" type="button" title="Changer d’avatar">🎭</button>
+        <button id="avatarUploadBtn" type="button" title="Importer une vidéo (.mp4) ou photo d’avatar">🎬</button>
+        <button id="avatarPlayPauseBtn" type="button" title="Pause / Reprendre">⏸</button>
+        <button id="avatarStopBtn" type="button" title="Arrêter">⏹</button>
+      </div>
+      <input id="avatarMediaInput" type="file" accept="video/mp4,video/webm,image/*" hidden>
+    </div>
+  </aside>
+  <dialog id="avatarPickerDialog" class="course-mode-dialog avatar-picker-dialog" aria-labelledby="avatarDialogTitle">
+    <div class="dialog-head">
+      <h2 id="avatarDialogTitle" data-en="Choose your professor avatar">Choisir l’avatar du professeur</h2>
+      <button id="closeAvatarDialog" type="button" class="icon-btn" aria-label="Fermer">✕</button>
+    </div>
+    <p class="hint" data-en="The avatar appears automatically when the professor explains, pauses on Pause, and hides on Stop.">L’avatar apparaît automatiquement quand le professeur explique, se fige en pause et disparaît à l’arrêt.</p>
+    <div class="avatar-choice-grid" role="group" aria-label="Choix de l’avatar">
+      <button type="button" class="avatar-choice-card" data-avatar-choice="auto" aria-pressed="true">
+        <span class="avatar-choice-duo" aria-hidden="true">
+          <img src="/assets/professor-temi-1.jpg?v=originkit-v9" alt="">
+          <img src="/assets/professor-male-1.jpg?v=originkit-v9" alt="">
+        </span>
+        <strong data-en="Auto (Photorealistic)">Auto (Photoréalistes)</strong>
+        <span data-en="Real Temi & Male Prof gesturing">Vrais visages · Mains & parole</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="temi" aria-pressed="false">
+        <img class="avatar-choice-thumb" src="/assets/professor-temi-1.jpg?v=originkit-v9" alt="Temi">
+        <strong data-en="Temi (HD Video)">Temi (Vidéo HD)</strong>
+        <span data-en="Fluid Kling 4.0 looping video">Vidéo fluide · Mains & parole</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="male" aria-pressed="false">
+        <img class="avatar-choice-thumb" src="/assets/professor-male-1.jpg?v=originkit-v9" alt="Professeur">
+        <strong data-en="Professor (Gesturing)">Professeur (Gestes réels)</strong>
+        <span data-en="Your exact male prof gesturing">Votre vrai Professeur animé</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="cartoon" aria-pressed="false">
+        <span class="avatar-choice-thumb avatar-choice-icon" aria-hidden="true">👨‍🏫</span>
+        <strong data-en="Cartoon">Dessin animé</strong>
+        <span data-en="Illustrated SVG + pointer wand">Version illustrée + baguette</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="custom" aria-pressed="false">
+        <span id="customAvatarThumb" class="avatar-choice-thumb avatar-choice-icon" aria-hidden="true">🎬</span>
+        <strong data-en="Custom Photo / MP4">Photo / Vidéo (.mp4)</strong>
+        <span id="customAvatarHint" data-en="Import your own video or photo">Importer vidéo ou photo perso</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="off" aria-pressed="false">
+        <span class="avatar-choice-thumb avatar-choice-icon" aria-hidden="true">🚫</span>
+        <strong data-en="Hidden">Masqué</strong>
+        <span data-en="Audio only without avatar">Voix seule sans avatar</span>
+      </button>
+    </div>
+    <div class="actions avatar-dialog-actions">
+      <button id="avatarDialogUploadBtn" type="button" data-en="🎬 Import MP4 / photo">🎬 Importer vidéo (.mp4) / photo</button>
+      <button id="avatarDialogPreviewBtn" type="button" class="primary" data-en="▶ Preview (5s)">▶ Aperçu (5 s)</button>
+    </div>
+  </dialog>
+  <dialog id="settingsDialog" class="course-mode-dialog settings-dialog" aria-labelledby="settingsDialogTitle">
+    <div class="dialog-head">
+      <h2 id="settingsDialogTitle"><span aria-hidden="true">⚙️ </span><span data-en="Settings &amp; data">Paramètres &amp; données</span></h2>
+      <button id="closeSettingsDialog" type="button" class="icon-btn" aria-label="Fermer">✕</button>
+    </div>
+    <div class="settings-modal-body">
+      <div class="settings-modal-grid">
+        <div class="settings-modal-col">
+          <div class="settings-group is-active">
+            <div class="settings-group-head">
+              <strong data-en="Profile &amp; Voice">Profil &amp; Voix de lecture</strong>
+            </div>
+            <label for="profile" data-en="Local profile">Profil local</label>
+            <div class="settings-inline-row">
+              <select id="profile"></select>
+              <button id="newProfile" type="button" data-en="New profile">Nouveau profil</button>
+            </div>
+            <div id="readingEngineRow">
+              <label for="readingEngine" data-en="Read-aloud engine">Moteur de lecture (voix)</label>
+              <select id="readingEngine">
+                <option value="edge">Microsoft Edge Neural (100 % gratuit · Vivienne / Rémy)</option>
+                <option value="local" data-en="Local voice (Piper / Windows)">Voix locale (Piper / Windows)</option>
+                <option value="gemini">Gemini TTS (Google)</option>
+                <option value="openai">OpenAI TTS (gpt-4o-mini-tts · payant)</option>
+                <option value="elevenlabs">ElevenLabs TTS (Multilingual v2 · clé API)</option>
+              </select>
+              <div id="edgeTtsBox" hidden>
+                <label for="edgeTtsVoice" data-en="Free Microsoft Edge Neural voice">Voix neuronale Edge gratuite (sans clé API)</label>
+                <select id="edgeTtsVoice"></select>
+                <p id="edgeTtsStatus" class="hint" role="status"></p>
+              </div>
+              <div id="openaiTtsBox" hidden>
+                <label for="openaiTtsVoice" data-en="OpenAI voice">Voix OpenAI</label>
+                <select id="openaiTtsVoice"></select>
+                <label for="openaiTtsKey" data-en="OpenAI API key">Clé API OpenAI</label>
+                <input id="openaiTtsKey" type="password" maxlength="2048" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-…">
+                <p id="openaiTtsStatus" role="status"></p>
+              </div>
+              <div id="elevenlabsTtsBox" hidden>
+                <label for="elevenlabsTtsVoice" data-en="ElevenLabs voice">Voix ElevenLabs</label>
+                <select id="elevenlabsTtsVoice"></select>
+                <label for="elevenlabsTtsKey" data-en="ElevenLabs API key">Clé API ElevenLabs</label>
+                <input id="elevenlabsTtsKey" type="password" maxlength="2048" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk_…">
+                <p id="elevenlabsTtsStatus" role="status"></p>
+              </div>
+            </div>
+          </div>
+          <div id="localAiGroup" class="settings-group is-active">
+            <div class="settings-group-head">
+              <strong data-en="Local AI">IA locale</strong>
+              <span id="localModeBadge" class="mode-badge" data-en="Active">Actif</span>
+            </div>
+            <label for="model" data-en="Local Ollama model">Modèle Ollama local</label><select id="model"></select>
+            <label for="voice" data-en="Installed local voice">Voix locale installée (secours / hors ligne)</label><select id="voice"></select>
+          </div>
+        </div>
+        <div class="settings-modal-col">
+          <div class="ai-mode-switch" role="radiogroup" aria-label="Mode IA / AI Mode">
+            <label class="mode-pill">
+              <input type="radio" name="aiMode" id="modeLocal" value="local" checked>
+              <span data-en="Local AI">IA locale</span>
+            </label>
+            <label class="mode-pill">
+              <input type="radio" name="aiMode" id="modeOnline" value="online">
+              <span data-en="Online AI">IA en ligne</span>
+            </label>
+          </div>
+          <div id="onlineAiGroup" class="settings-group is-inactive">
+            <div class="settings-group-head">
+              <strong data-en="Online AI">IA en ligne</strong>
+              <span id="onlineModeBadge" class="mode-badge" data-en="Disabled">Désactivé</span>
+            </div>
+            <label for="onlineProvider" data-en="Study AI engine">Moteur IA pour les cours</label>
+            <select id="onlineProvider"></select>
+            <div id="geminiKeyForm" hidden>
+              <label for="geminiKey" data-en="Gemini API key">Clé API Gemini</label>
+              <input id="geminiKey" type="password" maxlength="2048" required autocomplete="off"
+                     autocapitalize="off" spellcheck="false">
+              <p id="geminiKeyStatus" role="status"></p>
+            </div>
+            <div id="groqKeyForm" hidden>
+              <label for="groqKey" data-en="Groq API key (free on console.groq.com)">Clé API Groq (gratuite sur console.groq.com)</label>
+              <input id="groqKey" type="password" maxlength="2048" autocomplete="off"
+                     autocapitalize="off" spellcheck="false" placeholder="gsk_…">
+              <p id="groqKeyStatus" role="status"></p>
+              <label class="check"><input type="checkbox" id="rememberGroqStudy">
+                <span data-en="Always allow Groq without asking on each message.">Toujours autoriser Groq sans redemander à chaque message.</span>
+              </label>
+            </div>
+            <p id="onlineStatus" role="status" hidden></p>
+            <label class="check" id="remoteRow" hidden><input type="checkbox" id="remote">
+              <span data-en="Send excerpts and relevant conversation to the configured remote service for the next action only">Envoyer les extraits et l’historique utile au service distant configuré pour la prochaine action uniquement</span>
+            </label>
+            <fieldset id="geminiConsentOptions">
+              <legend data-en="Remember online permissions">Mémoriser les autorisations en ligne</legend>
+              <label class="check"><input type="checkbox" id="rememberGeminiStudy">
+                <span data-en="Always allow Gemini to receive questions, relevant course excerpts and conversation history for generation.">Toujours autoriser Gemini à recevoir les questions, les extraits du cours et l’historique utile pour générer les réponses.</span>
+              </label>
+              <label class="check"><input type="checkbox" id="rememberGeminiReading">
+                <span data-en="Always allow remote read-aloud voices (Gemini / OpenAI / ElevenLabs) without asking each time.">Toujours autoriser la lecture en ligne (Gemini / OpenAI / ElevenLabs) sans redemander.</span>
+              </label>
+            </fieldset>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="settings-modal-foot">
+      <button id="exportData" type="button" data-en="Export this profile">Exporter ce profil</button>
+      <p id="applyStatus" class="settings-apply-status" role="status"></p>
+      <div class="actions">
+        <button id="closeSettingsFooterBtn" type="button" data-en="Close">Fermer</button>
+        <button id="applySettings" class="primary" type="button" data-en="Apply">Appliquer</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

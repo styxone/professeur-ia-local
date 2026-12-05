@@ -1,0 +1,52 @@
+param(
+    [string]$Version = '1.0.0-rc1',
+    [switch]$SkipTests
+)
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+
+$python = if (Test-Path '.venv\Scripts\python.exe') { (Resolve-Path '.venv\Scripts\python.exe').Path } else { 'python' }
+
+Write-Host '[1/3] Compiling Python bytecode...'
+& $python -m compileall -q app tests
+if ($LASTEXITCODE -ne 0) { throw 'Python bytecode compilation failed.' }
+
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    Write-Host '[1/3] Checking JavaScript syntax...'
+    node --check app\assets\study.js
+    if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed.' }
+}
+
+if (-not $SkipTests) {
+    Write-Host '[2/3] Running automated unit tests...'
+    & $python -m pytest -q --ignore=tests/test_browser.py
+    if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
+}
+
+Write-Host '[3/3] Packaging clean release ZIP (excluding secrets, .venv, caches and local DB)...'
+$stage = Join-Path $env:TEMP ("professeur-ia-release-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$outDir = Join-Path $PSScriptRoot 'dist'
+New-Item -ItemType Directory -Force -Path $stage, $outDir | Out-Null
+$zipPath = Join-Path $outDir "professeur-ia-local-$Version.zip"
+
+$include = @(
+    'app', 'tests',
+    'install.ps1', 'start.ps1', 'install.sh', 'start.sh', 'build_release.ps1',
+    'requirements.txt', 'requirements-voice.txt', 'requirements-ocr.txt',
+    'README.md', 'INSTALL.md', 'GUIDE_INSTALLATION_ET_COMPILATION.md', 'VALIDATION.md',
+    '.gitignore', 'pocket.json', 'supertonic.json'
+)
+try {
+    foreach ($item in $include) {
+        if (Test-Path -LiteralPath $item) {
+            Copy-Item -Recurse -Force -LiteralPath $item -Destination (Join-Path $stage $item)
+        }
+    }
+    Get-ChildItem -Path $stage -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+    Get-ChildItem -Path $stage -Recurse -File -Include '*.pyc','*.pyo','*.dpapi','*.sqlite3*','*.db','*.log' | Remove-Item -Force
+    if (Test-Path -LiteralPath $zipPath) { Remove-Item -Force -LiteralPath $zipPath }
+    Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal
+    Write-Host "Release archive ready: $zipPath"
+} finally {
+    if (Test-Path -LiteralPath $stage) { Remove-Item -Recurse -Force -LiteralPath $stage }
+}

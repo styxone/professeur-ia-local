@@ -1,0 +1,184 @@
+# Professeur IA Local (`1.0.0rc1`)
+
+**Professeur IA Local** is a privacy-first, local-first AI learning studio and interactive study companion built with **FastAPI**, **Uvicorn**, **SQLite**, and vanilla **HTML / CSS / JavaScript** (zero frontend build step required).
+
+Study PDFs, Word documents, Markdown, audio recordings, Microsoft Learn courses, Google Training paths, NovaSavo courses, ServiceNow tracks, and your own Udemy transcripts with an interactive voice-enabled AI professor, live full-screen illuminated visual explanations, contextual AI illustrations, chapter quizzes, spaced-repetition flashcards, and mind maps — running strictly on `127.0.0.1:8000`.
+
+> Looking for the French installation & compilation guide? See [`GUIDE_INSTALLATION_ET_COMPILATION.md`](./GUIDE_INSTALLATION_ET_COMPILATION.md).
+
+---
+
+## Key Features
+
+- **100% Local-First & Private by Design**
+  - Runs exclusively on loopback (`127.0.0.1:8000`) with strict Content-Security-Policy (CSP), origin/host validation, and zero mandatory cloud telemetry.
+  - Optional API keys (Gemini, Groq, OpenAI, ElevenLabs, ServiceNow) are encrypted at rest per Windows user with **Windows DPAPI** (`%LOCALAPPDATA%\ProfesseurIA\*.dpapi`) — never stored in plaintext inside the repository.
+- **Flexible AI Engine (Offline or Free-Tier Online)**
+  - **Local Ollama** (`llama3.2:3b`, `gemma3:4b`, `qwen2.5:1.5b`, etc.) + semantic search (`embeddinggemma`) for 100% offline study.
+  - **Optional Cloud Providers**: Google Gemini (`gemini-3.1-flash-lite` / `gemini-2.5-flash` + Gemini Live), Groq, and Mistral.
+  - **Full-Course Context**: The tutor indexes and sees the entire course syllabus and units (even 250+ unit Microsoft Learn courses), always citing `[Page N]`.
+- **Natural Studio-Quality Voices (100% Free Options Included)**
+  - **Microsoft Edge Neural TTS** (built-in, 100% free, zero API key required): studio French & English neural voices (`Vivienne`, `Rémy`, `Denise`, `Henri`, `Sylvie CA`, `Antoine CA`, `Emma`, `Andrew`) with word-level teleprompter sync.
+  - **Offline Piper TTS** (`Siwis`, `Tom`) + Windows SAPI fallback for completely offline narration.
+  - **Optional Premium Voices**: Gemini TTS (with automatic multi-model 429 fallback), OpenAI TTS, and ElevenLabs.
+  - **Local Speech-to-Text**: Offline microphone dictation via `faster-whisper`.
+- **Contextual AI Image Generator & Full-Screen Visual Stage**
+  - Generates bespoke 1280×720 contextual educational vector illustrations tailored to the exact course section via **Gemini Studio** (free tier compatible, strict backend SVG XSS sanitizer, local disk cache, offline fallback, 1-click PNG export, and optional OpenAI/Gemini raster mode).
+  - Presented in a **Full-Screen Illuminated Visual Stage** with voice-reactive glow while the professor narrates each visual point.
+- **Immersive Full-Screen Course Experience**
+  - Automatic full-screen focus mode when starting a lesson, complete **Detailed Course Table of Contents (Sommaire)** with clickable steps, spoken roadmap enumeration at course launch, animated **Top Full-Screen Progress Bar with live ETA**, `Next step` control, and **Integrated In-App YouTube Player**.
+  - Animated professor video avatar with voice-synced playback and selectable themes (`OriginKit Academy`, `Emerald Studio`, `Night OLED`, `Midnight`, `Day / Warm Paper`).
+- **Built-In Free Training Platforms & Profile Badge Sync**
+  - **Microsoft Learn** full catalog + public profile & shared Transcript sync (badges, trophies, XP, certifications, completed modules).
+  - **Google Training** (24 official free Google Cloud, AI/ML & Web.dev courses) + public profile sync (**Google Cloud Skills Boost**, **Google Developer Profile `g.dev`**, **Credly**).
+  - **Open Courses** (Python, MDN, Kubernetes, Git), **NovaSavo** (courses + certificates sync), **ServiceNow**, and **Udemy** (official transcript / `.srt` / `.vtt` / slides importer).
+- **Active Recall Study Tools**
+  - Auto-generated chapter quizzes & exams (answer keys stay server-side in SQLite until submission), spaced-repetition flashcards (SM-2 style scheduling + PDF figure occlusion), structured summaries, interactive mind maps, personal notes, and study audio podcasts.
+
+---
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+  Browser["Browser UI (HTML/CSS/JS)<br/>127.0.0.1:8000"] -->|"Loopback HTTP + Strict CSP"| FastAPI["FastAPI + Uvicorn<br/>(app/main.py)"]
+  FastAPI --> Learning["Tutor, Quizzes, Cards &<br/>Contextual Image Gen"]
+  FastAPI --> Library["Catalogs, Voices, YouTube &<br/>Profile Badge Sync"]
+  FastAPI --> SQLite["SQLite Local Store<br/>(~/.professeur_ia/)"]
+  Learning --> LocalAI["Ollama Local LLM<br/>(127.0.0.1:11434)"]
+  Learning -.->|"Optional User Consent"| CloudAI["Gemini / Groq / Mistral"]
+  Library --> Voice["Edge Neural TTS (Free)<br/>Piper Offline / Whisper"]
+```
+
+---
+
+## System Requirements
+
+| Component | Minimum | Recommended |
+| :--- | :--- | :--- |
+| **Operating System** | Windows 10 (64-bit), macOS 12+, or Linux | Windows 11 (64-bit) |
+| **Python** | CPython **3.11** (64-bit) | CPython **3.11 or 3.12** (64-bit, added to `PATH`) |
+| **RAM** | 8 GB (with cloud LLM like Gemini/Groq) | 16 GB+ (with local Ollama + Whisper + Piper) |
+| **Disk Space** | 1.5 GB (lightweight install) | 6–8 GB (with local Ollama, Whisper, Piper & OCR models) |
+| **Browser** | Modern Edge, Chrome, or Firefox | Microsoft Edge or Google Chrome |
+| **Ollama (optional)** | Required only for 100% offline LLM | [ollama.com](https://ollama.com) + `llama3.2:3b` + `embeddinggemma` |
+
+---
+
+## Quick Start
+
+For full step-by-step instructions, manual setup, troubleshooting, and desktop packaging, read **[`INSTALL.md`](./INSTALL.md)**.
+
+### Windows (PowerShell)
+
+```powershell
+git clone https://github.com/styxone/professeur-ia-local.git
+cd professeur-ia-local
+
+# Allow local scripts for this PowerShell session
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
+# Option A: Full install (Local Ollama + Whisper mic + Offline Piper voices + OCR + Semantic index + Tests)
+.\install.ps1 -Voice -Piper -Ocr -Semantic -Tests
+
+# Option B: Fast lightweight install (no Ollama needed; works immediately with free Edge Neural voices + Gemini/Groq key)
+.\install.ps1 -Voice -SkipModel
+```
+
+Start the server:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 -Semantic
+```
+
+Open **`http://127.0.0.1:8000`** in your browser.
+
+### macOS / Linux (Bash)
+
+```bash
+git clone https://github.com/styxone/professeur-ia-local.git
+cd professeur-ia-local
+chmod +x install.sh start.sh
+
+# Lightweight install (skip Ollama) or full install (omit --skip-model)
+./install.sh --voice --skip-model
+
+# Start locally on http://127.0.0.1:8000
+./start.sh
+```
+
+---
+
+## Initial Configuration
+
+1. Open `http://127.0.0.1:8000` and click **`⚙️ Settings and data`** (`Paramètres et données`) in the bottom-left sidebar to open the centered settings modal.
+2. **Voice Engine**:
+   - **Microsoft Edge Neural TTS** works out of the box for free with no API key required.
+   - Choose **Local (Piper / Windows SAPI)** for completely offline speech.
+3. **AI Provider**:
+   - Use **Local (Ollama)** offline, or paste a free **Google Gemini API key** (from [aistudio.google.com](https://aistudio.google.com/)) or **Groq API key** to enable fast online tutoring, **Gemini Studio contextual AI images**, and **Gemini Live** voice conversations.
+4. **Profile & Badges Sync (Optional)**:
+   - Open **Microsoft Learn** or **Google Training** and expand **My Profile & Badges** to connect your public Microsoft Learn profile / shared Transcript URL, Google Cloud Skills Boost public profile, `g.dev`, or Credly profile.
+
+---
+
+## Verification, Testing & Release Packaging
+
+```powershell
+# 1. Bytecode & JavaScript syntax verification
+.\.venv\Scripts\python.exe -m compileall -q app tests
+node --check app\assets\study.js
+
+# 2. Full unit test suite
+.\.venv\Scripts\python.exe -m pytest -q
+
+# 3. Full End-to-End browser tests (Playwright + Microsoft Edge)
+$env:PLAYWRIGHT_BROWSER = "msedge"
+.\.venv\Scripts\python.exe -m pytest tests/test_browser.py -q
+
+# 4. Build a clean distributable ZIP archive (excludes secrets, .venv, local DB & caches)
+.\build_release.ps1
+```
+
+---
+
+## Project Structure
+
+```text
+professeur-ia-local/
+├── app/
+│   ├── main.py             # FastAPI app, HTTP diagnostic middleware & file upload routes
+│   ├── local_access.py     # Strict loopback-only middleware, CSP & request boundaries
+│   ├── learning.py         # Tutor, streaming chat, lessons, quizzes, flashcards, contextual images
+│   ├── image_gen.py        # Multi-engine contextual AI image generator, SVG sanitizer & cache
+│   ├── library.py          # Speech/TTS, catalogs, Udemy/NovaSavo/ServiceNow & profile badge routes
+│   ├── profile_badges.py   # Microsoft Learn & Google (Skills Boost / g.dev / Credly) badge sync
+│   ├── remote_tts.py       # Free Microsoft Edge Neural TTS + optional OpenAI/ElevenLabs TTS
+│   ├── gemini_live.py      # Gemini Live bidirectional voice & Gemini TTS auto-fallback
+│   ├── learn_import.py     # Microsoft Learn catalog & multi-unit importer
+│   ├── open_courses.py     # Curated Google Training & Open Courses catalog + importer
+│   ├── novasavo.py         # NovaSavo connector, course importer & certificate sync
+│   ├── servicenow.py       # ServiceNow training tracks & KB integration
+│   ├── media.py            # PDF, DOCX, Whisper STT, OCR & local Piper/SAPI audio
+│   ├── model.py            # Ollama + Gemini/Groq/Mistral transport layer
+│   ├── credentials.py      # Windows DPAPI encrypted API key storage
+│   ├── diagnostics.py      # Rotating diagnostic logger (~/.professeur_ia/professeur-ia.log)
+│   ├── index.html          # Single-page application shell
+│   └── assets/             # study.js, study.css, course-icons.svg, animated avatar media
+├── tests/                  # Automated unit, security & Playwright browser E2E tests
+├── install.ps1 / install.sh
+├── start.ps1   / start.sh
+├── build_release.ps1       # Clean distributable ZIP builder
+├── requirements.txt        # Core dependencies (FastAPI, Uvicorn, PyPDF, Edge TTS, PyAV, etc.)
+├── requirements-voice.txt  # Optional Whisper local speech-to-text
+├── requirements-ocr.txt    # Optional Tesseract OCR for scanned PDFs
+├── INSTALL.md              # Detailed step-by-step English installation & deployment guide
+└── GUIDE_INSTALLATION_ET_COMPILATION.md  # Complete French guide
+```
+
+---
+
+## Security & Data Privacy Notes
+
+- **Never commit** `%LOCALAPPDATA%\ProfesseurIA\*.dpapi` (your encrypted API keys) or `%USERPROFILE%\.professeur_ia\` (your personal courses, SQLite DB, notes, logs, and generated image cache).
+- Rotating runtime logs are stored locally at `%USERPROFILE%\.professeur_ia\professeur-ia.log` and inspectable via `GET http://127.0.0.1:8000/diagnostics/logs`.

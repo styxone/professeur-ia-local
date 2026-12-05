@@ -1,0 +1,6837 @@
+"use strict";
+
+const byId = id => document.getElementById(id);
+const state = {
+  doc: "", session: "", quiz: "", data: null, busy: false, settings: {}, speech: null, lastSpeech: null,
+  sourceMode: "source", podcastDuration: "short", noteId: "", showAllCards: false, figuresDoc: "", figures: [],
+};
+const freshProfile = () => crypto.randomUUID().replaceAll("-", "");
+const profiles = JSON.parse(localStorage.getItem("studyProfiles") || '[{"key":"","name":"Principal"}]');
+const t = (fr, en) => byId("language").value === "en" ? en : fr;
+const selection = () => byId("profile").value;
+const preference = name => "professeur:" + selection() + ":" + name;
+const applied = name => localStorage.getItem(preference(name)) || "";
+const notice = text => { byId("status").textContent = text; };
+const remote = () => {
+  const provider = applied("onlineProvider");
+  const confirmed = byId("remote").checked;
+  byId("remote").checked = false;
+  if (provider === "ollama") return Boolean(state.settings.remote && confirmed);
+  if (!state.settings.online?.[provider]) return false;
+  if (
+    confirmed
+    || (provider === "gemini" && applied("rememberGeminiStudy") === "yes")
+    || (provider === "groq" && applied("rememberGroqStudy") === "yes")
+  ) return true;
+  const name = provider === "gemini" ? "Google Gemini" : provider === "groq" ? "Groq" : "Mistral";
+  return window.confirm(t(
+    "Autoriser l’envoi de la question, d’extraits du cours et de l’historique utile à " + name + " pour cette action ?",
+    "Send the question, course excerpts and relevant history to " + name + " for this action?"
+  ));
+};
+const translate = [...document.querySelectorAll("[data-en]")].map(node => [node, node.textContent]);
+
+function node(tag, text, className) {
+  const result = document.createElement(tag);
+  if (text !== undefined) result.textContent = text;
+  if (className) result.className = className;
+  return result;
+}
+
+function button(label, handler) {
+  const result = node("button", label);
+  result.type = "button";
+  result.addEventListener("click", handler);
+  return result;
+}
+
+function optionList(select, rows, selected) {
+  select.replaceChildren(...rows.map(([key, label]) => new Option(label, key)));
+  if (rows.some(([key]) => key === selected)) select.value = selected;
+}
+
+async function api(path, {data, method = data === undefined ? "GET" : "POST", output = "json",
+                          sendRemote = false, signal} = {}) {
+  const headers = {"X-Study-Profile": selection()};
+  if (applied("model")) headers["X-Study-Model"] = applied("model");
+  if (sendRemote) {
+    headers["X-Study-Remote-Consent"] = "yes";
+    headers["X-Study-Provider"] = applied("onlineProvider") || "ollama";
+  }
+  let body = data;
+  if (data !== undefined && !(data instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(data);
+  }
+  const response = await fetch(path, {method, headers, body, signal});
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw Error(typeof error.detail === "string" && byId("language").value === "fr"
+      ? error.detail : t("Cette opération a échoué.", "The operation failed.") + " (" + response.status + ")");
+  }
+  if (response.status === 204) return null;
+  if (output === "speech") {
+    const rawTimings = response.headers.get("X-Word-Timings");
+    let wordTimes = null;
+    if (rawTimings) {
+      try {
+        const parsed = JSON.parse(rawTimings);
+        if (Array.isArray(parsed) && parsed.length) {
+          wordTimes = parsed.map(item => Array.isArray(item)
+            ? {start: Number(item[0]) || 0, end: Number(item[1]) || 0}
+            : {start: Number(item?.start) || 0, end: Number(item?.end) || 0});
+        }
+      } catch {}
+    }
+    const blob = await response.blob();
+    const speechEngine = response.headers.get("X-Speech-Engine") || "";
+    const speechVoice = response.headers.get("X-Speech-Voice") || "";
+    return {blob, wordTimes, speechEngine, speechVoice};
+  }
+  return output === "blob" ? response.blob() : response.json();
+}
+
+let queuedVisual = null;
+let guidedLesson = null;
+let queuedLesson = null;
+let lessonStarting = false;
+let courseOutlineChapters = [];
+
+const processingAvgSec = {
+  general: 8,
+  lesson: 12,
+  audio: 4,
+  image: 16,
+  quiz: 9,
+  import: 8,
+};
+
+const processingBar = (() => {
+  let timer = 0;
+  let hideTimer = 0;
+  let active = false;
+  let startedAt = 0;
+  let stageStartedAt = 0;
+  let expectedSec = 8;
+  let kind = "general";
+  let pct = 0;
+  let label = "";
+
+  const formatDuration = sec => {
+    const s = Math.max(0, Math.round(sec));
+    if (s < 60) return `${s} s`;
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem ? `${m} min ${rem} s` : `${m} min`;
+  };
+
+  const render = () => {
+    const bar = byId("topProcessingBar");
+    if (!bar) return;
+    const edgeFill = byId("topProcessingEdgeFill");
+    const miniFill = byId("topProcessingMiniFill");
+    const lblEl = byId("topProcessingLabel");
+    const pctEl = byId("topProcessingPct");
+    const etaEl = byId("topProcessingEta");
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    bar.setAttribute("aria-valuenow", String(clamped));
+    if (edgeFill) edgeFill.style.width = clamped + "%";
+    if (miniFill) miniFill.style.width = clamped + "%";
+    if (lblEl) lblEl.textContent = label || t("Traitement en cours…", "Processing…");
+    if (pctEl) pctEl.textContent = clamped + " %";
+    if (etaEl) {
+      const elapsed = Math.max(0, (Date.now() - startedAt) / 1000);
+      if (clamped >= 100) {
+        etaEl.textContent = t(`Terminé (${formatDuration(elapsed)})`, `Done (${formatDuration(elapsed)})`);
+      } else {
+        const rem = Math.max(1, expectedSec - elapsed);
+        etaEl.textContent = elapsed >= expectedSec * 0.92
+          ? t(`Finalisation… · ${formatDuration(elapsed)}`, `Finalizing… · ${formatDuration(elapsed)}`)
+          : t(`~${formatDuration(rem)} restantes · ${formatDuration(elapsed)}`, `~${formatDuration(rem)} left · ${formatDuration(elapsed)}`);
+      }
+    }
+  };
+
+  const tick = () => {
+    if (!active) return;
+    const elapsed = (Date.now() - stageStartedAt) / 1000;
+    const target = 94 * (1 - Math.exp(-elapsed / Math.max(2.5, expectedSec * 0.55)));
+    if (target > pct) pct = Math.min(94, target);
+    render();
+  };
+
+  return {
+    start(nextLabel, nextKind = "general", customExpectedSec = null) {
+      clearTimeout(hideTimer);
+      clearInterval(timer);
+      active = true;
+      kind = nextKind || "general";
+      expectedSec = customExpectedSec || processingAvgSec[kind] || 8;
+      startedAt = Date.now();
+      stageStartedAt = startedAt;
+      pct = 8;
+      label = nextLabel || t("Traitement en cours…", "Processing…");
+      const bar = byId("topProcessingBar");
+      if (bar) bar.hidden = false;
+      render();
+      timer = setInterval(tick, 250);
+    },
+    stage(nextLabel, minPct = null, nextKind = null, customExpectedSec = null) {
+      if (!active) {
+        this.start(nextLabel, nextKind || "general", customExpectedSec);
+        return;
+      }
+      if (nextKind) kind = nextKind;
+      if (customExpectedSec) expectedSec = customExpectedSec;
+      else if (nextKind && processingAvgSec[nextKind]) {
+        const elapsedSoFar = (Date.now() - startedAt) / 1000;
+        expectedSec = Math.max(elapsedSoFar + 2, elapsedSoFar + processingAvgSec[nextKind]);
+      }
+      stageStartedAt = Date.now();
+      if (typeof minPct === "number" && minPct > pct) pct = Math.min(95, minPct);
+      if (nextLabel) label = nextLabel;
+      render();
+    },
+    done(finalLabel = "") {
+      if (!active) return;
+      clearInterval(timer);
+      const elapsed = Math.max(1, (Date.now() - startedAt) / 1000);
+      if (processingAvgSec[kind] && elapsed < 120) {
+        processingAvgSec[kind] = Math.round(processingAvgSec[kind] * 0.65 + elapsed * 0.35);
+      }
+      active = false;
+      pct = 100;
+      if (finalLabel) label = finalLabel;
+      render();
+      hideTimer = setTimeout(() => {
+        const bar = byId("topProcessingBar");
+        if (bar && !active) bar.hidden = true;
+      }, 520);
+    },
+    stop() {
+      clearInterval(timer);
+      clearTimeout(hideTimer);
+      active = false;
+      const bar = byId("topProcessingBar");
+      if (bar) bar.hidden = true;
+    },
+    isActive() { return active; },
+  };
+})();
+
+async function run(task, progressLabel = "") {
+  if (state.busy) return;
+  state.busy = true;
+  notice(progressLabel || t("Traitement en cours…", "Working…"));
+  processingBar.start(progressLabel || t("Traitement en cours…", "Processing…"), "general");
+  const controls = ["documents", "profile", "language", "sessions", "quizHistory", "newProfile"];
+  controls.forEach(id => { byId(id).disabled = true; });
+  try {
+    await task();
+    if (byId("status").textContent === (progressLabel || t("Traitement en cours…", "Working…"))) notice("");
+    processingBar.done(t("Traitement terminé", "Completed"));
+  } catch (error) {
+    processingBar.stop();
+    notice(error.message);
+  } finally {
+    controls.forEach(id => { byId(id).disabled = false; });
+    state.busy = false;
+    if (queuedLesson || queuedVisual) {
+      const nextTask = queuedLesson || queuedVisual;
+      if (queuedLesson) queuedLesson = null;
+      else queuedVisual = null;
+      void run(nextTask);
+    }
+  }
+}
+
+function requireDoc() {
+  if (!state.doc) throw Error(t("Importez ou sélectionnez un support de cours.", "Import or select a study source."));
+  return state.doc;
+}
+
+function context() {
+  return {document_id: requireDoc(), language: byId("language").value, level: byId("level").value};
+}
+
+function sourceLabel(pages) {
+  return t("Pages ou sections utilisées", "Source pages or sections") + " · " + pages.join(", ");
+}
+
+function sourceButtons(pages) {
+  const list = node("div", undefined, "actions citations");
+  list.append(node("small", sourceLabel(pages)));
+  pages.forEach(page => list.append(button(String(page), () => run(async () => {
+    const section = await api("/documents/" + requireDoc() + "/pages/" + page);
+    byId("sourceText").textContent = section.text;
+    byId("sourceDialog").showModal();
+  }))));
+  return list;
+}
+byId("closeSource").addEventListener("click", () => byId("sourceDialog").close());
+function syncAiModeUi() {
+  const onlineActive = Boolean(byId("onlineProvider").value);
+  byId("modeOnline").checked = onlineActive;
+  byId("modeLocal").checked = !onlineActive;
+  const localGroup = byId("localAiGroup");
+  const onlineGroup = byId("onlineAiGroup");
+  localGroup.classList.toggle("is-active", !onlineActive);
+  localGroup.classList.toggle("is-inactive", onlineActive);
+  onlineGroup.classList.toggle("is-active", onlineActive);
+  onlineGroup.classList.toggle("is-inactive", !onlineActive);
+  byId("localModeBadge").textContent = !onlineActive ? t("Actif", "Active") : t("Désactivé", "Disabled");
+  byId("onlineModeBadge").textContent = onlineActive ? t("Actif", "Active") : t("Désactivé", "Disabled");
+}
+
+function voiceOptionLabel(name) {
+  if (name === "Piper Pierre") return t("Piper Pierre (masculine · ultra-rapide · 0,2 s)", "Piper Pierre (male · ultra-fast · 0.2s)");
+  if (name === "Piper Gilles") return t("Piper Gilles (masculine · ultra-rapide · 0,2 s)", "Piper Gilles (male · ultra-fast · 0.2s)");
+  if (name === "Piper Siwis") return t("Piper Siwis (féminine · ultra-rapide · 0,2 s)", "Piper Siwis (female · ultra-fast · 0.2s)");
+  if (name === "Piper Jessica") return t("Piper Jessica (féminine · ultra-rapide · 0,2 s)", "Piper Jessica (female · ultra-fast · 0.2s)");
+  if (name === "Piper Tom") return t("Piper Tom (masculine · rapide · 0,4 s)", "Piper Tom (male · fast · 0.4s)");
+  if (name === "Piper MLS") return t("Piper MLS (rapide · 0,4 s)", "Piper MLS (fast · 0.4s)");
+  if (name.startsWith("Supertonic")) return name + t(" (moyenne · ~3 s)", " (medium · ~3s)");
+  if (name === "Pocket TTS Estelle") return t("Pocket TTS Estelle (lente · ~9 s)", "Pocket TTS Estelle (slow · ~9s)");
+  return name;
+}
+
+function modelOptionLabel(name) {
+  if (name === "qwen2.5:1.5b") return t("qwen2.5:1.5b (ultra-rapide · ~108 tok/s)", "qwen2.5:1.5b (ultra-fast · ~108 tok/s)");
+  if (name === "llama3.2:1b") return t("llama3.2:1b (ultra-rapide)", "llama3.2:1b (ultra-fast)");
+  if (name === "llama3.2:3b") return t("llama3.2:3b (rapide)", "llama3.2:3b (fast)");
+  if (name === "gemma3:4b") return t("gemma3:4b (équilibré · ~45 tok/s)", "gemma3:4b (balanced · ~45 tok/s)");
+  if (name === "qwen3:8b") return t("qwen3:8b (précis · plus lent)", "qwen3:8b (accurate · slower)");
+  return name;
+}
+
+function refreshSettings() {
+  const {models = [], default_model: defaultModel = "", voices = [], remote: remoteEnabled, semantic_model: embedding} = state.settings;
+  if (defaultModel === "qwen2.5:1.5b" && !localStorage.getItem(preference("migratedQwenFast"))) {
+    localStorage.setItem(preference("migratedQwenFast"), "1");
+    const saved = localStorage.getItem(preference("model"));
+    if (saved === "llama3.2:3b" || saved === "gemma3:4b") {
+      localStorage.setItem(preference("model"), "");
+    }
+  }
+  const defaultLabel = defaultModel
+    ? t("Modèle par défaut (" + defaultModel + " · rapide)", "Default model (" + defaultModel + " · fast)")
+    : t("Modèle par défaut", "Default model");
+  optionList(byId("model"), [["", defaultLabel], ...models.map(v => [v, modelOptionLabel(v)])],
+    localStorage.getItem(preference("model")));
+  const language = byId("language").value;
+  optionList(byId("voice"), [["", t("Voix par défaut (rapide)", "Default voice (fast)")],
+    ...voices.filter(v => v.language.toLowerCase().startsWith(language)).map(v => [v.name, voiceOptionLabel(v.name)])],
+    localStorage.getItem(preference("voice:" + language)));
+  const provider = byId("onlineProvider");
+  optionList(provider, [
+    ["", t("Désactivé (mode local)", "Disabled (local mode)")],
+    ["groq", t("Groq · GPT-OSS 20B (gratuit · ultra-rapide)", "Groq · GPT-OSS 20B (free · ultra-fast)")],
+    ["gemini", "Gemini Flash-Lite"],
+    ["mistral", "Mistral Small"],
+    ...(remoteEnabled ? [["ollama", t("Ollama distant", "Remote Ollama")]] : [])
+  ], localStorage.getItem(preference("onlineProvider")) || "");
+  byId("readingEngineRow").hidden = false;
+  const defaultReading = state.settings.edge_tts ? "edge" : "local";
+  const savedReading = localStorage.getItem(preference("readingEngine")) || defaultReading;
+  byId("readingEngine").value = ["edge", "local", "gemini", "openai", "elevenlabs"].includes(savedReading) ? savedReading : defaultReading;
+  if (byId("edgeTtsVoice") && state.settings.edge_voices?.length) {
+    const langPrefix = byId("language")?.value === "en" ? "en-" : "fr-";
+    const defaultEdge = state.settings.edge_voices.find(v => v.id.startsWith(langPrefix))?.id || state.settings.edge_voices[0].id;
+    optionList(byId("edgeTtsVoice"), state.settings.edge_voices.map(v => [v.id, v.label]),
+      localStorage.getItem(preference("edgeVoice")) || defaultEdge);
+  }
+  if (byId("openaiTtsVoice") && state.settings.openai_voices?.length) {
+    optionList(byId("openaiTtsVoice"), state.settings.openai_voices.map(v => [v.id, v.label]),
+      localStorage.getItem(preference("openaiVoice")) || state.settings.openai_voices[0].id);
+  }
+  if (byId("elevenlabsTtsVoice") && state.settings.elevenlabs_voices?.length) {
+    optionList(byId("elevenlabsTtsVoice"), state.settings.elevenlabs_voices.map(v => [v.id, v.label]),
+      localStorage.getItem(preference("elevenlabsVoice")) || state.settings.elevenlabs_voices[0].id);
+  }
+  syncRemoteTtsBoxes();
+  byId("rememberGeminiStudy").checked = applied("rememberGeminiStudy") === "yes";
+  byId("rememberGeminiReading").checked = applied("rememberGeminiReading") === "yes";
+  if (byId("rememberGroqStudy")) byId("rememberGroqStudy").checked = applied("rememberGroqStudy") === "yes";
+  if (byId("allowWebFallback")) byId("allowWebFallback").checked = applied("webFallback") === "yes";
+  updateOnlineConsent();
+  syncAiModeUi();
+  byId("indexDocument").hidden = !embedding;
+  updateHudEngine();
+}
+
+function refreshLanguage() {
+  document.documentElement.lang = byId("language").value;
+  translate.forEach(([item, fr]) => { item.textContent = t(fr, item.dataset.en); });
+  const learnInput = byId("msLearnQuery");
+  if (learnInput) {
+    learnInput.placeholder = t(
+      "Rechercher un cours (Azure, AZ-900, IA, Copilot, Python, Sécurité…)",
+      "Search a course (Azure, AZ-900, AI, Copilot, Python, Security…)"
+    );
+  }
+  refreshSettings();
+  syncConfiguredVoicePill({notify: false});
+}
+
+function updateOnlineConsent() {
+  const provider = byId("onlineProvider").value;
+  const ready = provider === "ollama" ? state.settings.remote : state.settings.online?.[provider];
+  byId("geminiKeyForm").hidden = provider !== "gemini";
+  byId("geminiKey").value = "";
+  byId("geminiKeyStatus").textContent = provider === "gemini" && ready
+    ? t("Clé configurée pour ce profil.", "Key configured for this profile.") : "";
+  if (byId("groqKeyForm")) {
+    byId("groqKeyForm").hidden = provider !== "groq";
+    byId("groqKey").value = "";
+    byId("groqKeyStatus").textContent = provider === "groq" && ready
+      ? t("Clé Groq configurée pour ce profil.", "Groq key configured for this profile.") : "";
+  }
+  byId("remote").checked = false;
+  byId("remoteRow").hidden = !ready || provider !== applied("onlineProvider");
+  const status = byId("onlineStatus");
+  status.hidden = !provider;
+  status.textContent = provider === "gemini" && ready && applied("rememberGeminiStudy") === "yes"
+    ? t("Autorisation Gemini mémorisée pour ce profil.", "Gemini permission remembered for this profile.")
+    : provider === "groq" && ready && applied("rememberGroqStudy") === "yes"
+    ? t("Autorisation Groq mémorisée pour ce profil (sans fenêtre de confirmation).", "Groq permission remembered for this profile (no confirmation popups).")
+    : ready
+    ? t("Chaque action en ligne demande ton accord. En cas de refus, Ollama répond localement.",
+        "Each online action requires consent. If declined, Ollama replies locally.")
+    : t("Clé API à configurer.", "Configure the API key.");
+  syncAiModeUi();
+}
+byId("allowWebFallback")?.addEventListener("change", () => {
+  localStorage.setItem(preference("webFallback"), byId("allowWebFallback").checked ? "yes" : "");
+});
+byId("rememberGroqStudy")?.addEventListener("change", () => {
+  localStorage.setItem(preference("rememberGroqStudy"), byId("rememberGroqStudy").checked ? "yes" : "");
+  updateOnlineConsent();
+});
+byId("onlineProvider").addEventListener("change", updateOnlineConsent);
+byId("modeLocal").addEventListener("change", () => {
+  if (!byId("modeLocal").checked) return;
+  byId("onlineProvider").value = "";
+  if (byId("readingEngine").value === "gemini") {
+    byId("readingEngine").value = state.settings.edge_tts ? "edge" : "local";
+    localStorage.setItem(preference("readingEngine"), byId("readingEngine").value);
+  }
+  localStorage.setItem(preference("onlineProvider"), "");
+  if (byId("voiceEngine")) {
+    byId("voiceEngine").value = "local";
+    byId("liveConsentRow").hidden = true;
+  }
+  updateOnlineConsent();
+  syncRemoteTtsBoxes();
+  updateHudEngine();
+  byId("applyStatus").textContent = t("Mode IA locale activé (IA en ligne désactivée).", "Local AI enabled (Online AI disabled).");
+});
+byId("modeOnline").addEventListener("change", () => {
+  if (!byId("modeOnline").checked) return;
+  if (!byId("onlineProvider").value) {
+    byId("onlineProvider").value = state.settings.online?.mistral && !state.settings.online?.gemini ? "mistral" : "gemini";
+  }
+  updateOnlineConsent();
+  byId("applyStatus").textContent = t("Mode IA en ligne sélectionné. Cliquez sur Appliquer pour enregistrer.",
+    "Online AI selected. Click Apply to save.");
+});
+byId("model").addEventListener("change", () => {
+  if (byId("onlineProvider").value) {
+    byId("onlineProvider").value = "";
+    byId("readingEngine").value = "local";
+    updateOnlineConsent();
+  }
+});
+function syncRemoteTtsBoxes() {
+  const eng = byId("readingEngine")?.value || "local";
+  const edgeBox = byId("edgeTtsBox");
+  const oaBox = byId("openaiTtsBox");
+  const elBox = byId("elevenlabsTtsBox");
+  if (edgeBox) {
+    edgeBox.hidden = eng !== "edge";
+    if (byId("edgeTtsStatus")) {
+      byId("edgeTtsStatus").textContent = state.settings.edge_tts
+        ? t("✓ 100 % gratuit, sans clé API et qualité studio (Vivienne, Rémy, Denise, Henri…).",
+            "✓ 100% free, no API key required, studio neural voices.")
+        : t("Module edge-tts indisponible — bascule sur voix locale.", "edge-tts unavailable — using local voice.");
+    }
+  }
+  if (oaBox) {
+    oaBox.hidden = eng !== "openai";
+    if (byId("openaiTtsStatus")) {
+      byId("openaiTtsStatus").textContent = state.settings.openai_tts
+        ? t("Clé OpenAI configurée (chiffrée DPAPI).", "OpenAI key configured (DPAPI encrypted).")
+        : t("Collez votre clé OpenAI puis cliquez sur Appliquer.", "Paste your OpenAI key and click Apply.");
+    }
+  }
+  if (elBox) {
+    elBox.hidden = eng !== "elevenlabs";
+    if (byId("elevenlabsTtsStatus")) {
+      byId("elevenlabsTtsStatus").textContent = state.settings.elevenlabs_tts
+        ? t("Clé ElevenLabs configurée (chiffrée DPAPI).", "ElevenLabs key configured (DPAPI encrypted).")
+        : t("Collez votre clé ElevenLabs puis cliquez sur Appliquer.", "Paste your ElevenLabs key and click Apply.");
+    }
+  }
+}
+byId("readingEngine")?.addEventListener("change", syncRemoteTtsBoxes);
+
+bind("applySettings", async () => {
+  const provider = byId("modeLocal").checked ? "" : byId("onlineProvider").value;
+  const rawReading = byId("readingEngine").value || "local";
+  const reading = rawReading === "edge"
+    ? "edge"
+    : (byId("modeLocal").checked ? "local" : (rawReading === "gemini" && !provider ? "local" : rawReading));
+  const field = byId("geminiKey");
+  const key = provider === "gemini" ? field.value.trim() : "";
+  field.value = "";
+  const groqField = byId("groqKey");
+  const groqKey = provider === "groq" && groqField ? groqField.value.trim() : "";
+  if (groqField) groqField.value = "";
+  const openaiField = byId("openaiTtsKey");
+  const openaiKey = openaiField ? openaiField.value.trim() : "";
+  if (openaiField) openaiField.value = "";
+  const elevenField = byId("elevenlabsTtsKey");
+  const elevenKey = elevenField ? elevenField.value.trim() : "";
+  if (elevenField) elevenField.value = "";
+  byId("applyStatus").textContent = "";
+  if (key) {
+    await api("/settings/gemini-key", {data: {key}});
+    state.settings.online.gemini = true;
+    state.settings.gemini_read_aloud = true;
+  }
+  if (groqKey) {
+    await api("/settings/groq-key", {data: {key: groqKey}});
+    state.settings.online.groq = true;
+  }
+  if (openaiKey) {
+    await api("/settings/openai-key", {data: {key: openaiKey}});
+    state.settings.openai_tts = true;
+  }
+  if (elevenKey) {
+    await api("/settings/elevenlabs-key", {data: {key: elevenKey}});
+    state.settings.elevenlabs_tts = true;
+  }
+  for (const [name, value] of [
+    ["model", byId("model").value],
+    ["voice:" + byId("language").value, byId("voice").value],
+    ["onlineProvider", provider],
+    ["readingEngine", reading],
+    ["edgeVoice", byId("edgeTtsVoice")?.value || "fr-FR-VivienneMultilingualNeural"],
+    ["openaiVoice", byId("openaiTtsVoice")?.value || "coral"],
+    ["elevenlabsVoice", byId("elevenlabsTtsVoice")?.value || ""],
+    ["rememberGeminiStudy", byId("rememberGeminiStudy").checked ? "yes" : ""],
+    ["rememberGeminiReading", byId("rememberGeminiReading").checked ? "yes" : ""],
+    ["rememberGroqStudy", byId("rememberGroqStudy")?.checked ? "yes" : ""]
+  ]) localStorage.setItem(preference(name), value);
+  refreshSettings();
+  syncConfiguredVoicePill({notify: true});
+  if (avatarStyle === "auto" || avatarStyle === "cartoon") applyAvatarStyle(avatarStyle);
+  byId("applyStatus").textContent = key
+    ? t("Paramètres appliqués. Clé Gemini enregistrée.", "Settings applied. Gemini key saved.")
+    : openaiKey
+    ? t("Paramètres appliqués. Clé OpenAI TTS enregistrée.", "Settings applied. OpenAI TTS key saved.")
+    : elevenKey
+    ? t("Paramètres appliqués. Clé ElevenLabs enregistrée.", "Settings applied. ElevenLabs key saved.")
+    : groqKey
+    ? t("Paramètres appliqués. Clé Groq enregistrée.", "Settings applied. Groq key saved.")
+    : t("Paramètres appliqués.", "Settings applied.");
+});
+byId("geminiKey").addEventListener("keydown", event => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    byId("applySettings").click();
+  }
+});
+byId("groqKey")?.addEventListener("keydown", event => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    byId("applySettings").click();
+  }
+});
+
+function readingOptions() {
+  const onlineMode = Boolean(applied("onlineProvider"));
+  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : "local");
+  if (chosen === "edge" && state.settings.edge_tts) {
+    const langPrefix = byId("language")?.value === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural";
+    return {engine: "edge", sendRemote: false, remoteVoice: applied("edgeVoice") || langPrefix};
+  }
+  if (chosen === "gemini" && onlineMode && state.settings.gemini_read_aloud) {
+    const allowed = applied("rememberGeminiReading") === "yes"
+      || window.confirm(t("Envoyer le texte à lire à Google pour cette lecture ?",
+                         "Send the text to Google for this playback?"));
+    return {engine: allowed ? "gemini" : "local", sendRemote: Boolean(allowed)};
+  }
+  if (chosen === "openai" && state.settings.openai_tts) {
+    const allowed = applied("rememberGeminiReading") === "yes"
+      || window.confirm(t("Envoyer le texte à lire à OpenAI pour cette lecture ?",
+                         "Send the text to OpenAI for this playback?"));
+    return {engine: allowed ? "openai" : "local", sendRemote: Boolean(allowed), remoteVoice: applied("openaiVoice") || "coral"};
+  }
+  if (chosen === "elevenlabs" && state.settings.elevenlabs_tts) {
+    const allowed = applied("rememberGeminiReading") === "yes"
+      || window.confirm(t("Envoyer le texte à lire à ElevenLabs pour cette lecture ?",
+                         "Send the text to ElevenLabs for this playback?"));
+    return {engine: allowed ? "elevenlabs" : "local", sendRemote: Boolean(allowed), remoteVoice: applied("elevenlabsVoice") || ""};
+  }
+  return {engine: "local", sendRemote: false};
+}
+
+let voiceToastTimer = 0;
+let lastNotifiedVoiceKey = "";
+
+function clientLog(category, message, level = "info") {
+  try {
+    void fetch("/diagnostics/client-log", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({category: String(category || "CLIENT").slice(0, 40), message: String(message || "").slice(0, 500), level}),
+    }).catch(() => {});
+  } catch {}
+}
+
+window.addEventListener("error", event => {
+  if (event?.message) clientLog("JS_ERROR", `${event.message} (${event.filename || ""}:${event.lineno || 0})`, "error");
+});
+window.addEventListener("unhandledrejection", event => {
+  const msg = event?.reason?.message || String(event?.reason || "unhandledrejection");
+  clientLog("JS_PROMISE", msg, "error");
+});
+
+function formatVoiceLabel(engine, voice) {
+  if (engine === "gemini") {
+    const clean = (voice || "").trim();
+    return clean ? clean.slice(0, 26) : "Gemini";
+  }
+  const clean = (voice || "").trim();
+  if (!clean) return t("Voix locale", "Local voice");
+  return clean.replace(/^Microsoft\s+/i, "").replace(/\s+Desktop.*$/i, "").slice(0, 26);
+}
+
+function showVoiceNotification({engine = "local", voice = "", fallback = false, fallbackReason = "", speaking = false, forceToast = false} = {}) {
+  const pill = byId("activeVoicePill");
+  const pillText = byId("activeVoiceText");
+  const toast = byId("voiceNoticeToast");
+  const label = formatVoiceLabel(engine, voice);
+  const isRemoteEngine = engine === "edge" || engine === "gemini" || engine === "openai" || engine === "elevenlabs";
+  const isGemini = isRemoteEngine && !fallback;
+
+  if (pill && pillText) {
+    pill.classList.toggle("is-gemini", isGemini);
+    pill.classList.toggle("is-fallback", Boolean(fallback));
+    pill.classList.toggle("is-speaking", Boolean(speaking));
+    pillText.textContent = fallback
+      ? t("⚠ " + label + " (repli)", "⚠ " + label + " (fallback)")
+      : t("Voix · " + label, "Voice · " + label);
+    pill.title = fallback
+      ? t("Voix distante indisponible — bascule sur " + label + (fallbackReason ? " (" + fallbackReason + ")" : ""),
+          "Remote voice unavailable — fell back to " + label)
+      : isGemini
+      ? t("Voix active : " + label + " (lecture en ligne)", "Active voice: " + label + " (online)")
+      : t("Voix active : " + label + " (voix locale)", "Active voice: " + label + " (local)");
+  }
+
+  const key = `${engine}|${label}|${fallback ? "fb" : "ok"}`;
+  if (toast && (forceToast || fallback || key !== lastNotifiedVoiceKey)) {
+    lastNotifiedVoiceKey = key;
+    toast.classList.toggle("is-gemini", isGemini);
+    toast.classList.toggle("is-fallback", Boolean(fallback));
+    toast.textContent = fallback
+      ? t("⚠️ Voix distante indisponible — bascule sur " + label, "⚠️ Remote voice unavailable — using " + label)
+      : isGemini
+      ? t("🎙️ Voix active : " + label + " (en ligne)", "🎙️ Active voice: " + label + " (online)")
+      : t("🎙️ Voix active : " + label + " (locale)", "🎙️ Active voice: " + label + " (local)");
+    toast.hidden = false;
+    clearTimeout(voiceToastTimer);
+    voiceToastTimer = setTimeout(() => { toast.hidden = true; }, fallback ? 5200 : 3800);
+  }
+}
+
+function syncConfiguredVoicePill({notify = false} = {}) {
+  const lang = byId("language")?.value || "fr";
+  const onlineMode = Boolean(applied("onlineProvider"));
+  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : "local");
+  let engine = "local";
+  let voice = selectedVoice(lang);
+  if (chosen === "edge" && state.settings.edge_tts) {
+    engine = "edge";
+    const vid = applied("edgeVoice") || (lang === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural");
+    const found = state.settings.edge_voices?.find(v => v.id === vid);
+    voice = found ? found.label.split("(")[0].trim() : "Edge · Vivienne";
+  } else if (chosen === "gemini" && onlineMode && state.settings.gemini_read_aloud) {
+    engine = "gemini";
+    voice = "Gemini";
+  } else if (chosen === "openai" && state.settings.openai_tts) {
+    engine = "openai";
+    voice = "OpenAI · " + (applied("openaiVoice") || "coral");
+  } else if (chosen === "elevenlabs" && state.settings.elevenlabs_tts) {
+    engine = "elevenlabs";
+    voice = "ElevenLabs";
+  }
+  showVoiceNotification({engine, voice, speaking: false, forceToast: notify});
+}
+
+async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote, signal}) {
+  try {
+    const res = await api("/speech", {data: {text, language, voice, rate, engine}, sendRemote, output: "speech", signal});
+    return {
+      ...res,
+      speechEngine: res.speechEngine || engine,
+      speechVoice: res.speechVoice || (engine === "local" ? voice : engine),
+      fallback: false,
+      fallbackReason: "",
+    };
+  } catch (error) {
+    if (engine !== "local" && !signal?.aborted) {
+      clientLog("SPEECH_FALLBACK", `requested=${engine} -> local (${error.message || "error"})`, "warn");
+      const localVoice = selectedVoice(language);
+      const res = await api("/speech", {data: {text, language, voice: localVoice, rate, engine: "local"}, sendRemote: false, output: "speech", signal});
+      return {
+        ...res,
+        speechEngine: res.speechEngine || "local",
+        speechVoice: res.speechVoice || localVoice,
+        fallback: true,
+        fallbackReason: error.message || "",
+      };
+    }
+    throw error;
+  }
+}
+
+async function loadLibrary(preferred = state.doc) {
+  const {documents} = await api("/documents");
+  byId("libraryCount").textContent = documents.length;
+  optionList(byId("documents"), [["", t("Choisir un support", "Select a source")],
+    ...documents.map(doc => [doc.id, doc.name])], preferred || documents[0]?.id);
+  const udemyAppend = byId("udemyAppendDoc");
+  if (udemyAppend) {
+    optionList(udemyAppend, [["", t("Créer un nouveau cours Udemy", "Create a new Udemy course")],
+      ...documents.map(doc => [doc.id, doc.name])], udemyAppend.value);
+  }
+  await loadDocument();
+}
+
+let preview = null;
+let pageUrl;
+let pageRequest;
+
+function readerLayout(open) {
+  byId("reader").hidden = !open;
+  byId("toggleReader").setAttribute("aria-pressed", String(open));
+  document.querySelector("main").classList.toggle("reading-layout", open);
+}
+
+let readerHighlightState = {page: 0, text: "", caption: "", speaking: false, clips: [], activeClip: 0, activeSectionIdx: -1, timing: null};
+let karaokeState = {words: [], marks: [], wordTimes: null, duration: 0, renderedKey: "", lastWordIdx: -1};
+let karaokeRaf = 0;
+
+function spokenWordWeight(tok) {
+  const clean = String(tok || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  if (!clean) return 0.6;
+  // Numbers spoken aloud take more syllables than raw digit count (e.g. "365" -> ~4 syllables)
+  if (/^\d+([.,/-]\d+)*$/.test(clean)) {
+    const digits = clean.replace(/\D/g, "").length;
+    return Math.max(1.2, digits * 1.15);
+  }
+  // Acronyms spelled letter-by-letter (API, HTTP, DNS, MDM, SQL, Entra ID, etc.)
+  if (/^[A-Z]{2,6}\d*$/.test(clean)) {
+    const letters = (clean.match(/[A-Z]/g) || []).length;
+    const nums = (clean.match(/\d/g) || []).length;
+    return Math.max(1.8, letters * 1.12 + nums * 1.1);
+  }
+  const lower = clean.toLowerCase();
+  const vowelGroups = lower.match(/[aeiouyàâäéèêëîïôöùûüœæ]+/g) || [];
+  let syllables = vowelGroups.length || 1;
+  // Silent French final -e / -es / -ent when word has multiple vowel nuclei
+  if (syllables > 1 && /(?:e|es|ent)$/.test(lower) && !/[éèêë]s?$/.test(lower)) {
+    syllables -= 0.75;
+  }
+  const extraConsonants = Math.max(0, lower.length - syllables * 2.4) * 0.08;
+  return Math.max(0.85, syllables + 0.35 + extraConsonants);
+}
+
+async function analyzeSpeechTiming(blob, clipText) {
+  if (!blob || !clipText) return null;
+  try {
+    const buf = await blob.arrayBuffer();
+    if (buf.byteLength < 44) return null;
+    const view = new DataView(buf);
+    let pcm = null;
+    let sampleRate = 0;
+
+    // Fast path: 16-bit PCM WAV (Piper, Windows SAPI/WinRT, Gemini WAV)
+    const riff = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
+    const wave = String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11));
+    if (riff === "RIFF" && wave === "WAVE") {
+      let offset = 12;
+      let channels = 1;
+      let bitsPerSample = 16;
+      let audioFormat = 1;
+      let dataOffset = -1;
+      let dataSize = 0;
+      while (offset + 8 <= buf.byteLength) {
+        const id = String.fromCharCode(
+          view.getUint8(offset), view.getUint8(offset + 1),
+          view.getUint8(offset + 2), view.getUint8(offset + 3)
+        );
+        const size = view.getUint32(offset + 4, true);
+        if (id === "fmt " && offset + 24 <= buf.byteLength) {
+          audioFormat = view.getUint16(offset + 8, true);
+          channels = Math.max(1, view.getUint16(offset + 10, true));
+          sampleRate = view.getUint32(offset + 12, true);
+          bitsPerSample = view.getUint16(offset + 22, true);
+        } else if (id === "data") {
+          dataOffset = offset + 8;
+          dataSize = Math.min(size, buf.byteLength - dataOffset);
+          break;
+        }
+        offset += 8 + size + (size % 2);
+      }
+      if (audioFormat === 1 && bitsPerSample === 16 && sampleRate > 0 && dataOffset > 0 && dataSize >= 4) {
+        const totalSamples = Math.floor(dataSize / (2 * channels));
+        const frameLen = Math.max(1, Math.round(sampleRate * 0.02)); // 20 ms frames
+        const numFrames = Math.ceil(totalSamples / frameLen);
+        const rms = new Float32Array(numFrames);
+        let peak = 0;
+        for (let f = 0; f < numFrames; f++) {
+          const s0 = f * frameLen;
+          const s1 = Math.min(totalSamples, s0 + frameLen);
+          let sumSq = 0;
+          let count = 0;
+          for (let s = s0; s < s1; s++) {
+            const bytePos = dataOffset + s * channels * 2;
+            if (bytePos + 1 >= buf.byteLength) break;
+            const sample = view.getInt16(bytePos, true) / 32768;
+            sumSq += sample * sample;
+            count++;
+          }
+          const val = count ? Math.sqrt(sumSq / count) : 0;
+          rms[f] = val;
+          if (val > peak) peak = val;
+        }
+        return buildSpeechProfile(rms, peak, 0.02, totalSamples / sampleRate);
+      }
+    }
+
+    // Fallback for compressed audio (MP3/OGG): decode via Web Audio
+    if (typeof AudioContext !== "undefined") {
+      const ctx = new AudioContext();
+      try {
+        const decoded = await ctx.decodeAudioData(buf.slice(0));
+        pcm = decoded.getChannelData(0);
+        sampleRate = decoded.sampleRate;
+      } finally {
+        void ctx.close().catch(() => {});
+      }
+      if (pcm && sampleRate > 0) {
+        const frameLen = Math.max(1, Math.round(sampleRate * 0.02));
+        const numFrames = Math.ceil(pcm.length / frameLen);
+        const rms = new Float32Array(numFrames);
+        let peak = 0;
+        for (let f = 0; f < numFrames; f++) {
+          const s0 = f * frameLen;
+          const s1 = Math.min(pcm.length, s0 + frameLen);
+          let sumSq = 0;
+          for (let s = s0; s < s1; s++) sumSq += pcm[s] * pcm[s];
+          const val = s1 > s0 ? Math.sqrt(sumSq / (s1 - s0)) : 0;
+          rms[f] = val;
+          if (val > peak) peak = val;
+        }
+        return buildSpeechProfile(rms, peak, 0.02, pcm.length / sampleRate);
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function buildSpeechProfile(rms, peak, frameSec, duration) {
+  const n = rms.length;
+  if (!n || duration <= 0.05 || peak <= 0.001) return null;
+  const threshold = Math.max(peak * 0.055, 0.004);
+  const voiced = new Uint8Array(n);
+  for (let i = 0; i < n; i++) voiced[i] = rms[i] >= threshold ? 1 : 0;
+  // Close tiny 1-2 frame plosive dips (<= 40 ms) inside words
+  for (let i = 1; i < n - 1; i++) {
+    if (!voiced[i] && voiced[i - 1] && voiced[i + 1]) voiced[i] = 1;
+  }
+  let firstVoiced = 0;
+  while (firstVoiced < n && !voiced[firstVoiced]) firstVoiced++;
+  let lastVoiced = n - 1;
+  while (lastVoiced > firstVoiced && !voiced[lastVoiced]) lastVoiced--;
+  if (firstVoiced >= lastVoiced) {
+    return {speechStart: 0, speechEnd: duration, duration, frameSec, gaps: [], cumVoiced: null};
+  }
+
+  // Detect real internal silence pauses >= 180 ms (9 frames)
+  const gaps = [];
+  let runStart = -1;
+  for (let i = firstVoiced; i <= lastVoiced; i++) {
+    if (!voiced[i]) {
+      if (runStart < 0) runStart = i;
+    } else if (runStart >= 0) {
+      const len = i - runStart;
+      if (len >= 9) {
+        gaps.push({
+          startFrame: runStart,
+          endFrame: i,
+          start: runStart * frameSec,
+          end: i * frameSec,
+          mid: ((runStart + i) * 0.5) * frameSec,
+          dur: len * frameSec,
+        });
+      }
+      runStart = -1;
+    }
+  }
+
+  // Cumulative voiced activity curve (0 during silence, 1 during active speech)
+  const cumVoiced = new Float32Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    cumVoiced[i + 1] = cumVoiced[i] + (i >= firstVoiced && i <= lastVoiced && voiced[i] ? 1.0 : 0.0);
+  }
+
+  return {
+    speechStart: firstVoiced * frameSec,
+    speechEnd: Math.min(duration, (lastVoiced + 1) * frameSec),
+    firstFrame: firstVoiced,
+    lastFrame: lastVoiced,
+    duration,
+    frameSec,
+    gaps,
+    cumVoiced,
+  };
+}
+
+function buildAudioWordTimings(wordTokens, profile) {
+  if (!wordTokens.length || !profile) return null;
+  const weights = wordTokens.map(tok => spokenWordWeight(tok));
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+  const cum = profile.cumVoiced;
+  const fSec = profile.frameSec || 0.02;
+  const f0 = profile.firstFrame ?? Math.floor(profile.speechStart / fSec);
+  const f1 = profile.lastFrame ?? Math.max(f0, Math.ceil(profile.speechEnd / fSec) - 1);
+  const v0 = cum ? cum[f0] : 0;
+  const vTotal = cum ? (cum[f1 + 1] - v0) : 0;
+  const duration = profile.duration || profile.speechEnd;
+
+  const bisectRight = target => {
+    let lo = f0, hi = f1 + 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cum[mid] <= target) lo = mid + 1;
+      else hi = mid;
+    }
+    return Math.max(f0, lo - 1);
+  };
+  const bisectLeft = target => {
+    let lo = f0, hi = f1 + 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cum[mid] < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+
+  const wordTimes = new Array(wordTokens.length);
+  let acc = 0;
+  for (let i = 0; i < wordTokens.length; i++) {
+    const startTarget = v0 + (acc / totalWeight) * vTotal;
+    acc += weights[i];
+    const endTarget = v0 + (acc / totalWeight) * vTotal;
+    if (!cum || vTotal <= 0.5) {
+      const s = profile.speechStart + ((acc - weights[i]) / totalWeight) * Math.max(0.05, profile.speechEnd - profile.speechStart);
+      const e = profile.speechStart + (acc / totalWeight) * Math.max(0.05, profile.speechEnd - profile.speechStart);
+      wordTimes[i] = {start: s, end: Math.max(s + 0.03, e)};
+    } else {
+      const fStart = i === 0 ? f0 : bisectRight(startTarget);
+      const fEnd = Math.max(fStart + 1, bisectLeft(endTarget));
+      const s = Math.min(duration, fStart * fSec);
+      const e = Math.min(duration, Math.max(s + 0.03, fEnd * fSec));
+      wordTimes[i] = {start: s, end: e};
+    }
+  }
+  return wordTimes;
+}
+
+function foldHighlightTokens(text) {
+  const stop = new Set(["avec", "dans", "pour", "quel", "quelle", "comment", "cette", "comme", "plus", "sont", "mais", "nous", "vous", "leur", "etre", "faire", "page", "cours", "section", "exemple", "donc", "alors", "ainsi", "tout", "tous", "tres", "bien", "that", "this", "with", "from", "have", "your"]);
+  return (String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().match(/[a-z0-9]{4,}/g) || [])
+    .filter(tok => !stop.has(tok));
+}
+
+function splitSentences(text) {
+  const raw = String(text || "");
+  if (!raw.trim()) return [];
+  try {
+    const seg = new Intl.Segmenter(byId("language")?.value || "fr", {granularity: "sentence"});
+    return [...seg.segment(raw)].map(item => item.segment).filter(Boolean);
+  } catch {
+    return raw.match(/[^.!?]+[.!?]*\s*/g) || [raw];
+  }
+}
+
+function renderReaderText(rawText) {
+  const box = byId("pdfText");
+  const blocks = String(rawText || "").split(/\n+/).map(line => line.trim()).filter(Boolean);
+  if (!blocks.length) {
+    box.replaceChildren();
+    return;
+  }
+  box.replaceChildren(...blocks.map((line, index) => {
+    const div = node("div", undefined, "reader-section" + (index === 0 ? " reader-section-heading" : ""));
+    div.dataset.sectionIdx = String(index);
+    const sentences = index === 0 ? [line] : splitSentences(line);
+    sentences.forEach((sentence, sIdx) => {
+      const span = node("span", sentence, "reader-sentence");
+      span.dataset.sentenceIdx = String(sIdx);
+      div.append(span);
+    });
+    div.addEventListener("click", () => {
+      box.querySelectorAll(".reader-section.is-teaching").forEach(el => el.classList.remove("is-teaching"));
+      box.querySelectorAll(".reader-sentence.is-matching-line").forEach(el => el.classList.remove("is-matching-line"));
+      div.classList.add("is-teaching");
+      readerHighlightState.activeSectionIdx = index;
+    });
+    return div;
+  }));
+}
+
+function renderTeachingTeleprompter() {
+  const capEl = byId("readerTeachingCaption");
+  const stepEl = byId("readerTeachingStep");
+  const barEl = byId("readerSpeechProgressBar");
+  if (!capEl) return;
+  const clips = readerHighlightState.clips?.length
+    ? readerHighlightState.clips
+    : [(readerHighlightState.caption || readerHighlightState.text || "").replace(/\s+/g, " ").trim()].filter(Boolean);
+  const activeIdx = Math.max(0, Math.min(clips.length - 1, Number(readerHighlightState.activeClip) || 0));
+  const timing = readerHighlightState.timing || null;
+  const timingSig = timing
+    ? (timing.wordTimes ? `srv:${timing.wordTimes.length}:${timing.wordTimes[0]?.start || 0}` : `${(timing.duration || 0).toFixed(3)}:${(timing.speechStart || 0).toFixed(3)}`)
+    : "none";
+  const renderKey = clips.join("\u0001") + "|" + activeIdx + "|" + String(readerHighlightState.speaking) + "|" + timingSig;
+  if (stepEl) {
+    if (clips.length > 1) {
+      stepEl.textContent = t("Étape " + (activeIdx + 1) + " / " + clips.length, "Step " + (activeIdx + 1) + " / " + clips.length);
+      stepEl.hidden = false;
+    } else if (readerHighlightState.speaking) {
+      stepEl.textContent = t("Lecture en cours", "Speaking");
+      stepEl.hidden = false;
+    } else {
+      stepEl.hidden = true;
+    }
+  }
+  if (karaokeState.renderedKey === renderKey) return;
+  karaokeState = {words: [], marks: [], wordTimes: null, duration: timing?.duration || 0, renderedKey: renderKey, lastWordIdx: -1};
+
+  const frag = document.createDocumentFragment();
+  let activeClipEl = null;
+  clips.forEach((clip, idx) => {
+    if (idx > 0) frag.append(document.createTextNode(" "));
+    const span = node("span", undefined, "spoken-clip " + (
+      !readerHighlightState.speaking
+        ? (idx === activeIdx ? "is-speaking-now" : "is-spoken-next")
+        : idx < activeIdx ? "is-spoken-past" : idx === activeIdx ? "is-speaking-now" : "is-spoken-next"
+    ));
+    span.dataset.clipIdx = String(idx);
+    if (idx === activeIdx && readerHighlightState.speaking) {
+      activeClipEl = span;
+      const tokens = clip.match(/\S+|\s+/g) || [clip];
+      const wordEls = [];
+      const wordTexts = [];
+      const weights = [];
+      for (const tok of tokens) {
+        if (/^\s+$/.test(tok)) {
+          span.append(document.createTextNode(tok));
+          continue;
+        }
+        const wSpan = node("span", tok, "spoken-word");
+        span.append(wSpan);
+        wordEls.push(wSpan);
+        wordTexts.push(tok);
+        const pause = /[.!?…;:]$/.test(tok) ? 2.4 : /[,—–]$/.test(tok) ? 1.1 : 0;
+        weights.push(spokenWordWeight(tok) + pause);
+      }
+      const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+      let acc = 0;
+      karaokeState.words = wordEls;
+      karaokeState.marks = weights.map(w => {
+        const start = acc / totalWeight;
+        acc += w;
+        return start;
+      });
+      karaokeState.wordTimes = (timing?.wordTimes && timing.wordTimes.length === wordTexts.length)
+        ? timing.wordTimes
+        : (timing ? buildAudioWordTimings(wordTexts, timing) : null);
+      karaokeState.duration = timing?.duration || (karaokeState.wordTimes?.length ? karaokeState.wordTimes[karaokeState.wordTimes.length - 1].end : 0);
+    } else {
+      span.textContent = clip;
+    }
+    frag.append(span);
+  });
+  capEl.replaceChildren(frag);
+  if (barEl && clips.length) {
+    barEl.style.width = Math.round((activeIdx / clips.length) * 100) + "%";
+  }
+  if (activeClipEl) {
+    activeClipEl.scrollIntoView({behavior: "smooth", block: "nearest"});
+  }
+  if (readerHighlightState.speaking && !player.paused) updateKaraokeProgress();
+}
+
+function stopKaraokeLoop() {
+  if (!karaokeRaf) return;
+  cancelAnimationFrame(karaokeRaf);
+  karaokeRaf = 0;
+}
+
+function startKaraokeLoop() {
+  if (karaokeRaf) return;
+  const step = () => {
+    karaokeRaf = 0;
+    if (!readerHighlightState.speaking || player.paused || player.ended) return;
+    updateKaraokeProgress();
+    karaokeRaf = requestAnimationFrame(step);
+  };
+  karaokeRaf = requestAnimationFrame(step);
+}
+
+function updateKaraokeProgress() {
+  if (!readerHighlightState.speaking || !karaokeState.words.length) return;
+  const duration = Number(player?.duration) || karaokeState.duration || 0;
+  const current = Number(player?.currentTime) || 0;
+  const ratio = duration > 0 && Number.isFinite(duration) ? Math.min(1, Math.max(0, current / duration)) : 0;
+
+  let currentWordIdx = 0;
+  const wordTimes = karaokeState.wordTimes;
+  if (wordTimes && wordTimes.length === karaokeState.words.length) {
+    // Subtle +35 ms perceptual offset compensates browser audio-output buffer latency
+    const tNow = current + 0.035;
+    let lo = 0;
+    let hi = wordTimes.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (wordTimes[mid].start <= tNow) {
+        currentWordIdx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+  } else {
+    // Fallback when waveform analysis is unavailable: trim typical 4% leading / 6% trailing TTS padding
+    const adjRatio = Math.min(1, Math.max(0, (ratio - 0.04) / 0.90));
+    for (let i = 0; i < karaokeState.marks.length; i++) {
+      if (karaokeState.marks[i] <= adjRatio) currentWordIdx = i;
+      else break;
+    }
+  }
+
+  if (currentWordIdx !== karaokeState.lastWordIdx) {
+    karaokeState.lastWordIdx = currentWordIdx;
+    karaokeState.words.forEach((el, idx) => {
+      el.classList.toggle("is-word-spoken", idx <= currentWordIdx);
+      el.classList.toggle("is-word-current", idx === currentWordIdx);
+    });
+    const activeWord = karaokeState.words[currentWordIdx];
+    const container = byId("readerTeachingCaption");
+    if (activeWord && container) {
+      const wordTop = activeWord.offsetTop;
+      const viewTop = container.scrollTop;
+      const viewBottom = viewTop + container.clientHeight;
+      if (wordTop < viewTop + 8 || wordTop > viewBottom - 26) {
+        container.scrollTop = Math.max(0, wordTop - 24);
+      }
+    }
+  }
+  const barEl = byId("readerSpeechProgressBar");
+  const total = Math.max(1, readerHighlightState.clips?.length || 1);
+  const activeIdx = Math.max(0, Math.min(total - 1, Number(readerHighlightState.activeClip) || 0));
+  if (barEl) {
+    barEl.style.width = Math.min(100, ((activeIdx + ratio) / total) * 100).toFixed(1) + "%";
+  }
+}
+
+function applyReaderHighlightToDom() {
+  const banner = byId("readerTeachingBanner");
+  const stage = byId("readerPageStage");
+  if (!banner || !stage) return;
+  if (!readerHighlightState.text && !readerHighlightState.caption) {
+    banner.hidden = true;
+    stage.classList.remove("is-teaching-pdf");
+    byId("pdfText")?.querySelectorAll(".reader-section.is-teaching").forEach(el => el.classList.remove("is-teaching"));
+    byId("pdfText")?.querySelectorAll(".reader-sentence.is-matching-line").forEach(el => el.classList.remove("is-matching-line"));
+    karaokeState = {words: [], marks: [], renderedKey: ""};
+    return;
+  }
+  const current = selectedPage();
+  const unitTitle = preview?.units?.[current - 1]?.title || "";
+  const titleEl = byId("readerTeachingTitle");
+  if (titleEl) {
+    titleEl.textContent = unitTitle
+      ? t("Explication en direct · ", "Live explanation · ") + unitTitle
+      : t("Explication en direct · Page " + current, "Live explanation · Page " + current);
+  }
+  renderTeachingTeleprompter();
+  if (byId("readerStopAudio")) byId("readerStopAudio").hidden = !readerHighlightState.speaking;
+  banner.hidden = false;
+
+  if (!byId("pdfImage").hidden) {
+    stage.classList.add("is-teaching-pdf");
+    return;
+  }
+  stage.classList.remove("is-teaching-pdf");
+  const sections = [...(byId("pdfText")?.querySelectorAll(".reader-section") || [])];
+  if (!sections.length) return;
+  const queryTokens = new Set(foldHighlightTokens(readerHighlightState.caption || readerHighlightState.text));
+  let bestIdx = -1;
+  let bestScore = 0;
+  sections.forEach((el, idx) => {
+    const words = new Set(foldHighlightTokens(el.textContent));
+    if (!words.size) return;
+    let hits = 0;
+    for (const w of words) if (queryTokens.has(w)) hits++;
+    const score = hits + (idx > 0 ? 0.25 : 0);
+    if (hits >= 2 && score > bestScore) {
+      bestScore = score;
+      bestIdx = idx;
+    }
+  });
+  if (bestIdx < 0) {
+    // Keep existing highlighted section steady during teacher examples/questions instead of jumping randomly
+    if (readerHighlightState.activeSectionIdx >= 0 && readerHighlightState.activeSectionIdx < sections.length) {
+      bestIdx = readerHighlightState.activeSectionIdx;
+    } else {
+      return;
+    }
+  }
+  const sectionChanged = bestIdx !== readerHighlightState.activeSectionIdx;
+  readerHighlightState.activeSectionIdx = bestIdx;
+  sections.forEach((el, idx) => el.classList.toggle("is-teaching", idx === bestIdx));
+
+  // Underline the exact best-matching sentence inside the active source section
+  byId("pdfText")?.querySelectorAll(".reader-sentence.is-matching-line").forEach(el => el.classList.remove("is-matching-line"));
+  const sentences = [...sections[bestIdx].querySelectorAll(".reader-sentence")];
+  let bestSent = null;
+  let bestSentHits = 0;
+  sentences.forEach(sEl => {
+    const words = new Set(foldHighlightTokens(sEl.textContent));
+    let hits = 0;
+    for (const w of words) if (queryTokens.has(w)) hits++;
+    if (hits > bestSentHits) {
+      bestSentHits = hits;
+      bestSent = sEl;
+    }
+  });
+  if (bestSent && bestSentHits >= 2) bestSent.classList.add("is-matching-line");
+  if (sectionChanged) {
+    if (bestIdx === 0) {
+      scrollReaderToTop();
+    } else {
+      sections[bestIdx]?.scrollIntoView({behavior: "smooth", block: "center"});
+    }
+  }
+}
+
+function highlightReaderSection(text, pageNum, {caption = "", speaking = false, clips = null, activeClip = 0, timing = null} = {}) {
+  if (!preview) return;
+  const pageChanged = readerHighlightState.page !== (pageNum || selectedPage());
+  const nextClips = clips?.length ? clips : (pageChanged ? [] : readerHighlightState.clips);
+  readerHighlightState = {
+    page: pageNum || selectedPage(),
+    text: text || "",
+    caption: caption || spokenText(text || ""),
+    speaking,
+    clips: nextClips,
+    activeClip: clips?.length ? activeClip : (pageChanged ? 0 : readerHighlightState.activeClip),
+    activeSectionIdx: pageChanged ? -1 : readerHighlightState.activeSectionIdx,
+    timing: speaking ? timing : null,
+  };
+  applyReaderHighlightToDom();
+}
+
+function clearReaderHighlight() {
+  stopKaraokeLoop();
+  readerHighlightState = {page: 0, text: "", caption: "", speaking: false, clips: [], activeClip: 0, activeSectionIdx: -1, timing: null};
+  karaokeState = {words: [], marks: [], wordTimes: null, duration: 0, renderedKey: "", lastWordIdx: -1};
+  applyReaderHighlightToDom();
+}
+
+let lastReaderVisual = null;
+let fullscreenVisualCloser = null;
+
+function scrollReaderToTop() {
+  window.scrollTo(0, 0);
+  ["reader", "readerPageStage", "pdfText"].forEach(id => {
+    const el = byId(id);
+    if (el) el.scrollTop = 0;
+  });
+}
+
+function buildVisualNarration(visual, language = "fr") {
+  if (!visual) return "";
+  const title = (visual.title || "").trim();
+  const items = Array.isArray(visual.items) ? visual.items : [];
+  if (language === "en") {
+    const intro = title
+      ? `Now let's look closely at the illustration "${title}".`
+      : "Now let's look closely at this illustration.";
+    const parts = items.slice(0, 6).map((item, idx) => {
+      const label = (item.label || "").trim();
+      const detail = (item.detail || "").trim();
+      const lead = idx === 0 ? "First," : idx === items.length - 1 ? "Finally," : "Next,";
+      return label && detail ? `${lead} ${label}: ${detail}.` : (label || detail);
+    }).filter(Boolean);
+    return [intro, ...parts].join(" ");
+  }
+  const intro = title
+    ? `Regardons maintenant en détail l’illustration « ${title} ».`
+    : "Regardons maintenant en détail cette illustration.";
+  const parts = items.slice(0, 6).map((item, idx) => {
+    const label = (item.label || "").trim();
+    const detail = (item.detail || "").trim();
+    const lead = idx === 0 ? "Tout d’abord," : idx === items.length - 1 ? "Enfin," : "Ensuite,";
+    return label && detail ? `${lead} ${label} : ${detail}.` : (label || detail);
+  }).filter(Boolean);
+  return [intro, ...parts].join(" ");
+}
+
+function closeFullscreenVisual({stopAudio = false} = {}) {
+  const stage = byId("fullscreenVisualStage");
+  const frame = byId("fsVisualFrame");
+  const body = byId("fsVisualBody");
+  const cap = byId("fsVisualCaption");
+  if (stopAudio) stopSpeaking();
+  if (frame) frame.classList.remove("is-illuminated");
+  if (stage) {
+    stage.hidden = true;
+    stage.style.setProperty("--voice-lvl", "0");
+  }
+  if (body) body.replaceChildren();
+  if (cap) cap.textContent = "";
+  const closer = fullscreenVisualCloser;
+  fullscreenVisualCloser = null;
+  closer?.();
+}
+
+async function presentFullscreenVisual(visual, {isIllustration = true, narration = "", language = byId("language")?.value || "fr", autoExplain = true} = {}) {
+  if (!visual) return false;
+  const stage = byId("fullscreenVisualStage");
+  const frame = byId("fsVisualFrame");
+  const body = byId("fsVisualBody");
+  const titleEl = byId("fsVisualTitle");
+  const capEl = byId("fsVisualCaption");
+  const pauseBtn = byId("fsVisualPauseBtn");
+  if (!stage || !frame || !body) {
+    showReaderVisual(visual, isIllustration);
+    return false;
+  }
+  showReaderVisual(visual, isIllustration);
+  const el = isIllustration ? renderIllustration(visual) : renderVisual(visual);
+  el.classList.remove("lesson-visual", "lesson-illustration");
+  el.classList.add("fs-rendered-visual");
+  body.replaceChildren(el);
+  if (titleEl) titleEl.textContent = visual.title || t("Illustration du cours", "Course illustration");
+  const speakText = (narration && narration.trim()) || buildVisualNarration(visual, language);
+  if (capEl) capEl.textContent = speakText;
+  if (pauseBtn) pauseBtn.textContent = t("⏸ Pause", "⏸ Pause");
+  stage.hidden = false;
+  frame.classList.add("is-illuminated");
+
+  const cards = [...body.querySelectorAll(".concept-card, .visual-items li")];
+  let closedManually = false;
+  fullscreenVisualCloser = () => { closedManually = true; };
+
+  if (!autoExplain || !speakText) return true;
+
+  try {
+    const audioStatus = byId("tutorAudioStatus");
+    const completed = await play(
+      {text: speakText, language, continuous: false, mount: byId("tutorAudio"), audioStatus},
+      (clipText, clipIdx) => {
+        if (closedManually || stage.hidden) return;
+        frame.classList.add("is-illuminated");
+        if (capEl && clipText) capEl.textContent = clipText;
+        if (cards.length) {
+          const cardIdx = Math.max(0, Math.min(cards.length - 1, clipIdx > 0 ? clipIdx - 1 : 0));
+          cards.forEach((c, i) => c.classList.toggle("is-highlighted-item", i === cardIdx));
+        }
+      }
+    );
+    if (!closedManually && !stage.hidden) {
+      await new Promise(resolve => setTimeout(resolve, completed ? 650 : 120));
+      closeFullscreenVisual({stopAudio: false});
+    }
+    return completed;
+  } finally {
+    if (!closedManually && !stage.hidden) {
+      closeFullscreenVisual({stopAudio: false});
+    }
+  }
+}
+
+function showReaderVisual(visual, isIllustration = false) {
+  const dock = byId("readerVisualDock");
+  const body = byId("readerVisualBody");
+  if (!dock || !body) return;
+  if (!visual) {
+    lastReaderVisual = null;
+    dock.hidden = true;
+    body.replaceChildren();
+    return;
+  }
+  lastReaderVisual = {visual, isIllustration};
+  if (byId("readerVisualTitle")) {
+    byId("readerVisualTitle").textContent = visual.title || t("Illustration de la section expliquée", "Visual explanation of this section");
+  }
+  const el = isIllustration ? renderIllustration(visual) : renderVisual(visual);
+  el.classList.remove("lesson-visual", "lesson-illustration");
+  el.classList.add("reader-dock-visual");
+  if (isIllustration) el.classList.add("reader-dock-illustration");
+  body.replaceChildren(el);
+  dock.hidden = false;
+}
+
+async function displayPage(page) {
+  pageRequest?.abort();
+  if (pageUrl) URL.revokeObjectURL(pageUrl);
+  pageUrl = undefined;
+  showReaderVisual(null);
+  byId("pdfImage").hidden = true;
+  byId("pdfText").hidden = true;
+  const unitSelector = byId("learnUnits");
+  const unitSource = byId("learnSource");
+  unitSelector.hidden = unitSource.hidden = !preview?.units?.length;
+  unitSource.removeAttribute("href");
+  if (!preview) return;
+  const controller = new AbortController();
+  pageRequest = controller;
+  const current = Math.min(preview.pages, Math.max(1, Math.trunc(Number(page)) || 1));
+  byId("pageNumber").value = current;
+  if (courseOutlineChapters.length && !guidedLesson) {
+    const activeOutlineIdx = Math.max(0, courseOutlineChapters.findIndex(ch => current >= ch.start && current <= ch.end));
+    renderCourseRoadmap(courseOutlineChapters, activeOutlineIdx);
+  }
+  const unit = preview.units?.[current - 1];
+  if (unit) {
+    unitSelector.value = current;
+    unitSource.href = unit.url;
+    unitSource.textContent = (unit.url || "").includes("learn.microsoft.com")
+      ? t("Ouvrir dans Microsoft Learn", "Open in Microsoft Learn")
+      : t("Ouvrir la source officielle", "Open official source");
+  }
+  byId("pagePrev").disabled = current === 1;
+  byId("pageNext").disabled = current === preview.pages;
+  byId("readerStatus").textContent = t("Chargement de la page…", "Loading page…");
+  const base = "/documents/" + state.doc;
+  try {
+    if (preview.original) {
+      const image = await api(base + "/preview/" + current, {output: "blob", signal: controller.signal});
+      if (controller.signal.aborted) return;
+      pageUrl = URL.createObjectURL(image);
+      byId("pdfImage").src = pageUrl;
+      byId("pdfImage").alt = t("Page ", "Page ") + current;
+      byId("pdfImage").hidden = false;
+    } else {
+      const result = await api(base + "/pages/" + current, {signal: controller.signal});
+      if (controller.signal.aborted) return;
+      renderReaderText(result.text);
+      byId("pdfText").hidden = false;
+    }
+    if (readerHighlightState.text || readerHighlightState.caption) {
+      readerHighlightState.page = current;
+      applyReaderHighlightToDom();
+    } else {
+      scrollReaderToTop();
+    }
+    byId("readerStatus").textContent = unit
+      ? (unit.language.startsWith("en") && byId("language").value === "fr"
+        ? "Unité en anglais. Le tuteur peut l’expliquer en français." : "")
+      : preview.original ? "" :
+      t("Texte enregistré. Réimportez le PDF pour afficher sa mise en page.",
+        "Saved text. Reimport the PDF to view its original layout.");
+  } catch (error) {
+    if (!controller.signal.aborted) byId("readerStatus").textContent = error.message;
+  }
+}
+
+byId("toggleReader").addEventListener("click", () => {
+  if (preview) readerLayout(byId("reader").hidden);
+});
+byId("pagePrev").addEventListener("click", () => displayPage(Number(byId("pageNumber").value) - 1));
+byId("pageNext").addEventListener("click", () => displayPage(Number(byId("pageNumber").value) + 1));
+byId("pageNumber").addEventListener("change", () => displayPage(byId("pageNumber").value));
+byId("pdfZoom").addEventListener("change", () => {
+  const zoom = byId("pdfZoom").value;
+  byId("pdfImage").dataset.zoom = zoom === "fit" ? "" : zoom.split(" ")[0];
+});
+let timerStarted = null;
+let timerInterval;
+byId("studyTimer").addEventListener("click", () => {
+  const timer = byId("studyTimer");
+  const elapsed = byId("studyElapsed");
+  if (timerStarted !== null) {
+    clearInterval(timerInterval);
+    timerStarted = null;
+    timer.textContent = t("Démarrer le minuteur", "Start timer");
+    return;
+  }
+  timerStarted = performance.now();
+  const updateTimer = () => {
+    const seconds = Math.floor((performance.now() - timerStarted) / 1000);
+    elapsed.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  };
+  updateTimer();
+  elapsed.hidden = false;
+  timer.textContent = t("Arrêter le minuteur", "Stop timer");
+  timerInterval = setInterval(updateTimer, 250);
+});
+bind("readerFind", async () => {
+  const field = byId("readerQuery");
+  const matches = byId("readerMatches");
+  const {pages} = await api("/documents/" + requireDoc() + "/find?q=" + encodeURIComponent(field.value.trim()));
+  matches.replaceChildren(...pages.map(page => new Option(t("Page ", "Page ") + page, page)));
+  matches.hidden = !pages.length;
+  if (pages.length) await displayPage(pages[0]);
+  else byId("readerStatus").textContent = t("Aucun résultat.", "No matches.");
+}, "submit");
+byId("readerMatches").addEventListener("change", () => displayPage(byId("readerMatches").value));
+byId("pdfDownload").addEventListener("click", () => run(async () => {
+  const name = byId("documents").selectedOptions[0].textContent;
+  download(await api("/documents/" + requireDoc() + "/pdf", {output: "blob"}), name);
+}));
+async function loadDocument() {
+  guidedLesson = null;
+  quizChapters = [];
+  loadingQuizChapters = undefined;
+  chapterQuizIds.clear();
+  renderQuizChapters();
+  endVoiceConversation();
+  stopSpeaking();
+  state.doc = byId("documents").value;
+  state.session = "";
+  state.quiz = "";
+  state.noteId = "";
+  state.figuresDoc = "";
+  state.figures = [];
+  clearReaderHighlight();
+  showReaderVisual(null);
+  showReaderQuiz(null);
+  if (byId("pdfFiguresBox")) byId("pdfFiguresBox").hidden = true;
+  if (byId("pdfFiguresGrid")) byId("pdfFiguresGrid").replaceChildren();
+  byId("sourceMeta").textContent = state.doc ? byId("documents").selectedOptions[0].textContent :
+    t("Importez un support pour commencer.", "Import a source to get started.");
+  byId("question").value = "";
+  preview = null;
+  byId("readerFind").reset();
+  byId("readerMatches").hidden = true;
+  void displayPage(1);
+  readerLayout(false);
+  byId("toggleReader").hidden = !state.doc;
+  await loadDashboard();
+  if (state.doc) {
+    preview = await api("/documents/" + state.doc + "/preview");
+    byId("pageNumber").max = preview.pages;
+    byId("pageTotal").textContent = "/ " + preview.pages;
+    optionList(byId("learnUnits"), (preview.units || []).map((unit, index) =>
+      [String(index + 1), unit.title]), "1");
+    byId("pdfDownload").hidden = !preview.original;
+    byId("pdfZoom").disabled = !preview.original;
+    readerLayout(true);
+    void displayPage(1);
+    void loadCourseOutlineSommaire();
+    if (!byId("quiz").hidden || !byId("audio").hidden) void loadQuizChapters();
+    if (!byId("cards").hidden) void loadPdfFigures();
+  }
+}
+
+async function loadDashboard() {
+  state.data = state.doc ? await api("/study/" + state.doc) : null;
+  const {sessions = [], quizzes = [], cards = [], podcasts = [], notes = [], progress} = state.data || {};
+  optionList(byId("sessions"), [["", t("Nouvelle conversation", "New conversation")],
+    ...sessions.map(s => [s.id, s.turns[0].question.slice(0, 60)])], state.session);
+  optionList(byId("quizHistory"), [["", t("Historique des quiz", "Quiz history")],
+    ...quizzes.map(q => [q.id, (q.exam ? t("Examen", "Exam") : "Quiz") + " · " +
+      new Date(q.date).toLocaleString(document.documentElement.lang)])], state.quiz);
+  showConversation(sessions.find(s => s.id === state.session)?.turns || []);
+  showQuiz(quizzes.find(q => q.id === state.quiz));
+  showCards(cards);
+  showPodcasts(podcasts);
+  showNotes(notes, cards);
+  showProgress(progress);
+  showStudyAids(sessions);
+}
+
+function renderMindmap(visual, expanded = false) {
+  const frame = node("div", undefined, "mindmap-frame");
+  const toolbar = node("div", undefined, "mindmap-tools");
+  const viewport = node("div", undefined, "mindmap-viewport");
+  viewport.tabIndex = 0;
+  viewport.setAttribute("aria-label", t("Zone de défilement de la carte", "Mind map scroll area"));
+  const tree = node("div", undefined, "mindmap-tree");
+  const root = node("h3", undefined, "mindmap-root");
+  const constellation = node("span", undefined, "mindmap-constellation");
+  constellation.setAttribute("aria-hidden", "true");
+  for (const _ of visual.items) constellation.append(node("span", undefined, "mindmap-orbit-node"));
+  root.append(constellation, node("span", visual.title));
+  const left = node("ul", undefined, "mindmap-branches mindmap-left");
+  const right = node("ul", undefined, "mindmap-branches mindmap-right");
+  const sizes = [50, 60, 75, 100, 125, 150];
+  const zoomValue = node("output");
+  zoomValue.setAttribute("aria-label", t("Niveau de zoom", "Zoom level"));
+  let zoom = sizes.indexOf(100);
+  const smaller = button("−", () => setZoom(zoom - 1));
+  const larger = button("+", () => setZoom(zoom + 1));
+  smaller.setAttribute("aria-label", t("Réduire le zoom", "Zoom out"));
+  larger.setAttribute("aria-label", t("Augmenter le zoom", "Zoom in"));
+
+  function setZoom(index) {
+    zoom = Math.min(sizes.length - 1, Math.max(0, index));
+    tree.dataset.zoom = sizes[zoom];
+    zoomValue.textContent = sizes[zoom] + " %";
+    smaller.disabled = zoom === 0;
+    larger.disabled = zoom === sizes.length - 1;
+  }
+  setZoom(zoom);
+  toolbar.append(smaller, zoomValue, larger);
+  if (!expanded) {
+    const expand = button(t("Agrandir", "Expand"), () => {
+      byId("mindmapDialogBody").replaceChildren(renderMindmap(visual, true));
+      byId("mindmapDialog").showModal();
+    });
+    expand.classList.add("mindmap-window", "mindmap-maximize");
+    toolbar.append(expand);
+  }
+  const branchDetails = [];
+  const symbols = [
+    [/stockage|storage|blob|disque|disk/, "storage"],
+    [/permission|identit|security|sécurit|rôle|role/, "security"],
+    [/réseau|network|connexion|subnet/, "network"],
+    [/virtual|serveur|server|calcul|compute/, "compute"],
+    [/base de données|database|sql/, "database"],
+  ];
+  visual.items.forEach((item, index) => {
+    const branch = node("li");
+    const detail = node("details");
+    const heading = node("summary");
+    const icon = node("span", undefined, "mindmap-node-icon");
+    const label = item.label.toLowerCase();
+    icon.dataset.icon = symbols.find(([pattern]) => pattern.test(label))?.[1] || "topic";
+    icon.setAttribute("aria-hidden", "true");
+    heading.append(icon, node("span", item.label));
+    detail.append(heading, node("p", item.detail),
+      sourceButtons([item.page || visual.page]));
+    branch.append(detail);
+    (index % 2 === 0 ? left : right).append(branch);
+    branchDetails.push(detail);
+  });
+  const toggleAll = button(t("Tout déplier", "Expand all"), () => {
+    const expand = branchDetails.some(detail => !detail.open);
+    branchDetails.forEach(detail => { detail.open = expand; });
+    updateToggle();
+  });
+  function updateToggle() {
+    toggleAll.textContent = branchDetails.every(detail => detail.open) ?
+      t("Tout replier", "Collapse all") : t("Tout déplier", "Expand all");
+  }
+  branchDetails.forEach(detail => detail.addEventListener("toggle", updateToggle));
+  toolbar.append(toggleAll);
+  const visualCanvas = node("canvas", undefined, "mindmap-visual-canvas");
+  visualCanvas.setAttribute("role", "img");
+  visualCanvas.setAttribute("aria-label", visual.title);
+  drawIllustratedMindmap(visualCanvas, visual);
+  const saveMapPng = button(t("Télécharger la carte PNG", "Download map PNG"), () => {
+    visualCanvas.toBlob(blob => {
+      if (blob) download(blob, "carte-mentale-professeur.png");
+    }, "image/png");
+  });
+  toolbar.append(saveMapPng);
+  const visualStage = node("div", undefined, "mindmap-visual-stage");
+  visualStage.append(visualCanvas);
+  tree.append(left, root, right);
+  let drag;
+  viewport.addEventListener("pointerdown", event => {
+    if (event.pointerType !== "mouse" || event.button !== 0 || event.target.closest("details,button")) return;
+    drag = {x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop};
+    viewport.setPointerCapture(event.pointerId);
+  });
+  viewport.addEventListener("pointermove", event => {
+    if (!drag) return;
+    viewport.scrollLeft = drag.left + drag.x - event.clientX;
+    viewport.scrollTop = drag.top + drag.y - event.clientY;
+  });
+  viewport.addEventListener("lostpointercapture", () => { drag = null; });
+  viewport.addEventListener("wheel", event => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    setZoom(zoom + (event.deltaY < 0 ? 1 : -1));
+  }, {passive: false});
+  viewport.append(tree);
+  frame.append(toolbar, visualStage, viewport);
+  return frame;
+}
+
+byId("closeMindmap").addEventListener("click", () => byId("mindmapDialog").close());
+function appendCitedText(container, text) {
+  const regex = /\[\s*(?:page|p\.)\s*(\d+)\s*\]/gi;
+  let last = 0;
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > last) container.append(document.createTextNode(text.slice(last, match.index)));
+    const pageNum = Number(match[1]);
+    const pill = button(String(pageNum), () => run(async () => {
+      const section = await api("/documents/" + requireDoc() + "/pages/" + pageNum);
+      byId("sourceText").textContent = section.text;
+      byId("sourceDialog").showModal();
+    }));
+    pill.className = "cite-pill";
+    pill.title = t("Ouvrir la page " + pageNum, "Open page " + pageNum);
+    container.append(pill);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) container.append(document.createTextNode(text.slice(last)));
+}
+
+let activeSummaryIndex = 0;
+function showStudyAids(sessions) {
+  const turns = sessions.flatMap(session => session.turns).reverse();
+  const summaries = turns.filter(turn => turn.mode === "summary");
+  const summaryBox = byId("summaryResults");
+  if (!summaries.length) {
+    summaryBox.replaceChildren();
+  } else {
+    activeSummaryIndex = Math.min(activeSummaryIndex, summaries.length - 1);
+    const turn = summaries[activeSummaryIndex];
+    const article = node("article", undefined, "study-item");
+
+    if (summaries.length > 1) {
+      const historyBar = node("div", undefined, "summary-history-bar");
+      const prevBtn = button(t("◀ Résumés précédents", "◀ Previous summaries"), () => {
+        activeSummaryIndex = (activeSummaryIndex + 1) % summaries.length;
+        showStudyAids(sessions);
+      });
+      historyBar.append(prevBtn, node("small", t("Résumé " + (activeSummaryIndex + 1) + " / " + summaries.length,
+        "Summary " + (activeSummaryIndex + 1) + " / " + summaries.length)));
+      article.append(historyBar);
+    }
+
+    const tools = node("div", undefined, "actions summary-audio");
+    const audioStatus = node("p", "", "summary-audio-status");
+    audioStatus.setAttribute("role", "status");
+    const mount = node("div", undefined, "summary-player");
+    const read = button(t("Lire le résumé", "Read summary aloud"), async () => {
+      endVoiceConversation();
+      const text = turn.answer.replace(/\[(?:page|p\.)\s*\d+\]/gi, "");
+      read.disabled = true;
+      audioStatus.textContent = t("Préparation de la voix…", "Preparing audio…");
+      try {
+        await play({text, language: turn.language || byId("language").value, continuous: true,
+          rate: 0.9, mount, audioStatus});
+      } finally {
+        read.disabled = false;
+        if (audioStatus.textContent === t("Préparation de la voix…", "Preparing audio…")) {
+          audioStatus.textContent = "";
+        }
+      }
+    });
+    tools.append(read, button(t("Arrêter la lecture", "Stop audio"), () => {
+      stopSpeaking();
+      audioStatus.textContent = "";
+    }));
+
+    const sections = Array.isArray(turn.sections) && turn.sections.length > 1 ? turn.sections : [];
+    const viewSwitch = node("div", undefined, "segmented-switch");
+    const tocBtn = button(t("Table des matières", "Table of contents"), () => {
+      tocBtn.classList.add("is-active"); tocBtn.setAttribute("aria-pressed", "true");
+      detailBtn.classList.remove("is-active"); detailBtn.setAttribute("aria-pressed", "false");
+      accordion.hidden = false;
+      detailBlock.hidden = true;
+    });
+    tocBtn.className = "seg-btn is-active";
+    tocBtn.setAttribute("aria-pressed", "true");
+    const detailBtn = button(t("Résumé détaillé", "Detailed summary"), () => {
+      detailBtn.classList.add("is-active"); detailBtn.setAttribute("aria-pressed", "true");
+      tocBtn.classList.remove("is-active"); tocBtn.setAttribute("aria-pressed", "false");
+      accordion.hidden = true;
+      detailBlock.hidden = false;
+    });
+    detailBtn.className = "seg-btn";
+    detailBtn.setAttribute("aria-pressed", "false");
+    viewSwitch.append(tocBtn, detailBtn);
+
+    const accordion = node("div", undefined, "summary-accordion");
+    if (sections.length) {
+      sections.forEach((sec, idx) => {
+        const det = node("details");
+        if (idx === 0) det.open = true;
+        det.append(node("summary", sec.title));
+        const p = node("p", undefined, "summary-section-body");
+        appendCitedText(p, sec.content);
+        det.append(p);
+        if (sec.pages?.length) det.append(sourceButtons(sec.pages));
+        accordion.append(det);
+      });
+    } else {
+      accordion.hidden = true;
+    }
+
+    const detailBlock = node("div", undefined, "script");
+    appendCitedText(detailBlock, turn.answer);
+    if (sections.length) detailBlock.hidden = true;
+
+    article.append(tools, audioStatus, mount);
+    if (sections.length) article.append(viewSwitch, accordion);
+    article.append(detailBlock, sourceButtons(turn.sources));
+    if (turn.visual) article.append(turn.illustration ? renderIllustration(turn.visual) : renderVisual(turn.visual));
+    summaryBox.replaceChildren(article);
+  }
+  byId("mindmapResults").replaceChildren(...turns.filter(turn => turn.mode === "mindmap" && turn.visual)
+    .map(turn => renderMindmap(turn.visual)));
+}
+
+function setSummaryProgressStep(step) {
+  const box = byId("summaryProgress");
+  if (!box) return;
+  const meta = byId("summaryProgressMeta");
+  const pct = Math.min(95, step * 24);
+  if (meta) meta.textContent = t("Résumé · Étape " + step + " sur 4 · " + pct + " %",
+    "Summary · Step " + step + " of 4 · " + pct + "%");
+  box.querySelectorAll(".summary-steps li").forEach(li => {
+    const n = Number(li.dataset.step);
+    li.classList.toggle("is-done", n < step);
+    li.classList.toggle("is-active", n === step);
+  });
+}
+
+async function generateStudyAid(mode) {
+  const illustration = mode === "summary" && byId("summaryIllustration").checked;
+  const question = mode === "summary" ?
+    t("Résume les idées principales de ce document.", "Summarize this source’s main ideas.") :
+    t("Organise les idées principales de ce document en carte mentale.", "Organize this source’s main ideas into a mind map.");
+  let stepTimer;
+  if (mode === "summary" && byId("summaryProgress")) {
+    let step = 1;
+    byId("summaryProgress").hidden = false;
+    setSummaryProgressStep(step);
+    stepTimer = setInterval(() => {
+      if (step < 4) setSummaryProgressStep(++step);
+    }, 1100);
+  }
+  try {
+    const result = await api("/study/tutor", {data: {...context(), mode, question, illustration}, sendRemote: remote()});
+    activeSummaryIndex = 0;
+    await loadDashboard();
+    if (illustration && !result.visual) notice(t("Résumé disponible. Aucune illustration adaptée trouvée.",
+      "Summary ready. No suitable illustration was found."));
+  } finally {
+    if (stepTimer) clearInterval(stepTimer);
+    if (byId("summaryProgress")) byId("summaryProgress").hidden = true;
+  }
+}
+const VISUAL_PALETTES = [
+  {main: "#38bdf8", soft: "rgba(56,189,248,0.18)", glow: "rgba(56,189,248,0.45)", edge: "#7dd3fc"},
+  {main: "#a78bfa", soft: "rgba(167,139,250,0.18)", glow: "rgba(167,139,250,0.45)", edge: "#c4b5fd"},
+  {main: "#34d399", soft: "rgba(52,211,153,0.18)", glow: "rgba(52,211,153,0.45)", edge: "#6ee7b7"},
+  {main: "#fbbf24", soft: "rgba(251,191,36,0.18)", glow: "rgba(251,191,36,0.42)", edge: "#fde68a"},
+  {main: "#f472b6", soft: "rgba(244,114,182,0.18)", glow: "rgba(244,114,182,0.45)", edge: "#f9a8d4"},
+  {main: "#22d3ee", soft: "rgba(34,211,238,0.18)", glow: "rgba(34,211,238,0.45)", edge: "#67e8f9"},
+];
+
+function conceptIcon(item) {
+  const title = (item.label + " " + (item.detail || "")).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  if (/\b(authentifi\w*|authenticat\w*|connexion securisee|sign[ -]?in|log[ -]?in|identite|identity|cle\w*|key vault|chiffr\w*|encrypt\w*)\b/.test(title)) return "lock";
+  if (/\b(securite|security|protection|pare-feu|firewall|secure boot)\b/.test(title)) return "security";
+  if (/\b(cloud|nuage|azure)\b/.test(title) && !/\b(shell|cli|terminal|powershell|stockage|base|reseau|machine|vm)\b/.test(title)) return "cloud";
+  if (/\b(flexibil\w*|souplesse|adaptabil\w*|polyvalen\w*|versatil\w*|etape\w*|processus|workflow|deploiement)\b/.test(title)) return "flexibility";
+  if (/\b(ligne de commande|command[ -]line|cli|terminal|powershell|cloud shell|bash|code|script)\b/.test(title)) return "terminal";
+  if (/\b(stockage|storage|base\w* de donnees|database|sql|disque|blob|fichier)\b/.test(title)) return "storage";
+  if (/\b(reseau\w*|network\w*|internet|web|dns|routeur|connexion)\b/.test(title)) return "network";
+  if (/\b(utilisateur|client|etudiant|personne|humain|equipe|navigateur|browser)\b/.test(title)) return "person";
+  if (/\b(serveur|server|machine\w* virtuelle\w*|vm\b|calcul|compute|processeur|cpu|conteneur|docker)\b/.test(title)) return "compute";
+  return item.icon || "concept";
+}
+
+function wrapCanvasText(ctx, value, x, y, max, font, color, lineHeight, maxLines = 3, align = "left") {
+  ctx.save();
+  ctx.font = font;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  const rows = [""];
+  for (const word of String(value || "").trim().split(/\s+/)) {
+    const last = rows.length - 1;
+    const next = rows[last] ? rows[last] + " " + word : word;
+    if (rows[last] && ctx.measureText(next).width > max) rows.push(word);
+    else rows[last] = next;
+  }
+  const drawn = rows.slice(0, maxLines);
+  drawn.forEach((row, index) => {
+    const suffix = index === maxLines - 1 && rows.length > maxLines ? "…" : "";
+    ctx.fillText(row + suffix, x, y + index * lineHeight, max);
+  });
+  ctx.restore();
+  return drawn.length;
+}
+
+function drawSpaceCanvasBg(ctx, w, h) {
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, "#050918");
+  bg.addColorStop(0.5, "#0b1430");
+  bg.addColorStop(1, "#071326");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+  for (const [cx, cy, r, col] of [
+    [w * 0.16, h * 0.18, w * 0.36, "rgba(109,40,217,0.22)"],
+    [w * 0.85, h * 0.24, w * 0.34, "rgba(6,182,212,0.20)"],
+    [w * 0.50, h * 0.88, w * 0.40, "rgba(59,130,246,0.16)"],
+  ]) {
+    const rad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    rad.addColorStop(0, col);
+    rad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.fillStyle = "rgba(165,200,255,0.12)";
+  for (let x = 28; x < w; x += 36) {
+    for (let y = 24; y < h; y += 36) ctx.fillRect(x, y, 2, 2);
+  }
+}
+
+function drawRichArtwork(ctx, type, cx, cy, radius, palette) {
+  ctx.save();
+  // Luminous circular medallion backdrop
+  const halo = ctx.createRadialGradient(cx, cy, radius * 0.15, cx, cy, radius * 1.25);
+  halo.addColorStop(0, palette.glow);
+  halo.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius * 1.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  const disc = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
+  disc.addColorStop(0, "rgba(22,38,78,0.96)");
+  disc.addColorStop(1, "rgba(10,18,40,0.98)");
+  ctx.fillStyle = disc;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = palette.edge;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const s = radius / 28;
+  ctx.translate(cx - 24 * s, cy - 24 * s);
+  ctx.scale(s, s);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  if (type === "cloud") {
+    const cg = ctx.createLinearGradient(8, 12, 40, 36);
+    cg.addColorStop(0, "#e0f2fe");
+    cg.addColorStop(0.5, palette.main);
+    cg.addColorStop(1, "#2563eb");
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(17, 27, 8, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.arc(24, 19, 9.5, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.arc(33, 25, 7.5, Math.PI * 1.5, Math.PI * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.65)";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // Rising data rays
+    ctx.strokeStyle = palette.edge;
+    ctx.lineWidth = 2;
+    for (const rx of [18, 24, 30]) {
+      ctx.beginPath(); ctx.moveTo(rx, 37); ctx.lineTo(rx, 41); ctx.stroke();
+    }
+  } else if (type === "storage" || type === "database") {
+    const dg = ctx.createLinearGradient(10, 12, 38, 38);
+    dg.addColorStop(0, palette.edge);
+    dg.addColorStop(1, "#1d4ed8");
+    ctx.fillStyle = dg;
+    ctx.beginPath();
+    ctx.roundRect(11, 14, 26, 22, 6);
+    ctx.fill();
+    ctx.fillStyle = "#e0f2fe";
+    ctx.beginPath();
+    ctx.ellipse(24, 15, 13, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#081229";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(24, 23, 13, 4, 0, 0.1, Math.PI - 0.1);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(24, 30, 13, 4, 0, 0.1, Math.PI - 0.1);
+    ctx.stroke();
+  } else if (type === "security" || type === "lock") {
+    const sg = ctx.createLinearGradient(12, 8, 36, 40);
+    sg.addColorStop(0, "#fef08a");
+    sg.addColorStop(0.5, palette.main);
+    sg.addColorStop(1, "#0f766e");
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.moveTo(24, 8); ctx.lineTo(38, 13);
+    ctx.quadraticCurveTo(38, 31, 24, 40);
+    ctx.quadraticCurveTo(10, 31, 10, 13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.75)";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = "#071024";
+    ctx.beginPath(); ctx.roundRect(18, 22, 12, 9, 2.5); ctx.fill();
+    ctx.strokeStyle = "#071024"; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(24, 22, 4, Math.PI, 0); ctx.stroke();
+  } else if (type === "terminal") {
+    ctx.fillStyle = "#091227";
+    ctx.strokeStyle = palette.edge;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(8, 11, 32, 26, 5); ctx.fill(); ctx.stroke();
+    for (const [dx, col] of [[13, "#fb7185"], [18, "#fbbf24"], [23, "#34d399"]]) {
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(dx, 16, 1.8, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = palette.main; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(14, 23); ctx.lineTo(19, 27); ctx.lineTo(14, 31); ctx.stroke();
+    ctx.strokeStyle = "#e0f2fe";
+    ctx.beginPath(); ctx.moveTo(23, 31); ctx.lineTo(33, 31); ctx.stroke();
+  } else if (type === "network") {
+    ctx.strokeStyle = palette.edge; ctx.lineWidth = 2;
+    const pts = [[24, 11], [12, 23], [36, 23], [16, 36], [32, 36]];
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        ctx.beginPath(); ctx.moveTo(pts[i][0], pts[i][1]); ctx.lineTo(pts[j][0], pts[j][1]); ctx.stroke();
+      }
+    }
+    for (const [px, py] of pts) {
+      ctx.fillStyle = palette.main;
+      ctx.beginPath(); ctx.arc(px, py, 4.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(px - 1, py - 1, 1.3, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (type === "person") {
+    const pg = ctx.createLinearGradient(14, 10, 34, 38);
+    pg.addColorStop(0, "#fff"); pg.addColorStop(1, palette.main);
+    ctx.fillStyle = pg;
+    ctx.beginPath(); ctx.arc(24, 17, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(11, 38); ctx.quadraticCurveTo(11, 26, 24, 26); ctx.quadraticCurveTo(37, 26, 37, 38);
+    ctx.closePath(); ctx.fill();
+  } else if (type === "flexibility" || type === "workflow") {
+    ctx.strokeStyle = palette.main; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(9, 24); ctx.lineTo(20, 24);
+    ctx.quadraticCurveTo(25, 24, 29, 15); ctx.lineTo(37, 15); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(20, 24);
+    ctx.quadraticCurveTo(25, 24, 29, 33); ctx.lineTo(37, 33); ctx.stroke();
+    for (const [nx, ny, col] of [[11, 24, "#fff"], [37, 15, palette.edge], [37, 33, "#fde68a"]]) {
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(nx, ny, 4, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (type === "compute") {
+    ctx.fillStyle = "#12244a"; ctx.strokeStyle = palette.edge; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(10, 10, 28, 12, 3); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(10, 26, 28, 12, 3); ctx.fill(); ctx.stroke();
+    for (const [lx, ly, col] of [[15, 16, "#34d399"], [20, 16, palette.main], [15, 32, "#fbbf24"], [20, 32, "#34d399"]]) {
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(lx, ly, 2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(255,255,255,0.45)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(27, 16); ctx.lineTo(34, 16); ctx.moveTo(27, 32); ctx.lineTo(34, 32); ctx.stroke();
+  } else {
+    // Radiant Neural Spark / Knowledge Concept
+    const kg = ctx.createRadialGradient(24, 22, 2, 24, 24, 15);
+    kg.addColorStop(0, "#fff"); kg.addColorStop(0.5, palette.main); kg.addColorStop(1, "rgba(99,102,241,0.2)");
+    ctx.fillStyle = kg;
+    ctx.beginPath(); ctx.arc(24, 24, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = palette.edge; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(24, 24, 17, 7, Math.PI / 5, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(24, 24, 17, 7, -Math.PI / 5, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawGlowingCurve(ctx, x1, y1, cx1, cy1, cx2, cy2, x2, y2, color, arrow = true) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.bezierCurveTo(cx1, cy1, cx2, cy2, x2, y2);
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.28;
+  ctx.lineWidth = 9;
+  ctx.stroke();
+  ctx.globalAlpha = 0.95;
+  ctx.lineWidth = 2.8;
+  ctx.stroke();
+  if (arrow) {
+    const angle = Math.atan2(y2 - cy2, x2 - cx2);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - 13 * Math.cos(angle - 0.38), y2 - 13 * Math.sin(angle - 0.38));
+    ctx.lineTo(x2 - 13 * Math.cos(angle + 0.38), y2 - 13 * Math.sin(angle + 0.38));
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawIllustratedMindmap(canvas, visual) {
+  const items = visual.items || [];
+  const leftItems = items.filter((_, i) => i % 2 === 0);
+  const rightItems = items.filter((_, i) => i % 2 === 1);
+  const maxSide = Math.max(2, leftItems.length, rightItems.length);
+  canvas.width = 1400;
+  canvas.height = Math.max(760, 230 + maxSide * 205);
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  drawSpaceCanvasBg(ctx, w, h);
+
+  // Subtle top label
+  wrapCanvasText(ctx, t("CARTE MENTALE ILLUSTRÉE · NEURAL STUDIO", "ILLUSTRATED MIND MAP · NEURAL STUDIO"),
+    w / 2, 42, 900, "700 14px system-ui", "#38bdf8", 20, 1, "center");
+
+  const cx = w / 2, cy = h / 2 + 12;
+
+  // Draw curved organic glowing branches first
+  const placeSide = (list, isLeft) => list.map((item, idx) => {
+    const step = (h - 190) / Math.max(1, list.length);
+    const cardW = 420, cardH = 152;
+    const x = isLeft ? 48 : w - 48 - cardW;
+    const y = 96 + step * idx + (step - cardH) / 2;
+    return {item, x, y, w: cardW, h: cardH, isLeft, palette: VISUAL_PALETTES[(isLeft ? idx * 2 : idx * 2 + 1) % VISUAL_PALETTES.length]};
+  });
+  const nodes = [...placeSide(leftItems, true), ...placeSide(rightItems, false)];
+
+  nodes.forEach(({x, y, w: cw, h: ch, isLeft, palette}) => {
+    const startX = isLeft ? cx - 122 : cx + 122;
+    const endX = isLeft ? x + cw : x;
+    const endY = y + ch / 2;
+    const midX = (startX + endX) / 2;
+    drawGlowingCurve(ctx, startX, cy, midX, cy, midX, endY, endX, endY, palette.main, false);
+    ctx.fillStyle = palette.edge;
+    ctx.beginPath(); ctx.arc(endX, endY, 5, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // Central glowing topic core
+  ctx.save();
+  for (const [r, alpha, dash] of [[156, 0.22, [8, 8]], [134, 0.42, []]]) {
+    ctx.beginPath(); ctx.setLineDash(dash);
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(125,211,252,${alpha})`;
+    ctx.lineWidth = 1.8; ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const coreGlow = ctx.createRadialGradient(cx, cy, 10, cx, cy, 138);
+  coreGlow.addColorStop(0, "rgba(139,92,246,0.92)");
+  coreGlow.addColorStop(0.65, "rgba(30,58,138,0.96)");
+  coreGlow.addColorStop(1, "rgba(15,23,60,0.98)");
+  ctx.fillStyle = coreGlow;
+  ctx.beginPath(); ctx.arc(cx, cy, 118, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#a5f3fc"; ctx.lineWidth = 2.5; ctx.stroke();
+  wrapCanvasText(ctx, visual.title, cx, cy - 16, 190, "800 22px system-ui", "#ffffff", 28, 3, "center");
+  wrapCanvasText(ctx, t("Source · p. ", "Source · p. ") + visual.page, cx, cy + 72, 160, "600 13px system-ui", "#bae6fd", 18, 1, "center");
+  ctx.restore();
+
+  // Draw richly illustrated branch cards
+  nodes.forEach(({item, x, y, w: cw, h: ch, palette}) => {
+    ctx.save();
+    const cg = ctx.createLinearGradient(x, y, x + cw, y + ch);
+    cg.addColorStop(0, "rgba(18,30,66,0.94)");
+    cg.addColorStop(1, "rgba(10,18,40,0.96)");
+    ctx.beginPath(); ctx.roundRect(x, y, cw, ch, 18);
+    ctx.fillStyle = cg; ctx.fill();
+    ctx.strokeStyle = palette.edge; ctx.lineWidth = 1.8; ctx.stroke();
+    // Accent bar
+    ctx.fillStyle = palette.main;
+    ctx.beginPath(); ctx.roundRect(x, y + 18, 5, ch - 36, 4); ctx.fill();
+    ctx.restore();
+
+    drawRichArtwork(ctx, conceptIcon(item), x + 50, y + 54, 30, palette);
+    wrapCanvasText(ctx, item.label, x + 94, y + 40, cw - 112, "700 20px system-ui", "#ffffff", 24, 2);
+    wrapCanvasText(ctx, item.detail, x + 94, y + 86, cw - 112, "15px system-ui", "#cbd5f5", 21, 3);
+    if (item.page) {
+      wrapCanvasText(ctx, "p. " + item.page, x + cw - 18, y + ch - 14, 70, "700 12px system-ui", palette.edge, 16, 1, "right");
+    }
+  });
+}
+
+function drawArchitecture(canvas, visual) {
+  const items = visual.items || [];
+  const rows = Math.ceil(items.length / 2);
+  canvas.width = 1400;
+  canvas.height = Math.max(760, 270 + rows * 245);
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  drawSpaceCanvasBg(ctx, w, h);
+
+  // Futuristic luminous title header
+  ctx.save();
+  const hg = ctx.createLinearGradient(44, 26, w - 44, 134);
+  hg.addColorStop(0, "rgba(49,46,129,0.88)");
+  hg.addColorStop(0.55, "rgba(22,36,82,0.92)");
+  hg.addColorStop(1, "rgba(14,74,98,0.88)");
+  ctx.beginPath(); ctx.roundRect(44, 26, w - 88, 112, 22);
+  ctx.fillStyle = hg; ctx.fill();
+  ctx.strokeStyle = "rgba(125,211,252,0.52)"; ctx.lineWidth = 2; ctx.stroke();
+  ctx.restore();
+  wrapCanvasText(ctx, t("CARTE VISUELLE PÉDAGOGIQUE · NEURAL STUDIO", "VISUAL CONCEPT MAP · NEURAL STUDIO"),
+    78, 56, 700, "700 13px system-ui", "#38bdf8", 18, 1);
+  wrapCanvasText(ctx, visual.title, 78, 98, w - 160, "800 32px system-ui", "#ffffff", 36, 2);
+
+  // Compute balanced visual card positions
+  const cards = items.map((_, index) => {
+    const isLastOdd = items.length % 2 === 1 && index === items.length - 1;
+    const cardW = 500, cardH = 186;
+    const x = isLastOdd ? (w - cardW) / 2 : (index % 2 === 0 ? 58 : w - 58 - cardW);
+    const y = 178 + Math.floor(index / 2) * 245;
+    return {x, y, w: cardW, h: cardH, palette: VISUAL_PALETTES[index % VISUAL_PALETTES.length]};
+  });
+
+  // Draw glowing curved connectors (explicit links OR gentle narrative flow between concepts!)
+  const rawLinks = (visual.links && visual.links.length)
+    ? visual.links
+    : items.slice(0, -1).map((_, idx) => ({from: idx + 1, to: idx + 2, label: ""}));
+  const linkLabels = [];
+  rawLinks.forEach((link, idx) => {
+    const a = cards[link.from - 1];
+    const b = cards[link.to - 1];
+    if (!a || !b || a === b) return;
+    const pal = a.palette;
+    const sameRow = Math.abs(a.y - b.y) < 30;
+    let x1, y1, x2, y2, cx1, cy1, cx2, cy2;
+    if (sameRow) {
+      const ltr = a.x < b.x;
+      x1 = ltr ? a.x + a.w : a.x;
+      x2 = ltr ? b.x : b.x + b.w;
+      y1 = a.y + a.h / 2 + (idx % 2 === 0 ? -16 : 16);
+      y2 = b.y + b.h / 2 + (idx % 2 === 0 ? -16 : 16);
+      cx1 = (x1 + x2) / 2; cy1 = y1;
+      cx2 = (x1 + x2) / 2; cy2 = y2;
+    } else {
+      x1 = a.x + a.w / 2;
+      y1 = a.y < b.y ? a.y + a.h : a.y;
+      x2 = b.x + b.w / 2;
+      y2 = a.y < b.y ? b.y : b.y + b.h;
+      const midY = (y1 + y2) / 2;
+      cx1 = x1; cy1 = midY;
+      cx2 = x2; cy2 = midY;
+    }
+    drawGlowingCurve(ctx, x1, y1, cx1, cy1, cx2, cy2, x2, y2, pal.main, true);
+    if (link.label) {
+      const mx = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
+      const my = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
+      ctx.font = "700 14px system-ui";
+      const lw = Math.min(250, ctx.measureText(link.label).width + 26);
+      linkLabels.push({label: link.label, x: mx - lw / 2, y: my - 14, w: lw, color: pal.edge});
+    }
+  });
+
+  // Draw richly illustrated concept cards
+  items.forEach((item, index) => {
+    const {x, y, w: cw, h: ch, palette} = cards[index];
+    ctx.save();
+    const cg = ctx.createLinearGradient(x, y, x + cw, y + ch);
+    cg.addColorStop(0, "rgba(20,34,74,0.95)");
+    cg.addColorStop(1, "rgba(11,20,46,0.97)");
+    ctx.beginPath(); ctx.roundRect(x, y, cw, ch, 20);
+    ctx.fillStyle = cg; ctx.fill();
+    ctx.strokeStyle = palette.edge; ctx.lineWidth = 2; ctx.stroke();
+    // Top specular accent line
+    ctx.fillStyle = palette.main;
+    ctx.beginPath(); ctx.roundRect(x + 24, y, cw - 48, 4, 3); ctx.fill();
+    // Step badge
+    ctx.fillStyle = palette.soft;
+    ctx.beginPath(); ctx.roundRect(x + cw - 52, y + 16, 36, 26, 999); ctx.fill();
+    ctx.restore();
+    wrapCanvasText(ctx, String(index + 1).padStart(2, "0"), x + cw - 34, y + 34, 36, "800 13px system-ui", palette.edge, 16, 1, "center");
+
+    drawRichArtwork(ctx, conceptIcon(item), x + 56, y + 72, 36, palette);
+    wrapCanvasText(ctx, item.label, x + 108, y + 48, cw - 170, "700 22px system-ui", "#ffffff", 26, 2);
+    wrapCanvasText(ctx, item.detail, x + 108, y + 104, cw - 128, "16.5px system-ui", "#cbd5f5", 23, 3);
+  });
+
+  // Draw link pills on top so they stay 100% crisp
+  linkLabels.forEach(({label, x, y, w: lw, color}) => {
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(x, y, lw, 28, 999);
+    ctx.fillStyle = "rgba(8,15,36,0.94)"; ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.restore();
+    wrapCanvasText(ctx, label, x + lw / 2, y + 19, lw - 18, "700 13.5px system-ui", "#f8fafc", 16, 1, "center");
+  });
+
+  wrapCanvasText(ctx, t("Source · page ou unité ", "Source · page or unit ") + visual.page,
+    58, h - 24, 800, "600 16px system-ui", "#94a3b8", 20, 1);
+}
+
+function drawAiImageOnCanvas(canvas, visual, onDone) {
+  canvas.width = 1400;
+  canvas.height = 788;
+  const ctx = canvas.getContext("2d");
+  drawSpaceCanvasBg(ctx, canvas.width, canvas.height);
+  wrapCanvasText(ctx, visual.title || t("Image contextuelle IA", "Contextual AI image"), 60, 78, canvas.width - 120, "800 32px system-ui", "#f8fafc", 38, 2);
+  wrapCanvasText(ctx, t("Chargement de l’illustration IA…", "Loading AI illustration…"), 60, 128, canvas.width - 120, "600 18px system-ui", "#7dd3fc", 24, 1);
+
+  const img = new Image();
+  img.onload = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawSpaceCanvasBg(ctx, canvas.width, canvas.height);
+    const scale = Math.min(canvas.width / (img.naturalWidth || 1280), canvas.height / (img.naturalHeight || 720));
+    const dw = Math.round((img.naturalWidth || 1280) * scale);
+    const dh = Math.round((img.naturalHeight || 720) * scale);
+    const dx = Math.round((canvas.width - dw) / 2);
+    const dy = Math.round((canvas.height - dh) / 2);
+    ctx.drawImage(img, dx, dy, dw, dh);
+    onDone?.(true);
+  };
+  img.onerror = () => {
+    if (visual.kind === "diagram") drawArchitecture(canvas, visual);
+    else drawChartIllustration(canvas, visual);
+    onDone?.(false);
+  };
+  img.src = visual.image_url;
+}
+
+function renderIllustration(visual) {
+  const figure = node("figure", undefined, "lesson-visual lesson-illustration");
+  const canvas = node("canvas");
+  const items = Array.isArray(visual.items) && visual.items.length ? visual.items : [{label: visual.title || "Illustration", detail: ""}];
+  const safeVisual = {...visual, items};
+  canvas.width = 1400;
+  canvas.height = safeVisual.image_url ? 788 : (145 + items.length * 140);
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", [safeVisual.title, ...items.map(item =>
+    item.label + ". " + item.detail)].join(". "));
+
+  let showingAiImage = Boolean(safeVisual.image_url);
+  const drawCurrent = () => {
+    if (showingAiImage && safeVisual.image_url) {
+      drawAiImageOnCanvas(canvas, safeVisual);
+    } else if (safeVisual.kind === "diagram") {
+      drawArchitecture(canvas, safeVisual);
+    } else {
+      drawChartIllustration(canvas, safeVisual);
+    }
+  };
+  drawCurrent();
+
+  if (safeVisual.image_url) {
+    const metaBar = node("div", undefined, "ai-image-meta-bar");
+    const badge = node("span", "✨ " + t("Image contextuelle IA", "Contextual AI image") + (safeVisual.image_engine ? " · " + safeVisual.image_engine : ""), "ai-image-badge");
+    const metaActions = node("div", undefined, "ai-image-meta-actions");
+    const modeToggle = button(t("📊 Voir schéma", "📊 View diagram"), () => {
+      showingAiImage = !showingAiImage;
+      modeToggle.textContent = showingAiImage ? t("📊 Voir schéma", "📊 View diagram") : t("🎨 Voir image IA", "🎨 View AI image");
+      drawCurrent();
+    });
+    const regenBtn = button(t("🔄 Régénérer", "🔄 Regenerate"), async () => {
+      if (!state.doc) return;
+      regenBtn.disabled = true;
+      regenBtn.textContent = t("⏳ Génération…", "⏳ Generating…");
+      try {
+        const res = await api("/study/images/generate", {
+          data: {
+            document_id: state.doc,
+            language: byId("language")?.value || "fr",
+            level: byId("level")?.value || "beginner",
+            prompt: safeVisual.title || "",
+            page: Number(safeVisual.page) || selectedPage(),
+            style: "editorial",
+            force_refresh: true,
+          },
+          sendRemote: remote(),
+        });
+        if (res?.image_url) {
+          safeVisual.image_url = res.image_url + "?t=" + Date.now();
+          safeVisual.image_engine = res.image_engine || safeVisual.image_engine;
+          visual.image_url = safeVisual.image_url;
+          visual.image_engine = safeVisual.image_engine;
+          badge.textContent = "✨ " + t("Image contextuelle IA", "Contextual AI image") + (safeVisual.image_engine ? " · " + safeVisual.image_engine : "");
+          showingAiImage = true;
+          modeToggle.textContent = t("📊 Voir schéma", "📊 View diagram");
+          drawCurrent();
+        }
+      } catch (err) {
+        notice(t("Impossible de régénérer l’image : ", "Could not regenerate image: ") + (err?.message || ""));
+      } finally {
+        regenBtn.disabled = false;
+        regenBtn.textContent = t("🔄 Régénérer", "🔄 Regenerate");
+      }
+    });
+    metaActions.append(modeToggle, regenBtn);
+    metaBar.append(badge, metaActions);
+    figure.append(metaBar);
+  }
+  return illustrationControls(figure, canvas, safeVisual);
+}
+
+function drawChartIllustration(canvas, visual) {
+  canvas.width = 1400;
+  canvas.height = Math.max(540, 210 + visual.items.length * 148);
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  drawSpaceCanvasBg(ctx, w, h);
+  wrapCanvasText(ctx, visual.title, 60, 74, w - 120, "800 34px system-ui", "#ffffff", 40, 2);
+  const isBar = visual.kind === "bars";
+  const max = isBar ? Math.max(1, ...visual.items.map(item => Number(item.detail.replace(",", ".")))) : 1;
+
+  if (!isBar) {
+    // Visual timeline vertical glowing spine
+    ctx.save();
+    ctx.strokeStyle = "rgba(56,189,248,0.45)";
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(100, 145); ctx.lineTo(100, h - 75); ctx.stroke();
+    ctx.restore();
+  }
+
+  visual.items.forEach((item, index) => {
+    const pal = VISUAL_PALETTES[index % VISUAL_PALETTES.length];
+    const y = 128 + index * 142;
+    const x = isBar ? 58 : 148;
+    const cw = isBar ? w - 116 : w - 206;
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(x, y, cw, 122, 18);
+    ctx.fillStyle = "rgba(18,30,66,0.92)"; ctx.fill();
+    ctx.strokeStyle = pal.edge; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.fillStyle = pal.main;
+    ctx.beginPath(); ctx.roundRect(x, y + 16, 6, 90, 4); ctx.fill();
+    ctx.restore();
+
+    if (!isBar) {
+      drawRichArtwork(ctx, conceptIcon(item), 100, y + 61, 26, pal);
+    }
+    wrapCanvasText(ctx, item.label, x + 28, y + 40, cw - 56, "700 23px system-ui", "#ffffff", 28, 1);
+    if (isBar) {
+      const value = Number(item.detail.replace(",", "."));
+      const barW = Math.max(16, (cw - 240) * value / max);
+      const bgGrad = ctx.createLinearGradient(x + 28, 0, x + 28 + barW, 0);
+      bgGrad.addColorStop(0, pal.main); bgGrad.addColorStop(1, pal.edge);
+      ctx.fillStyle = "rgba(255,255,255,0.08)";
+      ctx.beginPath(); ctx.roundRect(x + 28, y + 68, cw - 240, 22, 999); ctx.fill();
+      ctx.fillStyle = bgGrad;
+      ctx.beginPath(); ctx.roundRect(x + 28, y + 68, barW, 22, 999); ctx.fill();
+      wrapCanvasText(ctx, item.detail, x + cw - 30, y + 86, 170, "800 22px system-ui", pal.edge, 24, 1, "right");
+    } else {
+      wrapCanvasText(ctx, item.detail, x + 28, y + 78, cw - 56, "18px system-ui", "#cbd5f5", 24, 2);
+    }
+  });
+  wrapCanvasText(ctx, t("Source · page ", "Source · page ") + visual.page, 60, h - 24, w - 120, "600 17px system-ui", "#94a3b8", 20, 1);
+}
+
+function illustrationControls(figure, canvas, visual) {
+  const enlarge = button(t("Agrandir l’illustration", "Enlarge illustration"), () => {
+    const full = canvas.cloneNode();
+    full.getContext("2d").drawImage(canvas, 0, 0);
+    byId("illustrationDialogTitle").textContent = visual.title;
+    byId("illustrationDialogBody").replaceChildren(full);
+    byId("illustrationDialog").showModal();
+  });
+  enlarge.classList.add("mindmap-window", "mindmap-maximize");
+  const tools = node("div", undefined, "actions");
+  tools.append(enlarge, button(t("Télécharger l’illustration", "Download illustration"), () => {
+    canvas.toBlob(blob => {
+      if (blob) download(blob, "illustration-professeur.png");
+    }, "image/png");
+  }));
+  figure.append(canvas, tools, sourceButtons([visual.page]));
+  return figure;
+}
+byId("closeIllustration").addEventListener("click", () => byId("illustrationDialog").close());
+byId("illustrationDialog").addEventListener("close", () => byId("illustrationDialogBody").replaceChildren());
+const courseIconRules = [
+  [/\b(?:authentifi\w*|authenticat\w*|identite|identity)\b/, "lock"],
+  [/\b(?:securite|security|protection|firewall)\b/, "shield"],
+  [/\b(?:flexibil\w*|souplesse|adaptabil\w*)\b/, "git-fork"],
+  [/\b(?:ligne de commande|command[ -]line|cli|terminal|powershell|cloud shell|bash)\b/, "terminal"],
+  [/\b(?:bases? de donnees|databases?|sql)\b/, "database"],
+  [/\b(?:stockage|storage)\b/, "hard-drive"],
+  [/\b(?:cloud|nuage)\b/, "cloud"],
+  [/\b(?:reseaux?|networks?|routing)\b/, "network"],
+  [/\b(?:serveurs?|servers?|machines? virtuelles?|virtual machines?)\b/, "server"],
+  [/\b(?:conteneurs?|containers?|docker|kubernetes)\b/, "container"],
+  [/\b(?:mobile|smartphone|telephone)\b/, "smartphone"],
+  [/\b(?:processeurs?|processors?|cpu)\b/, "cpu"],
+  [/\b(?:code|programmation|programming|algorithme\w*)\b/, "code-xml"],
+  [/\b(?:cles?|keys?|chiffrement|encryption)\b/, "key"],
+  [/\b(?:fonctionnement|processus|workflow|etapes?)\b/, "workflow"],
+  [/\b(?:statistiques?|statistics|graphiques?)\b/, "chart-bar"],
+  [/\b(?:arithmetique|arithmetic|calculs?)\b/, "calculator"],
+  [/\b(?:geometrie|geometry|polygone\w*)\b/, "shapes"],
+  [/\b(?:atomes?|atoms?|atomique|atomic)\b/, "atom"],
+  [/\b(?:chimie|chemistry|reaction\w*)\b/, "flask-conical"],
+  [/\b(?:microscopes?|cellules?|cells?)\b/, "microscope"],
+  [/\b(?:adn|dna|genetique|genetics)\b/, "dna"],
+  [/\b(?:aimants?|magnets?|magnetisme)\b/, "magnet"],
+  [/\b(?:energie|energy|electricite|electricity)\b/, "zap"],
+  [/\b(?:ondes?|waves?|frequences?)\b/, "waves"],
+  [/\b(?:orbites?|planetes?|planets?)\b/, "orbit"],
+  [/\b(?:astronomie|astronomy|etoiles?|stars?)\b/, "telescope"],
+  [/\b(?:photosynthese|photosynthesis|plantes?|plants?)\b/, "leaf"],
+  [/\b(?:forets?|forests?|ecosystem\w*)\b/, "trees"],
+  [/\b(?:eau|water|hydrolog\w*)\b/, "droplets"],
+  [/\b(?:vent|wind|atmosphere)\b/, "wind"],
+  [/\b(?:temperature\w*|thermometre\w*)\b/, "thermometer"],
+  [/\b(?:montagnes?|mountains?|geologie|geology)\b/, "mountain"],
+  [/\b(?:terre|earth|geographie|geography|climat\w*)\b/, "globe"],
+  [/\b(?:cartographie|cartography|territoires?)\b/, "map"],
+  [/\b(?:coeur|heart|circulation)\b/, "heart-pulse"],
+  [/\b(?:cerveau|brain|neurones?|neurons?)\b/, "brain"],
+  [/\b(?:os|ossature|squelette|skeleton|bones?)\b/, "bone"],
+  [/\b(?:vision|optique|optics|yeux|eyes?)\b/, "eye"],
+  [/\b(?:ouie|audition|hearing|oreilles?)\b/, "ear"],
+  [/\b(?:lecture|reading|litterature|literature)\b/, "book-open"],
+  [/\b(?:langues?|languages?|traduction|translation)\b/, "languages"],
+  [/\b(?:ecriture|writing|redaction)\b/, "pen-line"],
+  [/\b(?:gouvernement|government|institutions?)\b/, "landmark"],
+  [/\b(?:histoire|history|archives?)\b/, "scroll-text"],
+  [/\b(?:justice|droit|laws?|equite)\b/, "scale"],
+  [/\b(?:monnaie|currency|finance\w*|prix|prices?|couts?)\b/, "coins"],
+  [/\b(?:travail|emploi|entreprise|business)\b/, "briefcase-business"],
+  [/\b(?:commerce|achats?|shopping)\b/, "shopping-cart"],
+  [/\b(?:musique|music|melodie)\b/, "music"],
+  [/\b(?:art|arts|peinture|painting|couleurs?)\b/, "palette"],
+  [/\b(?:trains?|ferroviaire|rail)\b/, "train-front"],
+  [/\b(?:avions?|planes?|aviation)\b/, "plane"],
+  [/\b(?:utilisateurs?|users?|equipes?|teams?)\b/, "users"],
+  [/\b(?:idees?|ideas?|innovation)\b/, "lightbulb"],
+  [/\b(?:temps|time|durees?)\b/, "timer"],
+  [/\b(?:ordinateurs?|computers?|informatique|computing)\b/, "monitor"],
+];
+
+const modelIcons = {compute:"monitor", storage:"database", network:"network", security:"shield", person:"users"};
+
+function courseIcon(item) {
+  const title = item.label.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return courseIconRules.find(([pattern]) => pattern.test(title))?.[1]
+    || (Object.hasOwn(modelIcons, item.icon) ? modelIcons[item.icon] : "diamond");
+}
+
+function courseIconImage(item) {
+  const ns = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(ns, "svg");
+  icon.classList.add("concept-icon");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  const shape = document.createElementNS(ns, "use");
+  shape.setAttribute("href", "/assets/course-icons.svg#" + courseIcon(item));
+  icon.append(shape);
+  return icon;
+}
+
+function renderConceptCards(visual, expanded = false, initial = 0) {
+  const figure = node("figure", undefined, "lesson-visual concept-visual");
+  const cards = node("div", undefined, "concept-cards");
+  const panel = node("section", undefined, "concept-explanation");
+  panel.setAttribute("aria-live", "polite");
+  const title = node("h3");
+  const explanation = node("p");
+  const references = node("div");
+  panel.append(title, explanation, references);
+  const buttons = visual.items.map((item, index) => {
+    const control = button("", () => select(index));
+    control.classList.add("concept-card");
+    const icon = courseIconImage(item);
+    control.append(icon, node("span", item.label));
+    return control;
+  });
+  let selected = initial;
+  function select(index) {
+    selected = index;
+    const item = visual.items[index];
+    buttons.forEach((control, i) => control.setAttribute("aria-pressed", String(i === index)));
+    title.textContent = item.label;
+    explanation.textContent = item.detail;
+    references.replaceChildren(sourceButtons([item.page || visual.page]));
+  }
+  cards.append(...buttons);
+  const relationships = (visual.links || []).flatMap(link => {
+    const source = visual.items[link.from - 1];
+    const target = visual.items[link.to - 1];
+    if (!source || !target) return [];
+    return [node("li", source.label + " → " + link.label + " → " + target.label)];
+  });
+  figure.append(node("figcaption", visual.title), cards, panel);
+  if (relationships.length) {
+    const list = node("ul", undefined, "concept-relationships");
+    list.append(...relationships);
+    figure.append(list);
+  }
+  if (!expanded) {
+    const enlarge = button(t("Agrandir le visuel", "Enlarge visual"), () => {
+      byId("illustrationDialogTitle").textContent = visual.title;
+      byId("illustrationDialogBody").replaceChildren(renderConceptCards(visual, true, selected));
+      byId("illustrationDialog").showModal();
+    });
+    enlarge.classList.add("mindmap-window", "mindmap-maximize");
+    figure.insertBefore(enlarge, cards);
+  }
+  select(initial);
+  return figure;
+}
+
+function renderVisual(visual) {
+  if (visual.kind !== "bars") return renderConceptCards(visual);
+  const figure = node("figure", undefined, "lesson-visual");
+  figure.append(node("figcaption", visual.title));
+  const list = node("ul", undefined, "visual-items bars");
+  const maximum = Math.max(1, ...visual.items.map(item => Number(item.detail.replace(",", "."))));
+  visual.items.forEach(item => {
+    const row = node("li");
+    const bar = node("meter");
+    bar.max = maximum;
+    bar.value = Number(item.detail.replace(",", "."));
+    bar.setAttribute("aria-label", item.label);
+    row.append(node("span", item.label), bar, node("strong", item.detail));
+    list.append(row);
+  });
+  figure.append(list, sourceButtons([visual.page]));
+  return figure;
+}
+
+function followLatestTurn(container, previousCount) {
+  if (container.closest("[hidden]") || container.children.length <= previousCount) return;
+  if (document.querySelector("main")?.classList.contains("right-collapsed")) {
+    if (container.id === "voiceTranscript") {
+      container.lastElementChild?.scrollIntoView({block: "nearest", inline: "nearest"});
+    }
+    return;
+  }
+  container.scrollTop = container.scrollHeight;
+}
+
+function webSourceBadges(webSources) {
+  if (!webSources?.length) return null;
+  const list = node("div", undefined, "actions citations web-citations");
+  list.append(node("small", t("Sources Web (Wikipédia)", "Web sources (Wikipedia)")));
+  webSources.forEach(item => {
+    const link = node("a", item.title, "web-source-chip");
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    list.append(link);
+  });
+  return list;
+}
+
+const turnView = {
+  conversation: {index: -1, showAll: false},
+  voiceTranscript: {index: -1, showAll: false},
+};
+
+function renderTurnPager(containerId, pagerId, jumpToLatest = false) {
+  const container = byId(containerId);
+  const pager = byId(pagerId);
+  if (!container || !pager) return;
+  const items = [...container.children];
+  const total = items.length;
+  const view = turnView[containerId];
+  if (total <= 1) {
+    items.forEach(item => item.classList.remove("turn-archived"));
+    pager.hidden = true;
+    view.index = total - 1;
+    return;
+  }
+  if (jumpToLatest || view.index < 0 || view.index >= total) {
+    view.index = total - 1;
+  }
+  items.forEach((item, idx) => {
+    item.classList.toggle("turn-archived", !view.showAll && idx !== view.index);
+  });
+  pager.hidden = false;
+  const nav = node("div", undefined, "turn-pager-nav");
+  const prev = button(t("◀ Précédent", "◀ Previous"), () => {
+    view.showAll = false;
+    view.index = Math.max(0, view.index - 1);
+    renderTurnPager(containerId, pagerId, false);
+  });
+  prev.disabled = !view.showAll && view.index <= 0;
+  const info = node("span",
+    view.showAll
+      ? t("Tous les échanges (" + total + ")", "All turns (" + total + ")")
+      : t("Échange " + (view.index + 1) + " / " + total, "Turn " + (view.index + 1) + " / " + total),
+    "turn-pager-info");
+  const next = button(t("Suivant ▶", "Next ▶"), () => {
+    view.showAll = false;
+    view.index = Math.min(total - 1, view.index + 1);
+    renderTurnPager(containerId, pagerId, false);
+  });
+  next.disabled = !view.showAll && view.index >= total - 1;
+  nav.append(prev, info, next);
+  const toggle = button(
+    view.showAll ? t("1 par 1", "Focused view") : t("Tout voir", "Show all"),
+    () => {
+      view.showAll = !view.showAll;
+      renderTurnPager(containerId, pagerId, false);
+    }
+  );
+  pager.replaceChildren(nav, toggle);
+}
+
+function showConversation(turns) {
+  const previousTutorCount = byId("conversation").children.length;
+  const previousVoiceCount = byId("voiceTranscript").children.length;
+  state.lastSpeech = turns.length ? {text: turns.at(-1).answer, language: turns.at(-1).language || byId("language").value} : null;
+  byId("conversation").replaceChildren(...turns.map(turn => {
+    const block = node("article", undefined, "turn");
+    block.append(node("p", turn.question, "learner"), node("div", turn.answer, "answer"),
+      sourceButtons(turn.sources));
+    const webLinks = webSourceBadges(turn.web_sources);
+    if (webLinks) block.append(webLinks);
+    if (turn.visual) block.append(turn.illustration ? renderIllustration(turn.visual) : renderVisual(turn.visual));
+    return block;
+  }));
+  byId("voiceTranscript").replaceChildren(...turns.filter(turn => turn.conversational).map(turn => {
+    const block = node("article", undefined, "turn");
+    block.append(node("p", turn.question, "learner"), node("div", turn.answer, "answer"),
+      sourceButtons(turn.sources));
+    const webLinks = webSourceBadges(turn.web_sources);
+    if (webLinks) block.append(webLinks);
+    return block;
+  }));
+  renderTurnPager("conversation", "tutorPager", true);
+  renderTurnPager("voiceTranscript", "voicePager", true);
+  followLatestTurn(byId("conversation"), previousTutorCount);
+  followLatestTurn(byId("voiceTranscript"), previousVoiceCount);
+}
+
+async function sendTutor(mode, question, pages = [], visual = false, automatic = false, illustration = false, signal, conversational = Boolean(signal), onReply, chapter, deferVisual = false, generateImage = false) {
+  const web_fallback = Boolean(byId("allowWebFallback")?.checked);
+  const source_mode = mode === "question" && !conversational ? state.sourceMode : "source";
+  const result = await api("/study/tutor", {data: {...context(), mode, source_mode, question, pages, visual, illustration, generate_image: Boolean(generateImage), conversational, web_fallback, chapter,
+    session: state.session || null}, signal, sendRemote: (!automatic || conversational) && remote()});
+  if (visual && !result.visual) notice(t("Aucun visuel fiable trouvé pour ce passage.", "No reliable visual was available for this passage."));
+  state.session = result.session;
+  byId("question").value = "";
+  if (!signal?.aborted) onReply?.(result);
+  await loadDashboard();
+  if (!deferVisual) {
+    if (visual && result.visual && !document.querySelector("main")?.classList.contains("right-collapsed")) {
+      byId("conversation").lastElementChild?.querySelector(".lesson-visual")?.scrollIntoView({block: "nearest"});
+    }
+    if (result.visual) showReaderVisual(result.visual, Boolean(result.illustration));
+  }
+  if (result.answer && preview && !onReply) {
+    const citedPage = result.sources?.[0] || selectedPage();
+    const spoken = spokenText(result.answer);
+    highlightReaderSection(result.answer, citedPage, {
+      caption: spoken,
+      speaking: false,
+      clips: speechClips(spoken, result.language || byId("language").value),
+      activeClip: 0,
+    });
+  }
+  if (byId("autoRead").checked && !voiceSession && !conversational && !onReply && !deferVisual) playTutorReply(state.lastSpeech);
+  return result;
+}
+
+let readerQuizForced = false;
+
+function showReaderQuiz(quiz, {force = false} = {}) {
+  const dock = byId("readerQuizDock");
+  const body = byId("readerQuizBody");
+  const titleEl = byId("readerQuizTitle");
+  if (!dock || !body) return;
+  if (force) readerQuizForced = true;
+  if (!quiz) {
+    readerQuizForced = false;
+    dock.hidden = true;
+    body.replaceChildren();
+    return;
+  }
+  const rightHidden = document.querySelector("main")?.classList.contains("right-collapsed");
+  if (!rightHidden && !readerQuizForced) {
+    dock.hidden = true;
+    body.replaceChildren();
+    return;
+  }
+  const chapterIndex = chapterQuizIds.get(quiz.id);
+  if (titleEl) {
+    titleEl.textContent = chapterIndex !== undefined && quizChapters[chapterIndex]
+      ? t("Quiz · ", "Quiz · ") + chapterQuizLabel(quizChapters[chapterIndex], chapterIndex)
+      : t("Quiz du cours", "Course quiz");
+  }
+  body.replaceChildren();
+  if (quiz.result) {
+    const {details, correct, total} = quiz.result;
+    body.append(node("h3", t("Résultat : ", "Score: ") + correct + " / " + total));
+    details.forEach((row, index) => {
+      const card = node("article", undefined, "study-item");
+      const ok = quiz.result.answers[index] === row.answer;
+      card.append(
+        node("strong", (index + 1) + ". " + row.question),
+        node("p", t("Votre choix : ", "Your choice: ") + row.options[quiz.result.answers[index]]),
+        node("p", t("Bonne réponse : ", "Correct answer: ") + row.options[row.answer]),
+        node("strong", ok ? t("Correct", "True") : t("Faux", "False"), "quiz-verdict " + (ok ? "quiz-correct" : "quiz-incorrect")),
+        node("p", row.explanation),
+        sourceButtons([row.page])
+      );
+      body.append(card);
+    });
+    const footer = node("div", undefined, "actions");
+    const contBtn = button(t("Continuer le cours ▶", "Continue course ▶"), () => {
+      showReaderQuiz(null);
+      void run(continueFromCenterScreen);
+    });
+    contBtn.classList.add("primary");
+    footer.append(contBtn);
+    body.append(footer);
+  } else {
+    const form = node("form");
+    quiz.questions.forEach((row, index) => {
+      const entry = node("fieldset");
+      entry.append(node("legend", (index + 1) + ". " + row.question));
+      row.options.forEach((value, answerIdx) => {
+        const label = node("label");
+        const choice = node("input");
+        choice.type = "radio";
+        choice.name = "rq" + index;
+        choice.value = String(answerIdx);
+        choice.required = true;
+        label.append(choice, value);
+        entry.append(label);
+      });
+      form.append(entry);
+    });
+    const actions = node("div", undefined, "actions");
+    const submit = node("button", t("Remettre mes réponses", "Submit answers"), "primary");
+    submit.type = "submit";
+    actions.append(submit);
+    form.append(actions);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      void run(async () => {
+        const answers = [...new FormData(form).values()].map(Number);
+        state.quiz = quiz.id;
+        await api("/study/" + requireDoc() + "/quizzes/" + quiz.id + "/submit", {data: {answers}});
+        await loadDashboard();
+      });
+    });
+    body.append(form);
+  }
+  dock.hidden = false;
+}
+
+function showQuiz(quiz) {
+  byId("quizQuestions").replaceChildren();
+  byId("quizResults").replaceChildren();
+  byId("submitQuiz").hidden = !quiz || Boolean(quiz.result);
+  byId("continueLesson").hidden = !(quiz?.result && guidedLesson?.quiz === state.quiz);
+  const chapterIndex = chapterQuizIds.get(quiz?.id);
+  byId("chapterQuizTitle").textContent = chapterIndex === undefined ? "" : chapterQuizLabel(quizChapters[chapterIndex], chapterIndex);
+  byId("nextChapterQuiz").hidden = !(quiz?.result && chapterIndex !== undefined && quizChapters[chapterIndex + 1]);
+  showReaderQuiz(quiz);
+  if (!quiz) return;
+  if (quiz.result) {
+    const {details, correct, total} = quiz.result;
+    const grading = quiz.result.key === "mixed_sources"
+      ? t("Le score compare vos choix au corrigé. Certaines questions complètent des phrases du support.",
+        "The score compares your choices with the key. Some questions complete sentences from the source.")
+      : t("Le score compare vos choix au corrigé généré par l’IA. Vérifiez ce corrigé dans le support.",
+        "The score compares your choices with an AI-generated key. Check the key against the source.");
+    byId("quizResults").append(node("h2", correct + " / " + total), node("p", grading));
+    details.forEach((row, index) => {
+      const block = node("article", undefined, "study-item");
+      const correctAnswer = quiz.result.answers[index] === row.answer;
+      const verdict = correctAnswer ? t("Correct", "True") : t("Faux", "False");
+      block.append(node("h3", row.question),
+        node("p", t("Votre choix", "Your choice") + " · " + row.options[quiz.result.answers[index]]),
+        node("p", t("Corrigé", "Answer key") + " · " + row.options[row.answer]),
+        node("strong", verdict, "quiz-verdict " + (correctAnswer ? "quiz-correct" : "quiz-incorrect")),
+        node("p", row.explanation), sourceButtons([row.page]));
+      byId("quizResults").append(block);
+    });
+    return;
+  }
+  quiz.questions.forEach((row, index) => {
+    const entry = node("fieldset");
+    entry.append(node("legend", (index + 1) + ". " + row.question));
+    row.options.forEach((value, answer) => {
+      const label = node("label");
+      const choice = node("input");
+      choice.type = "radio";
+      choice.name = "q" + index;
+      choice.value = answer;
+      choice.required = true;
+      label.append(choice, " " + value);
+      entry.append(label);
+    });
+    entry.append(button(t("Dicter un choix", "Dictate a choice"), event => {
+      dictate(event.currentTarget, text => {
+        const normalized = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N} ]/gu, "").trim();
+        const spoken = ["1 un une one a", "2 deux two b", "3 trois three c", "4 quatre four d"];
+        const selected = spoken.findIndex(words => words.split(" ").includes(normalized.split(" ").at(-1)));
+        const inputs = entry.querySelectorAll("input");
+        if (selected < 0 || !inputs[selected]) throw Error(t("Dites le numéro du choix.", "Say the number of the choice."));
+        inputs[selected].checked = true;
+      });
+    }));
+    byId("quizQuestions").append(entry);
+  });
+}
+
+let quizChapters = [];
+const chapterQuizIds = new Map();
+let loadingQuizChapters;
+
+function chapterQuizLabel(chapter, index) {
+  const title = chapter.title || t("Partie " + (index + 1), "Section " + (index + 1));
+  const pages = chapter.start === chapter.end ? chapter.start : chapter.start + "–" + chapter.end;
+  return title + " · " + t("p. ", "p. ") + pages;
+}
+
+function renderQuizChapters() {
+  const picker = byId("quizChapter");
+  const selected = picker.value;
+  optionList(picker, quizChapters.map((chapter, index) => [String(index), chapterQuizLabel(chapter, index)]), selected);
+  picker.disabled = byId("createChapterQuiz").disabled = !quizChapters.length;
+  renderPodcastChapters();
+}
+
+function updatePodcastChapterSummary() {
+  const list = byId("podcastChapterList");
+  const summary = byId("podcastChapterSummary");
+  if (!list || !summary) return;
+  const checked = [...list.querySelectorAll("input:checked")];
+  summary.textContent = checked.length
+    ? t(checked.length + " chapitre(s) sélectionné(s)", checked.length + " chapter(s) selected")
+    : t("Toute la source", "Entire source");
+}
+
+function renderPodcastChapters() {
+  const list = byId("podcastChapterList");
+  if (!list) return;
+  if (!quizChapters.length) {
+    list.replaceChildren(node("small", t("Aucun chapitre détecté (la source entière sera utilisée).", "No chapters detected (entire source will be used).")));
+    updatePodcastChapterSummary();
+    return;
+  }
+  list.replaceChildren(...quizChapters.map((chapter, index) => {
+    const label = node("label");
+    const box = node("input");
+    box.type = "checkbox";
+    box.value = String(index);
+    box.addEventListener("change", updatePodcastChapterSummary);
+    label.append(box, node("span", chapterQuizLabel(chapter, index)));
+    return label;
+  }));
+  updatePodcastChapterSummary();
+}
+
+async function loadQuizChapters() {
+  const doc = state.doc;
+  if (!doc || quizChapters.length || loadingQuizChapters?.doc === doc) return;
+  const loading = {doc, profile: selection()};
+  loadingQuizChapters = loading;
+  try {
+    const chapters = await api("/documents/" + doc + "/chapters");
+    if (loading === loadingQuizChapters && doc === state.doc && loading.profile === selection()) {
+      quizChapters = chapters;
+      renderQuizChapters();
+    }
+  } catch (error) {
+    if (loading === loadingQuizChapters && !byId("quiz").hidden) notice(error.message);
+  } finally {
+    if (loading === loadingQuizChapters) loadingQuizChapters = undefined;
+  }
+}
+
+async function newChapterQuiz(index) {
+  const chapter = quizChapters[index];
+  if (!chapter) return;
+  const result = await api("/study/quizzes", {
+    data: {...context(), count: 3, chapter}, sendRemote: remote()
+  });
+  chapterQuizIds.set(result.id, index);
+  byId("quizChapter").value = String(index);
+  state.quiz = result.id;
+  await loadDashboard();
+}
+
+async function newQuiz(exam) {
+  const result = await api("/study/quizzes", {data: {...context(), count: exam ? 8 : 4, exam}, sendRemote: remote()});
+  state.quiz = result.id;
+  await loadDashboard();
+}
+
+function renderMaskReviewStage(card) {
+  const stage = node("div", undefined, "mask-review-stage");
+  const img = node("img");
+  img.src = "/documents/" + requireDoc() + "/figures/" + card.figure_index;
+  img.alt = card.question;
+  const overlay = node("div", undefined, "mask-overlay");
+  (card.masks || []).forEach((box, idx) => {
+    const mask = node("button", String(idx + 1), "mask-box");
+    mask.type = "button";
+    mask.style.left = (box.x * 100) + "%";
+    mask.style.top = (box.y * 100) + "%";
+    mask.style.width = (box.w * 100) + "%";
+    mask.style.height = (box.h * 100) + "%";
+    mask.title = t("Cliquer pour révéler / masquer", "Click to reveal / hide");
+    mask.addEventListener("click", () => mask.classList.toggle("is-revealed"));
+    overlay.append(mask);
+  });
+  stage.append(img, overlay);
+  return stage;
+}
+
+function showCards(cards) {
+  const total = cards.length;
+  const now = new Date();
+  const dueList = cards.filter(card => new Date(card.due) <= now);
+  const reviewed = cards.filter(card => (card.reviews || 0) > 0).length;
+  const pct = total ? Math.round((reviewed / total) * 100) : 0;
+
+  if (byId("cardsCoveragePct")) byId("cardsCoveragePct").textContent = pct + " %";
+  if (byId("cardsCoverageFill")) byId("cardsCoverageFill").style.width = pct + "%";
+  if (byId("reviewCardsBtn")) {
+    byId("reviewCardsBtn").textContent = t(
+      "Réviser (" + dueList.length + " à revoir)",
+      "Review (" + dueList.length + " due)"
+    );
+  }
+  const deckBox = byId("cardsDeckSummary");
+  if (deckBox) {
+    if (total > 0) {
+      deckBox.hidden = false;
+      const ring = node("div", reviewed + "/" + total, "deck-ring");
+      const info = node("div");
+      info.append(
+        node("strong", t("Paquet de fiches", "Flashcard deck")),
+        node("p", t(total + " fiche(s) · " + dueList.length + " à revoir aujourd’hui",
+          total + " card(s) · " + dueList.length + " due today"))
+      );
+      deckBox.replaceChildren(ring, info);
+    } else {
+      deckBox.hidden = true;
+      deckBox.replaceChildren();
+    }
+  }
+
+  const allBox = byId("allCardsList");
+  if (allBox) {
+    allBox.hidden = !state.showAllCards;
+    if (state.showAllCards) {
+      if (!cards.length) {
+        allBox.replaceChildren(node("p", t("Aucune fiche créée pour ce document.", "No flashcards yet for this document.")));
+      } else {
+        allBox.replaceChildren(...cards.map(card => {
+          const row = node("div", undefined, "card-list-row");
+          const body = node("div");
+          body.append(
+            node("strong", card.question),
+            node("p", card.answer),
+            node("small", (card.deck ? card.deck + " · " : "") + t("Page ", "Page ") + card.page)
+          );
+          const del = button(t("Supprimer", "Delete"), () => run(async () => {
+            await api("/study/" + requireDoc() + "/cards/" + card.id, {method: "DELETE"});
+            await loadDashboard();
+          }));
+          del.classList.add("danger");
+          row.append(body, del);
+          return row;
+        }));
+      }
+    }
+  }
+
+  const view = byId("cardView");
+  view.replaceChildren();
+  const due = dueList[0];
+  if (!due) {
+    view.append(node("p", t("Aucune fiche à réviser maintenant.", "No flashcards due right now.")));
+    return;
+  }
+  const entry = node("article", undefined, "study-item");
+  const answer = node("div");
+  answer.hidden = true;
+  const labels = [
+    ["again", t("À revoir", "Again")], ["hard", t("Difficile", "Hard")],
+    ["good", t("Bien", "Good")], ["easy", t("Facile", "Easy")],
+  ];
+  const actions = node("div", undefined, "actions");
+  labels.forEach(([rating, label]) => actions.append(button(label, () => run(async () => {
+    await api("/study/" + requireDoc() + "/cards/" + due.id + "/review", {data: {rating}});
+    await loadDashboard();
+  }))));
+  answer.append(node("p", due.answer), sourceButtons([due.page]), actions);
+  const reveal = button(t("Afficher la réponse", "Reveal answer"), () => {
+    answer.hidden = false;
+    reveal.hidden = true;
+    entry.querySelectorAll(".mask-box").forEach(m => m.classList.add("is-revealed"));
+    actions.firstElementChild.focus();
+  });
+  entry.append(node("h2", due.question));
+  if (due.figure_index !== undefined && due.figure_index !== null && due.masks?.length) {
+    entry.append(renderMaskReviewStage(due));
+  }
+  entry.append(reveal, answer);
+  view.append(entry);
+}
+
+function showPodcasts(podcasts) {
+  const durLabels = {
+    short: t("Court · ~3 min", "Short · ~3 min"),
+    medium: t("Moyen · ~7 min", "Medium · ~7 min"),
+    long: t("Long · ~12 min", "Long · ~12 min"),
+  };
+  byId("podcasts").replaceChildren(...podcasts.map(podcast => {
+    const article = node("article", undefined, "study-item");
+    const details = node("details");
+    details.append(node("summary", t("Lire le script", "Show script")), node("p", podcast.script, "script"),
+      node("small", sourceLabel(podcast.sources)));
+    const playButton = button(t("Écouter", "Play"), () => play({text: podcast.script, language: podcast.language, continuous: true}));
+    const downloadButton = button(t("Télécharger le WAV", "Download WAV"), () => run(async () => {
+      const {engine, sendRemote} = readingOptions();
+      const blob = await api("/speech", {data: {text: podcast.script, language: podcast.language,
+        voice: selectedVoice(podcast.language), engine}, sendRemote, output: "blob"});
+      download(blob, podcast.format + ".wav");
+    }));
+    const controls = node("div", undefined, "actions");
+    controls.append(playButton, downloadButton);
+    const meta = [];
+    if (podcast.duration && durLabels[podcast.duration]) meta.push(durLabels[podcast.duration]);
+    if (podcast.chapter_titles?.length) meta.push(podcast.chapter_titles.join(" · "));
+    article.append(node("h2", podcast.format === "lesson" ? t("Cours audio", "Audio lesson") : "Podcast"));
+    if (meta.length) article.append(node("p", meta.join(" — ")));
+    article.append(controls, details);
+    return article;
+  }));
+}
+
+function showProgress(progress) {
+  byId("metrics").replaceChildren();
+  byId("studyPlan").replaceChildren();
+  if (!progress) return;
+  const values = [
+    [progress.graded_correct + "/" + progress.graded_total, t("Réponses aux quiz", "Quiz answers")],
+    [progress.due_cards, t("Fiches à réviser", "Flashcards due")],
+    [progress.self_assessed.correct + "/" + progress.self_assessed.attempts,
+      t("Autoévaluation", "Self-assessment")],
+  ];
+  values.forEach(([value, label]) => {
+    const metric = node("div", undefined, "study-item");
+    metric.append(node("strong", value, "metric"), node("span", label));
+    byId("metrics").append(metric);
+  });
+  const plan = byId("studyPlan");
+  plan.append(node("h2", t("Parcours de révision", "Review plan")));
+  if (progress.review_pages.length) {
+    plan.append(node("p", t("Pages à reprendre en priorité", "Priority pages to review") + " · " + progress.review_pages.join(", ")));
+    plan.append(button(t("Réviser avec le professeur", "Review with the tutor"), () => run(async () => {
+      showPanel("tutor");
+      await sendTutor("lesson", t("Reprenons les notions des pages ", "Review the concepts on pages ") + progress.review_pages.join(", "), progress.review_pages.slice(0, 15));
+    })));
+  } else {
+    plan.append(node("p", t("Faites un quiz pour cibler vos révisions.", "Take a quiz to identify what to review.")));
+  }
+}
+
+function showPanel(name) {
+  if (name !== "voiceRoom") {
+    stopConversationLesson();
+    endVoiceConversation();
+  }
+  document.querySelectorAll("[data-panel]").forEach(item => {
+    const isTarget = item.dataset.panel === name;
+    const pressed = isTarget && !(name === "msLearn" && learnCatalog.platform === "google");
+    item.setAttribute("aria-pressed", String(pressed));
+    byId(item.dataset.panel).hidden = !isTarget;
+  });
+  const navGoogle = byId("navGoogleLearn");
+  if (navGoogle) navGoogle.setAttribute("aria-pressed", String(name === "msLearn" && learnCatalog.platform === "google"));
+  if (name === "quiz" || name === "audio") void loadQuizChapters();
+  if (name === "cards") void loadPdfFigures();
+  if (name === "msLearn") void ensureLearnCatalog();
+  if (name === "servicenowPane") void ensureServiceNowPanel();
+  if (name === "novasavoPane") void ensureNovaSavoPanel();
+}
+
+const player = byId("player");
+const audioHome = player.parentElement;
+let audioUrl;
+let avatarRaf = 0;
+let avatarAudioCtx = null;
+let avatarAnalyser = null;
+let avatarData = null;
+let avatarMediaUrl = "";
+let avatarCustomType = "";
+let avatarCustomName = "";
+let avatarPreviewTimer = 0;
+const AVATAR_POSES = {
+  temi: [
+    "/assets/professor-temi.jpg?v=originkit-v9",
+    "/assets/professor-temi-1.jpg?v=originkit-v9",
+    "/assets/professor-temi-2.jpg?v=originkit-v9",
+    "/assets/professor-temi-3.jpg?v=originkit-v9",
+  ],
+  male: [
+    "/assets/professor-male.jpg?v=originkit-v9",
+    "/assets/professor-male-1.jpg?v=originkit-v9",
+    "/assets/professor-male-2.jpg?v=originkit-v9",
+    "/assets/professor-male-3.jpg?v=originkit-v9",
+  ],
+};
+const AVATAR_VIDEOS = {
+  temi: "/assets/professor-temi.mp4?v=originkit-v11",
+};
+function activeAvatarVideoUrl(kind) {
+  if (kind === "custom" && avatarCustomType === "video" && avatarMediaUrl) return avatarMediaUrl;
+  return AVATAR_VIDEOS[kind] || "";
+}
+const VALID_AVATAR_STYLES = new Set(["auto", "temi", "male", "cartoon", "custom", "off"]);
+if (localStorage.getItem("studyAvatarMigrated") !== "photo-gestures-v3") {
+  localStorage.setItem("studyAvatarMigrated", "photo-gestures-v3");
+  localStorage.setItem("studyAvatarStyle", "auto");
+}
+let avatarStyle = VALID_AVATAR_STYLES.has(localStorage.getItem("studyAvatarStyle"))
+  ? localStorage.getItem("studyAvatarStyle")
+  : "auto";
+if (avatarStyle === "custom" && !avatarMediaUrl) avatarStyle = "auto";
+let avatarPoseIdx = 0;
+let avatarLastGestureTs = 0;
+let avatarSilentSince = 0;
+
+function isMaleVoiceActive() {
+  const lang = byId("language")?.value || "fr";
+  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : "local");
+  const activeV = chosen === "edge"
+    ? (applied("edgeVoice") || "")
+    : chosen === "openai"
+    ? (applied("openaiVoice") || "")
+    : (selectedVoice(lang) || byId("voice")?.value || "");
+  return /(gilles|pierre|tom|paul|henri|claude|remy|antoine|andrew|onyx|echo|adam|antoni|david|mark|george|guy|christopher|ryan|daniel|thomas|eric|charon|fenrir|puck|orus|alnilam|male|homme)/i.test(activeV);
+}
+
+function resolvedAvatarKind() {
+  if (avatarStyle === "auto") return isMaleVoiceActive() ? "male" : "temi";
+  return avatarStyle;
+}
+
+function setAvatarPoseLayer(idx) {
+  const safe = Math.max(0, Math.min(3, idx));
+  if (safe === avatarPoseIdx) return;
+  avatarPoseIdx = safe;
+  for (let i = 0; i < 4; i++) {
+    byId("profPose" + i)?.classList.toggle("is-active", i === safe);
+  }
+}
+
+function avatarSpeakingLabel() {
+  const kind = resolvedAvatarKind();
+  if (kind === "temi") return t("Temi explique…", "Temi explains…");
+  if (kind === "male") return t("Professeur explique…", "Professor explains…");
+  if (kind === "cartoon") return isMaleVoiceActive() ? t("Professeur explique…", "Professor explains…") : t("Temi explique…", "Temi explains…");
+  if (kind === "custom") return avatarCustomName ? avatarCustomName + "…" : t("Avatar explique…", "Avatar explains…");
+  return t("Professeur explique…", "Explaining…");
+}
+
+function syncAvatarPickerUi() {
+  const btn = byId("openAvatarPicker");
+  const kind = resolvedAvatarKind();
+  const labels = {
+    auto: kind === "male" ? t("🎭 Professeur", "🎭 Professor") : t("🎭 Temi", "🎭 Temi"),
+    temi: t("🎭 Temi", "🎭 Temi"),
+    male: t("🎭 Professeur", "🎭 Professor"),
+    cartoon: t("🎭 Dessin animé", "🎭 Cartoon"),
+    custom: t("🎭 Perso", "🎭 Custom"),
+    off: t("🎭 Off", "🎭 Off"),
+  };
+  if (btn) btn.textContent = labels[avatarStyle] || t("🎭 Avatar", "🎭 Avatar");
+  document.querySelectorAll("[data-avatar-choice]").forEach(card => {
+    card.setAttribute("aria-pressed", String(card.dataset.avatarChoice === avatarStyle));
+  });
+}
+
+function applyAvatarStyle(style) {
+  avatarStyle = VALID_AVATAR_STYLES.has(style) ? style : "auto";
+  localStorage.setItem("studyAvatarStyle", avatarStyle === "custom" ? "auto" : avatarStyle);
+  const kind = resolvedAvatarKind();
+  const frame = byId("avatarPortraitFrame");
+  const temiSvg = byId("profTemiSvg");
+  const maleSvg = byId("profMaleSvg");
+  const vid = byId("profAvatarVideo");
+  const poseImgs = [0, 1, 2, 3].map(i => byId("profPose" + i));
+
+  const showPortrait = kind === "temi" || kind === "male" || kind === "custom";
+  const maleVoice = isMaleVoiceActive();
+  if (frame) frame.toggleAttribute("hidden", !showPortrait);
+  if (temiSvg) temiSvg.toggleAttribute("hidden", !(kind === "cartoon" && !maleVoice));
+  if (maleSvg) maleSvg.toggleAttribute("hidden", !(kind === "cartoon" && maleVoice));
+
+  if (kind === "temi" || kind === "male") {
+    const videoSrc = activeAvatarVideoUrl(kind);
+    if (videoSrc && vid) {
+      poseImgs.forEach(img => img?.toggleAttribute("hidden", true));
+      vid.muted = true;
+      vid.defaultMuted = true;
+      vid.volume = 0;
+      vid.loop = true;
+      vid.playsInline = true;
+      vid.poster = AVATAR_POSES[kind][0];
+      if (vid.dataset.srcKey !== videoSrc) {
+        vid.dataset.srcKey = videoSrc;
+        vid.src = videoSrc;
+        vid.load();
+      }
+      vid.toggleAttribute("hidden", false);
+      if (byId("professorAvatarDock")?.classList.contains("is-speaking")) {
+        void vid.play().catch(() => {});
+      }
+    } else {
+      if (vid) { vid.pause(); vid.toggleAttribute("hidden", true); }
+      const srcs = AVATAR_POSES[kind];
+      poseImgs.forEach((img, idx) => {
+        if (!img) return;
+        if (img.getAttribute("src") !== srcs[idx]) img.src = srcs[idx];
+        if (idx === 0) img.alt = kind === "male" ? "Professeur IA" : "Temi — Professeure IA";
+        img.toggleAttribute("hidden", false);
+      });
+    }
+  } else if (kind === "custom" && avatarMediaUrl) {
+    if (avatarCustomType === "video") {
+      poseImgs.forEach(img => img?.toggleAttribute("hidden", true));
+      if (vid) {
+        vid.muted = true;
+        vid.defaultMuted = true;
+        vid.volume = 0;
+        vid.loop = true;
+        vid.playsInline = true;
+        if (vid.dataset.srcKey !== avatarMediaUrl) {
+          vid.dataset.srcKey = avatarMediaUrl;
+          vid.src = avatarMediaUrl;
+          vid.load();
+        }
+        vid.toggleAttribute("hidden", false);
+      }
+    } else {
+      if (vid) { vid.pause(); vid.toggleAttribute("hidden", true); }
+      poseImgs.forEach((img, idx) => {
+        if (!img) return;
+        if (idx === 0) {
+          img.src = avatarMediaUrl;
+          img.classList.add("is-active");
+          img.toggleAttribute("hidden", false);
+        } else {
+          img.classList.remove("is-active");
+          img.toggleAttribute("hidden", true);
+        }
+      });
+    }
+  }
+  syncAvatarPickerUi();
+  if (avatarStyle === "off") setProfessorAvatar("hidden");
+}
+applyAvatarStyle(avatarStyle);
+byId("voice")?.addEventListener("change", () => {
+  if (avatarStyle === "auto" || avatarStyle === "cartoon") applyAvatarStyle(avatarStyle);
+});
+
+function ensureAvatarAnalyser() {
+  if (avatarAnalyser || typeof AudioContext === "undefined") return;
+  try {
+    avatarAudioCtx = new AudioContext();
+    const src = avatarAudioCtx.createMediaElementSource(player);
+    avatarAnalyser = avatarAudioCtx.createAnalyser();
+    avatarAnalyser.fftSize = 128;
+    avatarData = new Uint8Array(avatarAnalyser.frequencyBinCount);
+    src.connect(avatarAnalyser);
+    avatarAnalyser.connect(avatarAudioCtx.destination);
+  } catch {
+    avatarAnalyser = null;
+  }
+}
+
+function setProfessorAvatar(mode) {
+  const dock = byId("professorAvatarDock");
+  const badge = byId("avatarStateBadge");
+  const ppBtn = byId("avatarPlayPauseBtn");
+  const mouths = dock ? [...dock.querySelectorAll(".prof-mouth")] : [];
+  const vid = byId("profAvatarVideo");
+  const eqBars = dock ? [...dock.querySelectorAll(".avatar-eq span")] : [];
+  if (!dock) return;
+  if (mode !== "hidden" && avatarStyle === "off") {
+    dock.hidden = true;
+    return;
+  }
+  if (mode === "speaking" && (avatarStyle === "auto" || avatarStyle === "cartoon")) applyAvatarStyle(avatarStyle);
+  if (avatarRaf) {
+    cancelAnimationFrame(avatarRaf);
+    avatarRaf = 0;
+  }
+  if (mode === "hidden") {
+    dock.hidden = true;
+    dock.classList.remove("is-speaking", "is-paused");
+    dock.style.setProperty("--voice-lvl", "0");
+    setAvatarPoseLayer(0);
+    mouths.forEach(m => { m.style.transform = "scaleY(0.35)"; });
+    eqBars.forEach(bar => { bar.style.height = "3px"; });
+    if (vid && !vid.hidden) { vid.pause(); vid.currentTime = 0; }
+    return;
+  }
+  dock.hidden = false;
+  if (mode === "paused") {
+    dock.classList.remove("is-speaking");
+    dock.classList.add("is-paused");
+    dock.style.setProperty("--voice-lvl", "0");
+    setAvatarPoseLayer(0);
+    if (badge) badge.textContent = t("En pause", "Paused");
+    if (ppBtn) ppBtn.textContent = "▶";
+    mouths.forEach(m => { m.style.transform = "scaleY(0.28)"; });
+    eqBars.forEach(bar => { bar.style.height = "4px"; });
+    if (vid && !vid.hidden) vid.pause();
+    return;
+  }
+  dock.classList.remove("is-paused");
+  dock.classList.add("is-speaking");
+  if (badge) badge.textContent = avatarSpeakingLabel();
+  if (ppBtn) ppBtn.textContent = "⏸";
+  if (vid && !vid.hidden && vid.getAttribute("src")) {
+    vid.muted = true;
+    vid.volume = 0;
+    void vid.play().catch(() => {});
+  }
+  ensureAvatarAnalyser();
+  if (avatarAudioCtx?.state === "suspended") void avatarAudioCtx.resume().catch(() => {});
+
+  const kind = resolvedAvatarKind();
+  const hasVideo = Boolean(activeAvatarVideoUrl(kind) && vid && !vid.hidden);
+  const useMultiPose = !hasVideo && (kind === "temi" || kind === "male");
+  const gestureSeq = [1, 2, 1, 3, 2];
+  let seqPos = 0;
+  avatarLastGestureTs = performance.now();
+  avatarSilentSince = 0;
+  if (useMultiPose) setAvatarPoseLayer(1);
+
+  const tick = ts => {
+    if (!dock.classList.contains("is-speaking")) return;
+    let level = 0;
+    let hasLiveAudio = false;
+    if (avatarAnalyser && avatarData) {
+      avatarAnalyser.getByteFrequencyData(avatarData);
+      let sum = 0;
+      for (let i = 1; i < Math.min(24, avatarData.length); i++) sum += avatarData[i];
+      level = sum / (23 * 255);
+      hasLiveAudio = !player.paused && Boolean(player.getAttribute("src"));
+    }
+    const speakingNow = hasLiveAudio ? level > 0.014 : true;
+    const effective = level > 0.014 ? Math.min(1, level * 2.2) : (hasLiveAudio ? 0.08 : (0.34 + Math.abs(Math.sin(ts * 0.011)) * 0.45));
+    dock.style.setProperty("--voice-lvl", effective.toFixed(2));
+    const fsStage = byId("fullscreenVisualStage");
+    if (fsStage && !fsStage.hidden) {
+      fsStage.style.setProperty("--voice-lvl", effective.toFixed(2));
+    }
+
+    if (useMultiPose) {
+      if (!speakingNow) {
+        if (!avatarSilentSince) avatarSilentSince = ts;
+        if (ts - avatarSilentSince > 240) setAvatarPoseLayer(0);
+      } else {
+        avatarSilentSince = 0;
+        if (avatarPoseIdx === 0 || ts - avatarLastGestureTs > 1450) {
+          seqPos = (seqPos + 1) % gestureSeq.length;
+          setAvatarPoseLayer(gestureSeq[seqPos]);
+          avatarLastGestureTs = ts;
+        }
+      }
+    }
+
+    const open = level > 0.015
+      ? Math.min(3.1, 0.45 + level * 4.4)
+      : (hasLiveAudio ? 0.35 : (0.65 + Math.abs(Math.sin(ts * 0.014)) * 1.65));
+    mouths.forEach(m => { m.style.transform = "scaleY(" + open.toFixed(2) + ")"; });
+    if (eqBars.length) {
+      eqBars.forEach((bar, i) => {
+        const band = avatarData && level > 0.014
+          ? (avatarData[2 + i * 3] || 0) / 255
+          : (hasLiveAudio ? 0.06 : Math.abs(Math.sin(ts * 0.012 + i * 1.15)) * 0.72);
+        bar.style.height = Math.round(3 + band * 13) + "px";
+      });
+    }
+    avatarRaf = requestAnimationFrame(tick);
+  };
+  avatarRaf = requestAnimationFrame(tick);
+}
+
+function openAvatarDialog() {
+  syncAvatarPickerUi();
+  byId("avatarPickerDialog")?.showModal();
+}
+
+byId("openAvatarPicker")?.addEventListener("click", openAvatarDialog);
+byId("closeAvatarDialog")?.addEventListener("click", () => byId("avatarPickerDialog")?.close());
+byId("avatarStyleBtn")?.addEventListener("click", openAvatarDialog);
+byId("avatarUploadBtn")?.addEventListener("click", () => byId("avatarMediaInput")?.click());
+byId("avatarDialogUploadBtn")?.addEventListener("click", () => byId("avatarMediaInput")?.click());
+byId("avatarDialogPreviewBtn")?.addEventListener("click", () => {
+  byId("avatarPickerDialog")?.close();
+  if (avatarStyle === "off") return;
+  clearTimeout(avatarPreviewTimer);
+  setProfessorAvatar("speaking");
+  avatarPreviewTimer = setTimeout(() => {
+    if (!state.speech && player.paused) setProfessorAvatar("hidden");
+  }, 5200);
+});
+document.querySelectorAll("[data-avatar-choice]").forEach(card => {
+  card.addEventListener("click", () => {
+    const choice = card.dataset.avatarChoice;
+    if (choice === "custom" && !avatarMediaUrl) {
+      byId("avatarMediaInput")?.click();
+      return;
+    }
+    applyAvatarStyle(choice);
+    const badge = byId("avatarStateBadge");
+    if (badge && byId("professorAvatarDock")?.classList.contains("is-speaking")) {
+      badge.textContent = avatarSpeakingLabel();
+    }
+  });
+});
+byId("avatarMediaInput")?.addEventListener("change", () => {
+  const file = byId("avatarMediaInput")?.files?.[0];
+  if (!file) return;
+  if (avatarMediaUrl) URL.revokeObjectURL(avatarMediaUrl);
+  avatarMediaUrl = URL.createObjectURL(file);
+  avatarCustomType = /^video\//i.test(file.type) ? "video" : "image";
+  avatarCustomName = file.name.replace(/\.[^.]+$/, "").slice(0, 14);
+  const hint = byId("customAvatarHint");
+  if (hint) hint.textContent = file.name.slice(0, 26);
+  applyAvatarStyle("custom");
+  if (byId("professorAvatarDock")?.classList.contains("is-speaking")) {
+    const vid = byId("profAvatarVideo");
+    if (avatarCustomType === "video" && vid) void vid.play().catch(() => {});
+  }
+});
+
+player.addEventListener("timeupdate", updateKaraokeProgress);
+player.addEventListener("seeked", updateKaraokeProgress);
+player.addEventListener("playing", () => {
+  updateKaraokeProgress();
+  startKaraokeLoop();
+  setProfessorAvatar("speaking");
+});
+player.addEventListener("pause", () => {
+  stopKaraokeLoop();
+  if (player.getAttribute("src") && !player.ended && state.speech) {
+    setProfessorAvatar("paused");
+  }
+});
+player.addEventListener("ended", () => {
+  stopKaraokeLoop();
+  if (karaokeState.words.length) {
+    karaokeState.words.forEach(el => {
+      el.classList.add("is-word-spoken");
+      el.classList.remove("is-word-current");
+    });
+  }
+  document.querySelectorAll(".prof-mouth").forEach(m => { m.style.transform = "scaleY(0.32)"; });
+});
+byId("avatarPlayPauseBtn")?.addEventListener("click", () => {
+  if (!player.getAttribute("src")) return;
+  if (player.paused) void player.play().catch(() => {});
+  else player.pause();
+});
+byId("avatarStopBtn")?.addEventListener("click", () => {
+  stopConversationLesson();
+  stopSpeaking();
+});
+byId("toggleTeachingBanner")?.addEventListener("click", () => {
+  const banner = byId("readerTeachingBanner");
+  const btn = byId("toggleTeachingBanner");
+  if (!banner || !btn) return;
+  const compact = banner.classList.toggle("is-compact");
+  btn.setAttribute("aria-expanded", String(!compact));
+  btn.textContent = compact ? t("Agrandir", "Expand") : t("Réduire", "Compact");
+});
+function stopSpeaking() {
+  stopKaraokeLoop();
+  byId("activeVoicePill")?.classList.remove("is-speaking");
+  state.speech?.abort();
+  state.speech = null;
+  player.pause();
+  player.removeAttribute("src");
+  player.hidden = true;
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl = undefined;
+  if (byId("readerStopAudio")) byId("readerStopAudio").hidden = true;
+  readerHighlightState.speaking = false;
+  readerHighlightState.timing = null;
+  karaokeState.words.forEach(el => el.classList.remove("is-word-current"));
+  setProfessorAvatar("hidden");
+}
+
+function selectedVoice(language) {
+  return localStorage.getItem(preference("voice:" + language)) || "";
+}
+
+function playTutorReply(entry) {
+  if (!entry?.text) return;
+  const audioStatus = byId("tutorAudioStatus");
+  audioStatus.textContent = t("Préparation de la voix…", "Preparing audio…");
+  return play({...entry, mount: byId("tutorAudio"), audioStatus}, (clipText, clipIdx, totalClips, allClips, timing) => {
+    if (clipText) {
+      highlightReaderSection(clipText, selectedPage(), {
+        caption: clipText, speaking: true, clips: allClips, activeClip: clipIdx, timing
+      });
+    }
+  }).finally(() => {
+    if (audioStatus.textContent === t("Préparation de la voix…", "Preparing audio…")) audioStatus.textContent = "";
+    if (byId("readerStopAudio")) byId("readerStopAudio").hidden = true;
+    readerHighlightState.speaking = false;
+  });
+}
+
+function spokenText(text) {
+  return text
+    .replace(/^\s{0,3}#{1,6}[ \t]+/gm, "")
+    .replace(/^([ \t]*)\*[ \t]+/gm, "$1")
+    .replace(/\*{1,3}([^*\n]+?)\*{1,3}/g, "$1")
+    .replace(/\[\s*(?:page|p\.)\s*\d+(?:\s*[-–,]\s*\d+)*\s*\]/gi, "")
+    .replace(/\[\s*web\s*:[^\]]+\]/gi, "")
+    .replace(/`/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+function speechClips(text, language) {
+  const clips = [];
+  let current = "";
+  const sentences = new Intl.Segmenter(language, {granularity: "sentence"}).segment(text);
+  for (const {segment} of sentences) {
+    const sentence = segment.trim();
+    if (!sentence) continue;
+    // One sentence per clip (merging only tiny <28-char fragments) so every sentence re-syncs cleanly to 0.00s
+    // while the next sentence pre-fetches in parallel without audible gaps.
+    if (current && (current.length >= 28 || current.length + sentence.length + 1 > 160)) {
+      clips.push(current);
+      current = "";
+    }
+    if (sentence.length > 3800) {
+      const parts = sentence.match(/.{1,3800}(?:\s|$)|.{1,3800}/gs);
+      clips.push(...parts.map(part => part.trim()).filter(Boolean));
+    } else {
+      current = current ? current + " " + sentence : sentence;
+    }
+  }
+  if (current) clips.push(current);
+  return clips;
+}
+async function play(entry, onClip = null) {
+  if (!entry?.text) return;
+  const text = spokenText(entry.text);
+  if (!text) return;
+  stopSpeaking();
+  const controller = new AbortController();
+  state.speech = controller;
+  const {engine, sendRemote, remoteVoice} = readingOptions();
+  const clips = (entry.continuous || engine !== "local") && text.length <= 3500 ? [text] : speechClips(text, entry.language);
+  const allClips = [...clips];
+  let clipIndex = 0;
+  const voice = remoteVoice !== undefined ? remoteVoice : selectedVoice(entry.language);
+  const rate = entry.rate ?? (entry.continuous ? 1 : 0.9);
+  const fetchClip = text => fetchSpeechBlob({text, language: entry.language, voice, rate, engine,
+    sendRemote, signal: controller.signal}).then(
+      ({blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason}) =>
+        ({blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason, text}),
+      error => ({error})
+    );
+  const startedAudioBar = !processingBar.isActive();
+  if (startedAudioBar) processingBar.start(t("🎙️ Préparation de la voix du professeur…", "🎙️ Preparing professor voice…"), "audio", 4);
+  else processingBar.stage(t("🎙️ Génération de la voix du professeur…", "🎙️ Generating professor voice…"), 74, "audio", 4);
+  let pending = fetchClip(clips.shift());
+  try {
+    while (!controller.signal.aborted && pending) {
+      const {blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason, error, text: clipText} = await pending;
+      if (error) {
+        if (startedAudioBar) processingBar.stop();
+        throw error;
+      }
+      if (controller.signal.aborted) break;
+      const currentIndex = clipIndex++;
+      if (currentIndex === 0) {
+        processingBar.done(t("🎙️ Lecture prête", "🎙️ Audio ready"));
+      }
+      if (currentIndex === 0 || fallback) {
+        showVoiceNotification({
+          engine: speechEngine || engine,
+          voice: speechVoice || voice,
+          fallback,
+          fallbackReason,
+          speaking: true,
+          forceToast: currentIndex === 0 || fallback,
+        });
+      }
+      pending = clips.length ? fetchClip(clips.shift()) : null;
+      const timing = wordTimes?.length
+        ? {wordTimes, duration: wordTimes[wordTimes.length - 1]?.end || 0}
+        : await analyzeSpeechTiming(blob, clipText);
+      if (controller.signal.aborted) break;
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      audioUrl = URL.createObjectURL(blob);
+      (entry.mount || audioHome).append(player);
+      player.src = audioUrl;
+      player.playbackRate = engine === "local" && voice === "Pocket TTS Estelle" ? 0.85 : 1;
+      player.hidden = false;
+      const keepPlaying = new Promise(resolve => {
+        player.addEventListener("ended", resolve, {once: true, signal: controller.signal});
+        controller.signal.addEventListener("abort", resolve, {once: true});
+      });
+      try {
+        if (entry.audioStatus) entry.audioStatus.textContent = "";
+        onClip?.(clipText, currentIndex, allClips.length, allClips, timing);
+        await player.play();
+        updateKaraokeProgress();
+        startKaraokeLoop();
+      } catch (error) {
+        if (!entry.mount || error.name !== "NotAllowedError") throw error;
+        entry.audioStatus.textContent = t("Audio prêt. Cliquez sur Lecture dans le lecteur.",
+          "Audio ready. Press Play in the player.");
+        player.addEventListener("playing", () => {
+          entry.audioStatus.textContent = "";
+          onClip?.(clipText, currentIndex, allClips.length, allClips, timing);
+          updateKaraokeProgress();
+          startKaraokeLoop();
+        }, {once: true, signal: controller.signal});
+      }
+      await keepPlaying;
+    }
+    return !controller.signal.aborted;
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      if (entry.audioStatus) entry.audioStatus.textContent = error.message;
+      else notice(error.message);
+    }
+  } finally {
+    if (state.speech === controller) stopSpeaking();
+  }
+}
+
+let recording;
+let micPending = false;
+async function dictate(control, done) {
+  if (recording) {
+    if (recording.control === control && recording.recorder.state === "recording") recording.recorder.stop();
+    return;
+  }
+  if (state.busy || micPending) return;
+  micPending = true;
+  let stream;
+  try {
+    stopSpeaking();
+    stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const recorder = new MediaRecorder(stream);
+    const chunks = [];
+    const label = control.textContent;
+    const origin = selection() + "/" + state.doc;
+    recorder.addEventListener("dataavailable", event => { if (event.data.size) chunks.push(event.data); });
+    recorder.addEventListener("stop", () => {
+      clearTimeout(timer);
+      stream.getTracks().forEach(track => track.stop());
+      recording = null;
+      control.textContent = label;
+      if (origin !== selection() + "/" + state.doc) return;
+      run(async () => {
+        const blob = new Blob(chunks, {type: recorder.mimeType});
+        const extension = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : "webm";
+        const data = new FormData();
+        data.append("file", blob, "recording." + extension);
+        data.append("language", byId("language").value);
+        if (state.doc) data.append("document_id", state.doc);
+        const {text} = await api("/transcribe", {data});
+        if (!text) throw Error(t("Aucune parole reconnue.", "No speech detected."));
+        await done(text);
+      });
+    }, {once: true});
+    recorder.start();
+    const timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 60000);
+    recording = {recorder, control};
+    control.textContent = t("Terminer l’enregistrement", "Finish recording");
+  } catch (error) {
+    stream?.getTracks().forEach(track => track.stop());
+    notice(t("Microphone inaccessible.", "Microphone unavailable.") + " " + error.message);
+  } finally {
+    micPending = false;
+  }
+}
+
+let voiceSession = null;
+const voiceButton = byId("voiceConversation");
+const voiceState = byId("voiceState");
+const voiceLabel = byId("voiceLabel");
+const voicePreparation = byId("voicePreparation");
+const voiceInterrupt = byId("voiceInterrupt");
+voiceInterrupt.addEventListener("click", () => {
+  stopConversationLesson();
+  stopSpeaking();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && voiceSession && !voiceInterrupt.hidden) {
+    stopConversationLesson();
+    stopSpeaking();
+  }
+});
+
+let conversationLesson;
+const followLessonButton = byId("followConversationLesson");
+
+function selectedPage() {
+  return preview ? Math.min(preview.pages, Math.max(1, Number(byId("pageNumber").value) || 1)) : 1;
+}
+
+function asksToExplainCourse(question) {
+  const words = question.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return /\b(?:explique(?:[- ]moi)?|presente(?:[- ]moi)?|commence(?:[- ]moi)?|continue(?:[- ]moi)?|poursuis|fais(?:[- ]moi)?) (?:le|ce|mon) cours\b|\b(?:explain|teach|start|continue|walk me through) (?:me )?(?:the|this|my) (?:course|lesson)\b/.test(words);
+}
+
+function isContinueReply(text) {
+  const words = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  return /^(?:non|non merci|pas de question\w*|aucune question|continue\w*|poursui\w*|suivant\w*|vas[- ]y|ok|d['’]accord|oui|go|next|no|no questions?|keep going)[\s.!?,]*$/.test(words);
+}
+
+function isStopCourseReply(text) {
+  const words = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  return /\b(?:stop|arrete\w*|pause|attends?|termine\w*)\b/.test(words);
+}
+
+function stopConversationLesson() {
+  if (!conversationLesson) return;
+  conversationLesson.abort();
+  stopSpeaking();
+}
+
+async function followConversationLesson(question, parentSignal, mic = null) {
+  if (conversationLesson) return;
+  if (!preview || !state.doc) {
+    notice(t("Sélectionnez un support.", "Select a source."));
+    return;
+  }
+  const controller = new AbortController();
+  const abort = () => stopConversationLesson();
+  parentSignal?.addEventListener("abort", abort, {once: true});
+  conversationLesson = controller;
+  followLessonButton.textContent = t("Arrêter le suivi", "Stop following");
+  voiceInterrupt.hidden = !parentSignal;
+  const stop = preview.pages;
+  try {
+    window.enterCourseFocusMode?.();
+    const first = selectedPage();
+    for (let page = first; page <= stop && !controller.signal.aborted; page++) {
+      clearReaderHighlight();
+      await displayPage(page);
+      scrollReaderToTop();
+      if (controller.signal.aborted) break;
+      const progress = t("Page ", "Page ") + page + " / " + stop;
+      voiceState.textContent = progress;
+      let playback;
+      await sendTutor("question", (page === first && question ? question + " " : "") + t(
+        "Explique uniquement la page " + page + " en mots simples, comme à l’oral, en deux à trois phrases fluides. Commence directement par l’idée principale.",
+        "Explain only page " + page + " in plain spoken language, in two to three smooth sentences. Start directly with the main point."
+      ), [page], false, true, false, controller.signal, true, reply => {
+        voiceState.textContent = progress;
+        if (reply.visual) showReaderVisual(reply.visual, Boolean(reply.illustration));
+        highlightReaderSection(reply.answer, page, {caption: spokenText(reply.answer), speaking: false});
+        playback = play({text: reply.answer, language: reply.language, continuous: false,
+          mount: byId("voicePlayer"), audioStatus: voiceState}, (clipText, clipIdx, totalClips, allClips, timing) => {
+            voiceState.textContent = progress;
+            if (clipText) {
+              highlightReaderSection(clipText, page, {
+                caption: clipText, speaking: true, clips: allClips, activeClip: clipIdx, timing
+              });
+            }
+          });
+      });
+      if (!await playback) break;
+      // When live mic is active, briefly listen (2.2 s) for a question; silence or "non/continue" auto-advances!
+      if (mic && !controller.signal.aborted && page < stop) {
+        mic.stream.getAudioTracks().forEach(track => { track.enabled = true; });
+        voiceState.textContent = t(
+          progress + " · Une question ? (Sinon le cours continue automatiquement…)",
+          progress + " · Any question? (Otherwise the lesson continues automatically…)"
+        );
+        const clip = await listenForTurn(mic.stream, mic.analyser, controller.signal, 2200);
+        mic.stream.getAudioTracks().forEach(track => { track.enabled = false; });
+        if (controller.signal.aborted) break;
+        if (clip) {
+          const fd = new FormData();
+          const ext = clip.type.includes("ogg") ? "ogg" : clip.type.includes("mp4") ? "m4a" : "webm";
+          fd.append("file", clip, "checkin." + ext);
+          fd.append("language", byId("language").value);
+          if (state.doc) fd.append("document_id", state.doc);
+          const {text: heard} = await api("/transcribe", {data: fd, signal: controller.signal});
+          if (controller.signal.aborted) break;
+          if (heard?.trim()) {
+            if (isStopCourseReply(heard)) {
+              voiceState.textContent = t("Cours mis en pause.", "Lesson paused.");
+              break;
+            }
+            if (!isContinueReply(heard)) {
+              voiceState.textContent = t("Tu as dit : ", "You said: ") + heard;
+              let qPlay;
+              await sendTutorStream(heard, [page], controller.signal, streamer => { qPlay = streamer.done; });
+              if (qPlay) await qPlay;
+              if (controller.signal.aborted) break;
+            }
+          }
+        }
+      }
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+  } finally {
+    parentSignal?.removeEventListener("abort", abort);
+    conversationLesson = undefined;
+    voiceInterrupt.hidden = true;
+    followLessonButton.textContent = t("Expliquer le cours page par page", "Explain the course page by page");
+  }
+}
+
+followLessonButton.addEventListener("click", () => {
+  if (conversationLesson) {
+    stopConversationLesson();
+    return;
+  }
+  if (state.busy) return;
+  endVoiceConversation();
+  void run(() => followConversationLesson());
+});
+
+bind("voiceQuestionForm", async () => {
+  const input = byId("voiceQuestion");
+  const question = input.value.trim();
+  if (!question) return;
+  endVoiceConversation();
+  if (asksToExplainCourse(question)) await followConversationLesson(question);
+  else await sendTutor("question", question, preview ? [selectedPage()] : [], false, true, false, undefined, true);
+  input.value = "";
+}, "submit");
+
+const voiceEngine = byId("voiceEngine");
+const liveConsent = byId("liveConsent");
+voiceEngine.addEventListener("change", () => {
+  liveConsent.checked = false;
+  byId("liveConsentRow").hidden = voiceEngine.value !== "gemini";
+});
+
+async function playGeminiTurn(data, audioContext, sessionSignal) {
+  const turn = new AbortController();
+  const abort = () => turn.abort();
+  sessionSignal.addEventListener("abort", abort, {once: true});
+  voiceInterrupt.addEventListener("click", abort);
+  voiceInterrupt.hidden = false;
+  const gain = audioContext.createGain();
+  gain.connect(audioContext.destination);
+  let next = audioContext.currentTime;
+  let reader;
+  try {
+    const response = await fetch("/study/tutor/live", {
+      method: "POST", body: data, signal: turn.signal,
+      headers: {"X-Study-Profile": selection()}
+    });
+    if (!response.ok) {
+      const error = await response.json();
+      throw Error(error.detail || "Gemini Live");
+    }
+    reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = "";
+    let question = "";
+    let complete = false;
+    while (!turn.signal.aborted) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      const lines = (pending + value).split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        const message = JSON.parse(line);
+        if (message.type === "error") throw Error(message.value);
+        if (message.type === "complete") {
+          complete = true;
+          if (message.value) state.session = message.value;
+        }
+        if (message.type === "question") {
+          question += message.value;
+          if (asksToExplainCourse(question)) {
+            turn.abort();
+            return question;
+          }
+          voiceState.textContent = t("Tu as dit : ", "You said: ") + question;
+        }
+        if (message.type === "audio" && !turn.signal.aborted) {
+          const pcm = atob(message.value);
+          const buffer = audioContext.createBuffer(1, pcm.length / 2, 24000);
+          const target = buffer.getChannelData(0);
+          for (let i = 0; i < target.length; i++) {
+            const unsigned = pcm.charCodeAt(i * 2) | (pcm.charCodeAt(i * 2 + 1) << 8);
+            target[i] = (unsigned >= 32768 ? unsigned - 65536 : unsigned) / 32768;
+          }
+          const source = audioContext.createBufferSource();
+          source.buffer = buffer;
+          source.connect(gain);
+          next = Math.max(next, audioContext.currentTime + 0.04);
+          source.start(next);
+          next += buffer.duration;
+          voiceState.textContent = t("Gemini Live répond…", "Gemini Live is replying…");
+          showVoiceNotification({engine: "gemini", voice: "Gemini Live", speaking: true});
+        }
+      }
+    }
+    if (!complete && !turn.signal.aborted) throw Error(t("Réponse Gemini Live incomplète.", "Incomplete Gemini Live response."));
+    if (complete) await loadDashboard();
+    if (!turn.signal.aborted && next > audioContext.currentTime) {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, (next - audioContext.currentTime) * 1000);
+        turn.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, {once: true});
+      });
+    }
+  } catch (error) {
+    if (!turn.signal.aborted) throw error;
+  } finally {
+    gain.disconnect();
+    if (reader) void reader.cancel().catch(() => {});
+    sessionSignal.removeEventListener("abort", abort);
+    voiceInterrupt.removeEventListener("click", abort);
+    voiceInterrupt.hidden = true;
+  }
+}
+
+function endVoiceConversation() {
+  if (!voiceSession) return;
+  voiceSession.abort();
+  voiceSession = null;
+  stopSpeaking();
+  voicePreparation.value = 0;
+  voiceEngine.disabled = false;
+  liveConsent.disabled = false;
+  liveConsent.checked = false;
+  voiceInterrupt.hidden = true;
+  voiceState.textContent = t("Conversation terminée.", "Conversation ended.");
+  voiceButton.setAttribute("aria-pressed", "false");
+  voiceLabel.textContent = t("Démarrer la conversation", "Start conversation");
+  byId("mic").disabled = false;
+}
+
+function listenForTurn(stream, analyser, signal, idleLimitMs = 12000) {
+  return new Promise(resolve => {
+    const recorder = new MediaRecorder(stream);
+    const chunks = [];
+    const samples = new Float32Array(analyser.fftSize);
+    const started = performance.now();
+    let lastSpeech = started;
+    let speechFrames = 0;
+    let heard = false;
+    const stop = () => {
+      if (recorder.state === "recording") recorder.stop();
+    };
+    const timer = setInterval(() => {
+      analyser.getFloatTimeDomainData(samples);
+      const energy = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+      const now = performance.now();
+      if (energy >= 0.012) {
+        speechFrames++;
+        if (speechFrames >= 3) heard = true;
+        lastSpeech = now;
+      } else if (!heard) {
+        speechFrames = 0;
+      }
+      if ((heard && now - lastSpeech >= 600) || now - started >= (heard ? 30000 : idleLimitMs)) stop();
+    }, 50);
+    recorder.addEventListener("dataavailable", event => { if (event.data.size) chunks.push(event.data); });
+    recorder.addEventListener("stop", () => {
+      clearInterval(timer);
+      signal.removeEventListener("abort", stop);
+      resolve(!signal.aborted && heard ? new Blob(chunks, {type: recorder.mimeType}) : null);
+    }, {once: true});
+    signal.addEventListener("abort", stop, {once: true});
+    recorder.start();
+  });
+}
+
+function showCitedPage(text, sources) {
+  if (!preview || !sources.length) return;
+  const reference = [...text.matchAll(/\[(?:page|p\.)\s*(\d+)\]/gi)]
+    .map(match => Number(match[1])).find(page => sources.includes(page));
+  const page = reference || sources[0];
+  if (page <= preview.pages && (byId("reader").hidden || Number(byId("pageNumber").value) !== page)) {
+    readerLayout(true);
+    void displayPage(page);
+  }
+}
+
+voiceButton.addEventListener("click", async () => {
+  if (voiceSession) {
+    endVoiceConversation();
+    return;
+  }
+  if (!state.doc || state.busy || recording || micPending) {
+    notice(t("Sélectionnez un support et attendez la fin de la tâche en cours.",
+      "Select a source and wait for the current task to finish."));
+    return;
+  }
+  const live = voiceEngine.value === "gemini";
+  if (live && (!state.settings.online?.gemini || !liveConsent.checked)) {
+    voiceState.textContent = !state.settings.online?.gemini
+      ? t("Configure la clé Gemini sur le serveur.", "Configure the Gemini key on the server.")
+      : t("Autorise l’envoi de l’audio avant de démarrer.", "Allow sending audio before starting.");
+    return;
+  }
+  const controller = new AbortController();
+  voiceSession = controller;
+  voiceEngine.disabled = liveConsent.disabled = true;
+  voiceButton.setAttribute("aria-pressed", "true");
+  voiceLabel.textContent = t("Terminer la conversation", "End conversation");
+  byId("mic").disabled = true;
+  voicePreparation.value = 0;
+  voiceState.textContent = t("Vérification du professeur local…", "Checking the local tutor…");
+  stopSpeaking();
+  let stream, audioContext;
+  try {
+    audioContext = new AudioContext();
+    await audioContext.resume();
+    if (!live) await api("/study/tutor/ready", {data: context(), signal: controller.signal});
+    if (controller.signal.aborted) return;
+    voicePreparation.value = 1;
+    voiceState.textContent = live ? t("Activation du microphone…", "Starting microphone…") :
+      t("Professeur vérifié. Activation du microphone…", "Tutor checked. Starting microphone…");
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+    if (controller.signal.aborted) return;
+    voicePreparation.value = 2;
+    const source = audioContext.createMediaStreamSource(stream);
+    const analyser = audioContext.createAnalyser();
+    source.connect(analyser);
+    while (!controller.signal.aborted) {
+      stream.getAudioTracks().forEach(track => { track.enabled = true; });
+      voiceState.textContent = live ? t("Je vous écoute. Gemini se connecte au premier envoi.", "Listening. Gemini connects on the first turn.") :
+        t("Professeur prêt. Je vous écoute…", "Tutor ready. Listening…");
+      const clip = await listenForTurn(stream, analyser, controller.signal);
+      if (controller.signal.aborted) break;
+      if (!clip) continue;
+      stream.getAudioTracks().forEach(track => { track.enabled = false; });
+      voiceState.textContent = t("Transcription et préparation de la réponse…", "Transcribing and preparing a reply…");
+      const data = new FormData();
+      const extension = clip.type.includes("ogg") ? "ogg" : clip.type.includes("mp4") ? "m4a" : "webm";
+      data.append("file", clip, "conversation." + extension);
+      data.append("language", byId("language").value);
+      if (!live && state.doc) data.append("document_id", state.doc);
+      if (live) {
+        data.append("document_id", state.doc);
+        data.append("page", String(selectedPage()));
+        data.append("session", state.session);
+        data.append("consent", "true");
+        voiceState.textContent = t("Connexion à Gemini Live…", "Connecting to Gemini Live…");
+        const courseRequest = await playGeminiTurn(data, audioContext, controller.signal);
+        if (courseRequest && !controller.signal.aborted) {
+          await run(() => followConversationLesson(courseRequest, controller.signal));
+        }
+        continue;
+      }
+function createVoiceStreamPlayer(language, mount, audioStatus, onClip) {
+  stopSpeaking();
+  const controller = new AbortController();
+  state.speech = controller;
+  const {engine, sendRemote, remoteVoice} = readingOptions();
+  const voice = remoteVoice !== undefined ? remoteVoice : selectedVoice(language);
+  const queue = [];
+  const allClips = [];
+  let clipIndex = 0;
+  let finished = false;
+  let wake = null;
+  let started = false;
+
+  const notify = () => { if (wake) { const fn = wake; wake = null; fn(); } };
+
+  function push(rawText) {
+    if (controller.signal.aborted) return;
+    const text = spokenText(rawText);
+    if (!text) return;
+    started = true;
+    allClips.push(text);
+    const promise = fetchSpeechBlob({
+      text, language, voice, rate: 0.9, engine, sendRemote, signal: controller.signal
+    }).then(
+      ({blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason}) =>
+        ({blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason, text}),
+      error => ({error})
+    );
+    queue.push(promise);
+    notify();
+  }
+
+  function finish() {
+    finished = true;
+    notify();
+  }
+
+  const done = (async () => {
+    try {
+      while (!controller.signal.aborted) {
+        if (!queue.length) {
+          if (finished) break;
+          await new Promise(resolve => {
+            wake = resolve;
+            controller.signal.addEventListener("abort", resolve, {once: true});
+          });
+          continue;
+        }
+        const {blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason, error, text: clipText} = await queue.shift();
+        if (error) throw error;
+        if (controller.signal.aborted) break;
+        const currentIndex = clipIndex++;
+        if (currentIndex === 0 || fallback) {
+          showVoiceNotification({
+            engine: speechEngine || engine,
+            voice: speechVoice || voice,
+            fallback,
+            fallbackReason,
+            speaking: true,
+            forceToast: currentIndex === 0 || fallback,
+          });
+        }
+        const timing = wordTimes?.length
+          ? {wordTimes, duration: wordTimes[wordTimes.length - 1]?.end || 0}
+          : await analyzeSpeechTiming(blob, clipText);
+        if (controller.signal.aborted) break;
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        audioUrl = URL.createObjectURL(blob);
+        (mount || audioHome).append(player);
+        player.src = audioUrl;
+        player.playbackRate = engine === "local" && voice === "Pocket TTS Estelle" ? 0.85 : 1;
+        player.hidden = false;
+        const keepPlaying = new Promise(resolve => {
+          player.addEventListener("ended", resolve, {once: true, signal: controller.signal});
+          controller.signal.addEventListener("abort", resolve, {once: true});
+        });
+        try {
+          if (audioStatus) audioStatus.textContent = "";
+          onClip?.(clipText, currentIndex, allClips.length, [...allClips], timing);
+          await player.play();
+          updateKaraokeProgress();
+          startKaraokeLoop();
+        } catch (error) {
+          if (!mount || error.name !== "NotAllowedError") throw error;
+          audioStatus.textContent = t("Audio prêt. Cliquez sur Lecture dans le lecteur.",
+            "Audio ready. Press Play in the player.");
+          player.addEventListener("playing", () => {
+            audioStatus.textContent = "";
+            onClip?.(clipText, currentIndex, allClips.length, [...allClips], timing);
+            updateKaraokeProgress();
+            startKaraokeLoop();
+          }, {once: true, signal: controller.signal});
+        }
+        await keepPlaying;
+      }
+      return !controller.signal.aborted && started;
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        if (audioStatus) audioStatus.textContent = error.message;
+        else notice(error.message);
+      }
+      return false;
+    } finally {
+      if (state.speech === controller) stopSpeaking();
+    }
+  })();
+
+  return {push, finish, done, hasAudio: () => started, abort: () => controller.abort()};
+}
+
+async function sendTutorStream(question, pages, signal, onStartPlayer) {
+  const sendRemote = remote();
+  const headers = {"X-Study-Profile": selection(), "Content-Type": "application/json"};
+  if (applied("model")) headers["X-Study-Model"] = applied("model");
+  if (sendRemote) {
+    headers["X-Study-Remote-Consent"] = "yes";
+    headers["X-Study-Provider"] = applied("onlineProvider") || "ollama";
+  }
+  const body = JSON.stringify({
+    ...context(), mode: "question", question, pages,
+    visual: false, illustration: false, conversational: true, stream: true,
+    web_fallback: Boolean(byId("allowWebFallback")?.checked),
+    session: state.session || null
+  });
+  const response = await fetch("/study/tutor", {method: "POST", headers, body, signal});
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw Error(typeof error.detail === "string" && byId("language").value === "fr"
+      ? error.detail : t("Cette opération a échoué.", "The operation failed.") + " (" + response.status + ")");
+  }
+  const lang = byId("language").value;
+  const transcript = byId("voiceTranscript");
+  const liveBlock = node("article", undefined, "turn");
+  const liveAnswer = node("div", "", "answer");
+  liveBlock.append(node("p", question, "learner"), liveAnswer);
+  transcript.append(liveBlock);
+  renderTurnPager("voiceTranscript", "voicePager", true);
+  liveBlock.scrollIntoView({block: "start", inline: "nearest"});
+
+  let streamSources = pages.length ? [...pages] : [];
+  const streamer = createVoiceStreamPlayer(lang, byId("voicePlayer"), voiceState, (clipText, clipIdx, totalClips, allClips, timing) => {
+    voiceState.textContent = t("Le professeur répond. Clique sur « Interrompre et parler » pour reprendre la parole.",
+      "The tutor is replying. Select Interrupt and speak to take your turn.");
+    showCitedPage(clipText, streamSources);
+    if (clipText) {
+      highlightReaderSection(clipText, streamSources[0] || selectedPage(), {
+        caption: clipText, speaking: true, clips: allClips, activeClip: clipIdx, timing
+      });
+    }
+  });
+  onStartPlayer?.(streamer);
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  let completedTurn = null;
+  let dashboardRefresh = null;
+  try {
+    while (!signal?.aborted) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      const lines = (pending + value).split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.type === "error") throw Error(event.value);
+        if (event.type === "delta") {
+          liveAnswer.textContent += event.value;
+        } else if (event.type === "sentence") {
+          if (!streamer.hasAudio()) {
+            voiceState.textContent = t("Préparation de la voix…", "Preparing the voice…");
+            voiceInterrupt.hidden = false;
+          }
+          streamer.push(event.value);
+        } else if (event.type === "complete") {
+          completedTurn = event.turn;
+          streamSources = completedTurn.sources || streamSources;
+          state.session = completedTurn.session;
+          if (!streamer.hasAudio() && completedTurn.answer) {
+            voiceInterrupt.hidden = false;
+            streamer.push(completedTurn.answer);
+          }
+          if (completedTurn.visual?.image_url) {
+            showReaderVisual(completedTurn.visual, true);
+            void presentFullscreenVisual(completedTurn.visual, {
+              isIllustration: true,
+              narration: completedTurn.answer || "",
+              language: completedTurn.language || byId("language")?.value || "fr",
+              autoExplain: false,
+            });
+          }
+          dashboardRefresh = loadDashboard();
+        }
+      }
+    }
+    streamer.finish();
+    if (dashboardRefresh) await dashboardRefresh;
+    return completedTurn;
+  } catch (error) {
+    streamer.abort();
+    throw error;
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+      let playback;
+      await run(async () => {
+        const {text} = await api("/transcribe", {data, signal: controller.signal});
+        if (text?.trim() && !controller.signal.aborted) {
+          voiceState.textContent = t("Tu as dit : ", "You said: ") + text;
+          if (asksToExplainCourse(text)) {
+            await followConversationLesson(text, controller.signal, {stream, analyser});
+            playback = Promise.resolve();
+          } else {
+            await sendTutorStream(text, preview ? [selectedPage()] : [], controller.signal, streamer => {
+              playback = streamer.done;
+            });
+          }
+        }
+      });
+      if (controller.signal.aborted) break;
+      if (!playback) {
+        voiceState.textContent = t("Je n’ai rien compris. Essaie de reformuler.", "I didn’t catch that. Try saying it again.");
+        continue;
+      }
+      await playback;
+      voiceInterrupt.hidden = true;
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) notice(error.message);
+  } finally {
+    stream?.getTracks().forEach(track => track.stop());
+    await audioContext?.close();
+    if (voiceSession === controller) endVoiceConversation();
+  }
+});
+function download(data, name) {
+  const url = URL.createObjectURL(data);
+  const link = node("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function bind(id, task, eventType = "click") {
+  byId(id).addEventListener(eventType, event => { event.preventDefault(); run(task); });
+}
+
+bind("uploadForm", async () => {
+  const file = byId("file").files[0];
+  const data = new FormData();
+  data.append("file", file);
+  data.append("language", byId("language").value);
+  const result = await api("/upload", {data});
+  byId("uploadForm").reset();
+  await loadLibrary(result.id);
+  const imported = t("Support importé", "Source imported") + " · " + result.name;
+  const messages = [imported, ...(result.warnings || [])];
+  if (/\.pdf$/i.test(file.name)) {
+    showPanel("tutor");
+    byId("level").value = "beginner";
+    notice([...messages, t("Préparation de la leçon débutant…", "Preparing the beginner lesson…")].join(" "));
+    try {
+      await sendTutor("lesson", t(
+        "Présente ce cours à une personne qui part de zéro, puis explique la première idée.",
+        "Introduce this subject to someone starting from scratch, then explain the first idea."
+      ), [], false, true);
+    } catch (error) {
+      messages.push(error.message);
+    }
+  }
+  notice(messages.join(" "));
+}, "submit");
+byId("learnUnits").addEventListener("change", () => displayPage(byId("learnUnits").value));
+function parseYouTubeUrl(rawUrl) {
+  if (!rawUrl) return null;
+  let u;
+  try {
+    u = new URL(rawUrl, window.location.href);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
+  let videoId = "";
+  let listId = u.searchParams.get("list") || "";
+  if (host === "youtu.be") {
+    videoId = u.pathname.replace(/^\/+/, "").split("/")[0];
+  } else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+    if (u.pathname === "/watch") {
+      videoId = u.searchParams.get("v") || "";
+    } else {
+      const m = u.pathname.match(/^\/(?:embed|shorts|live|v)\/([A-Za-z0-9_-]{11})/);
+      if (m) videoId = m[1];
+    }
+  } else {
+    return null;
+  }
+  if (videoId && !/^[A-Za-z0-9_-]{11}$/.test(videoId)) videoId = "";
+  if (!videoId && !listId) return null;
+  const startRaw = u.searchParams.get("t") || u.searchParams.get("start") || "";
+  const startSec = Number.parseInt(startRaw, 10) || 0;
+  const params = new URLSearchParams({autoplay: "1", rel: "0"});
+  if (startSec > 0) params.set("start", String(startSec));
+  if (listId && /^[A-Za-z0-9_-]+$/.test(listId)) params.set("list", listId);
+  const embedUrl = videoId
+    ? `https://www.youtube-nocookie.com/embed/${videoId}?${params.toString()}`
+    : `https://www.youtube-nocookie.com/embed/videoseries?${params.toString()}`;
+  const watchUrl = videoId
+    ? `https://www.youtube.com/watch?v=${videoId}${listId ? "&list=" + encodeURIComponent(listId) : ""}`
+    : u.href;
+  return {videoId, listId, embedUrl, watchUrl};
+}
+
+let activeInlineYouTube = null;
+
+function openYouTubeInApp(rawUrl, title = "") {
+  const parsed = typeof rawUrl === "object" && rawUrl?.embed_url
+    ? {embedUrl: rawUrl.embed_url, watchUrl: rawUrl.url || rawUrl.embed_url}
+    : parseYouTubeUrl(rawUrl);
+  if (!parsed) return false;
+  const dock = byId("readerYoutubeDock");
+  const iframe = byId("readerYoutubeIframe");
+  const titleEl = byId("readerYoutubeTitle");
+  const extLink = byId("readerYoutubeExtLink");
+  if (!dock || !iframe) return false;
+  readerLayout(true);
+  const src = parsed.embedUrl.includes("autoplay=")
+    ? parsed.embedUrl
+    : parsed.embedUrl + (parsed.embedUrl.includes("?") ? "&" : "?") + "autoplay=1&rel=0";
+  iframe.src = src;
+  if (titleEl) titleEl.textContent = "▶ " + (title || t("Vidéo YouTube sur Professeur IA", "YouTube video in Professeur IA"));
+  if (extLink) extLink.href = parsed.watchUrl;
+  dock.hidden = false;
+  activeInlineYouTube = {embed_url: src, url: parsed.watchUrl, title};
+  scrollReaderToTop();
+  return true;
+}
+
+function closeYouTubeInApp() {
+  const dock = byId("readerYoutubeDock");
+  const iframe = byId("readerYoutubeIframe");
+  if (iframe) iframe.src = "";
+  if (dock) dock.hidden = true;
+  activeInlineYouTube = null;
+}
+
+byId("closeReaderYoutubeBtn")?.addEventListener("click", closeYouTubeInApp);
+
+document.addEventListener("click", event => {
+  const link = event.target?.closest?.("a[href]");
+  if (!link || link.dataset.externalYoutube === "1") return;
+  const parsed = parseYouTubeUrl(link.href);
+  if (!parsed) return;
+  event.preventDefault();
+  openYouTubeInApp(link.href, link.textContent?.trim() || "");
+});
+
+bind("linkForm", async () => {
+  const rawUrl = byId("link").value.trim();
+  if (parseYouTubeUrl(rawUrl)) {
+    openYouTubeInApp(rawUrl, t("Vidéo YouTube", "YouTube video"));
+    byId("linkForm").reset();
+    notice(t("Vidéo YouTube ouverte directement dans Professeur IA.", "YouTube video opened directly in Professeur IA."));
+    return;
+  }
+  const submit = byId("linkForm").querySelector("button");
+  submit.disabled = true;
+  notice(t("Import du cours en cours…", "Importing the course…"));
+  try {
+    const result = await api("/links", {data: {url: byId("link").value.trim(),
+      authorized: byId("authorized").checked, language: byId("language").value}});
+    byId("linkForm").reset();
+    learnCatalog.stale = true;
+    await loadLibrary(result.id);
+    notice([t("Support importé.", "Source imported."), ...(result.warnings || [])].join(" "));
+  } finally {
+    submit.disabled = false;
+  }
+}, "submit");
+bind("documents", loadDocument, "change");
+bind("sessions", async () => {
+  state.session = byId("sessions").value;
+  stopSpeaking();
+  showConversation(state.data?.sessions.find(s => s.id === state.session)?.turns || []);
+}, "change");
+bind("quizHistory", async () => {
+  state.quiz = byId("quizHistory").value;
+  showQuiz(state.data?.quizzes.find(q => q.id === state.quiz));
+}, "change");
+bind("webQuestionForm", async () => {
+  const question = byId("webQuestion").value.trim();
+  if (question.length < 3) return;
+  const provider = byId("webProvider").value;
+  const consent = provider === "google" ? t(
+    "Envoyer cette question à Google ? La recherche peut être facturée selon ton forfait.",
+    "Send this question to Google? Search may be billed under your plan."
+  ) : t("Envoyer uniquement cette question à Wikipédia ?", "Send only this question to Wikipedia?");
+  if (!window.confirm(consent)) return;
+  const panel = byId("webAnswer");
+  panel.hidden = false;
+  panel.replaceChildren(node("p", t("Recherche et préparation de l’explication…", "Searching and preparing the explanation…")));
+  try {
+    const reply = await api("/study/web", {data: {question, provider, language: byId("language").value, consent: true}});
+    panel.replaceChildren(node("h3", t("Explication à partir du Web", "Explanation from the web")),
+      node("p", reply.answer, "script"));
+    for (const [heading, links] of [
+      [t("Sources", "Sources"), reply.sources],
+      [t("Suggestions Google", "Google suggestions"), reply.suggestions]
+    ]) {
+      if (!links.length) continue;
+      const list = node("ul");
+      for (const item of links) {
+        const link = node("a", item.title);
+        link.href = item.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        const row = node("li");
+        row.append(link);
+        list.append(row);
+      }
+      panel.append(node("h4", heading), list);
+    }
+  } catch (error) {
+    panel.replaceChildren(node("p", error.message));
+  }
+}, "submit");
+bind("questionForm", async () => {
+  const question = byId("question").value.trim();
+  if (question) await sendTutor("question", question);
+}, "submit");
+function requestVisual(illustration) {
+  const question = byId("question").value.trim();
+  const page = Number(byId("pageNumber").value);
+  const pages = preview && page >= 1 && page <= preview.pages ? [page] : [];
+  const prompt = illustration
+    ? t("Illustre la notion principale de la page affichée.", "Illustrate the main idea of the selected page.")
+    : t("Explique la notion principale de la page affichée.", "Explain the main idea of the selected page.");
+  const task = () => sendTutor("question", question || prompt, pages, true, false, illustration);
+  if (state.busy) {
+    queuedVisual = task;
+    notice(t("Visuel demandé. Il sera généré après la réponse en cours.",
+      "Visual requested. It will be generated after the current reply."));
+    return;
+  }
+  void run(task);
+}
+async function generateContextualAiImage({prompt = "", page = null, forceRefresh = false, autoExplain = true} = {}) {
+  const docId = requireDoc();
+  const targetPage = page || (preview ? selectedPage() : 1);
+  notice(t("🎨 Création d’une image contextuelle IA en cours…", "🎨 Creating contextual AI image…"));
+  processingBar.stage(t("🎨 Création de l’image contextuelle IA…", "🎨 Creating contextual AI image…"), 22, "image", 16);
+  const res = await api("/study/images/generate", {
+    data: {
+      document_id: docId,
+      language: byId("language")?.value || "fr",
+      level: byId("level")?.value || "beginner",
+      prompt: String(prompt || "").trim(),
+      page: targetPage,
+      pages: preview && targetPage ? [targetPage] : [],
+      style: "editorial",
+      force_refresh: Boolean(forceRefresh),
+    },
+    sendRemote: remote(),
+  });
+  if (res?.visual) {
+    notice(t("✨ Image contextuelle prête (", "✨ Contextual image ready (") + (res.image_engine || "IA") + ")");
+    await presentFullscreenVisual(res.visual, {
+      isIllustration: true,
+      narration: res.caption || buildVisualNarration(res.visual, byId("language")?.value || "fr"),
+      language: byId("language")?.value || "fr",
+      autoExplain: Boolean(autoExplain && byId("autoRead")?.checked),
+    });
+  }
+  return res;
+}
+
+byId("requestVisual").addEventListener("click", () => requestVisual(false));
+byId("requestIllustration").addEventListener("click", () => requestVisual(true));
+byId("requestAiImage")?.addEventListener("click", () => {
+  const prompt = byId("question")?.value.trim() || "";
+  const page = Number(byId("pageNumber")?.value) || 1;
+  void run(() => generateContextualAiImage({prompt, page, autoExplain: true}));
+});
+function buildCourseRoadmapSpeech(chapters, currentIndex, language = byId("language")?.value || "fr") {
+  if (!Array.isArray(chapters) || !chapters.length) return "";
+  const isEn = language === "en";
+  const total = chapters.length;
+  const maxSpoken = 18;
+  const labels = chapters.map((ch, i) => {
+    const clean = String(ch?.title || (isEn ? `Lesson ${i + 1}` : `Leçon ${i + 1}`)).replace(/\s+/g, " ").trim();
+    return isEn ? `Lesson ${i + 1}: ${clean}` : `Leçon ${i + 1} : ${clean}`;
+  });
+  let enumerated;
+  if (total <= maxSpoken) {
+    enumerated = labels.join(". ");
+  } else {
+    enumerated = labels.slice(0, maxSpoken - 1).join(". ") + (isEn
+      ? `. And so on through the final step, ${labels[total - 1]}`
+      : `. Et ainsi de suite jusqu’à la dernière étape, ${labels[total - 1]}`);
+  }
+  const activeNum = Math.min(total, Math.max(1, currentIndex + 1));
+  const activeTitle = String(chapters[activeNum - 1]?.title || (isEn ? `Lesson ${activeNum}` : `Leçon ${activeNum}`)).trim();
+  return isEn
+    ? `Welcome to this course! To complete the entire course, we will go through ${total} steps: ${enumerated}. Let’s start now with Lesson ${activeNum}: ${activeTitle}.`
+    : `Bienvenue dans ce cours ! Pour le compléter entièrement, nous allons parcourir ${total} étapes : ${enumerated}. Commençons tout de suite par la leçon ${activeNum} : ${activeTitle}.`;
+}
+
+async function loadCourseOutlineSommaire() {
+  const docId = state.doc;
+  courseOutlineChapters = [];
+  if (!docId) {
+    renderCourseRoadmap([], 0);
+    return;
+  }
+  if (preview?.units?.length) {
+    courseOutlineChapters = preview.units.map((u, idx) => ({
+      start: idx + 1,
+      end: idx + 1,
+      title: String(u?.title || t(`Unité ${idx + 1}`, `Unit ${idx + 1}`)).trim(),
+    }));
+    renderCourseRoadmap(courseOutlineChapters, Math.max(0, selectedPage() - 1));
+    return;
+  }
+  try {
+    const chapters = await api("/documents/" + docId + "/chapters");
+    if (state.doc !== docId) return;
+    courseOutlineChapters = Array.isArray(chapters) ? chapters : [];
+    const curPage = selectedPage();
+    const activeIdx = Math.max(0, courseOutlineChapters.findIndex(ch => curPage >= ch.start && curPage <= ch.end));
+    renderCourseRoadmap(courseOutlineChapters, activeIdx);
+  } catch {
+    renderCourseRoadmap([], 0);
+  }
+}
+
+function renderCourseRoadmap(chapters, activeIndex = 0) {
+  const dock = byId("readerRoadmapDock");
+  const list = byId("readerRoadmapList");
+  const prog = byId("readerRoadmapProgress");
+  if (!dock || !list) return;
+  if (!Array.isArray(chapters) || !chapters.length) {
+    dock.hidden = true;
+    list.replaceChildren();
+    return;
+  }
+  const total = chapters.length;
+  const current = Math.min(total - 1, Math.max(0, activeIndex));
+  if (prog) {
+    prog.textContent = t(`${current + 1} / ${total} étapes`, `${current + 1} / ${total} steps`);
+  }
+  list.replaceChildren(...chapters.map((ch, idx) => {
+    const li = node("li");
+    const title = String(ch?.title || t(`Leçon ${idx + 1}`, `Lesson ${idx + 1}`)).trim();
+    const isDone = Boolean(guidedLesson) && idx < current;
+    const isCurrent = idx === current;
+    const btn = node("button", undefined, "roadmap-step-btn" + (isCurrent ? " is-current" : isDone ? " is-done" : ""));
+    btn.type = "button";
+    btn.setAttribute("aria-current", isCurrent ? "step" : "false");
+    const num = node("span", isDone ? "✓" : String(idx + 1), "roadmap-step-num");
+    const pageHint = ch?.start && ch?.end && ch.end > ch.start ? ` (p. ${ch.start}–${ch.end})` : ch?.start ? ` (p. ${ch.start})` : "";
+    const lbl = node("span", t(`Leçon ${idx + 1} : `, `Lesson ${idx + 1}: `) + title + pageHint, "roadmap-step-label");
+    btn.append(num, lbl);
+    btn.addEventListener("click", () => {
+      if (state.busy) return;
+      if (guidedLesson) {
+        guidedLesson.index = idx;
+        guidedLesson.firstPage = null;
+        void run(teachChapter, t("Préparation de la leçon sélectionnée…", "Preparing selected lesson…"));
+      } else if (preview && ch?.start) {
+        void displayPage(ch.start);
+      }
+    });
+    li.append(btn);
+    return li;
+  }));
+  dock.hidden = false;
+  list.querySelector(".is-current")?.scrollIntoView({block: "nearest", inline: "nearest"});
+}
+
+byId("toggleRoadmapListBtn")?.addEventListener("click", () => {
+  const dock = byId("readerRoadmapDock");
+  const btn = byId("toggleRoadmapListBtn");
+  if (!dock || !btn) return;
+  const compact = dock.classList.toggle("is-compact");
+  btn.setAttribute("aria-expanded", String(!compact));
+  btn.textContent = compact ? t("Afficher les étapes", "Show steps") : t("Réduire", "Compact");
+});
+byId("closeRoadmapDockBtn")?.addEventListener("click", () => {
+  const dock = byId("readerRoadmapDock");
+  if (dock) dock.hidden = true;
+});
+
+async function teachChapter() {
+  const guide = guidedLesson;
+  const current = guide.chapters[guide.index];
+  if (!current) {
+    renderCourseRoadmap(guide.chapters, guide.chapters.length);
+    showPanel("tutor");
+    notice(t("Leçon terminée. Les quiz sont dans l’historique.", "Lesson complete. Your quizzes are in the history."));
+    return;
+  }
+  renderCourseRoadmap(guide.chapters, guide.index);
+  const roadmapIntro = !guide.roadmapAnnounced && guide.chapters.length > 0
+    ? buildCourseRoadmapSpeech(guide.chapters, guide.index, byId("language")?.value || "fr")
+    : "";
+  if (roadmapIntro) guide.roadmapAnnounced = true;
+  const chapter = {...current, start: guide.firstPage ?? current.start};
+  const title = chapter.title || t("Section " + (guide.index + 1), "Section " + (guide.index + 1));
+  guide.quiz = "";
+  processingBar.stage(
+    t(`🧠 Traitement de la leçon ${guide.index + 1} / ${guide.chapters.length} : ${title}…`, `🧠 Processing lesson ${guide.index + 1} / ${guide.chapters.length}: ${title}…`),
+    22, "lesson", 12
+  );
+  window.enterCourseFocusMode?.();
+  showReaderVisual(null);
+  showReaderQuiz(null);
+  closeFullscreenVisual({stopAudio: false});
+  clearReaderHighlight();
+  showPanel("tutor");
+  if (preview) await displayPage(chapter.start);
+  scrollReaderToTop();
+  let audio;
+  const lessonReply = await sendTutor("lesson", t(
+    "Explique uniquement ce chapitre en mots simples, avec un exemple concret : ",
+    "Explain only this chapter in plain language, with a concrete example: "
+  ) + title, [], false, false, false, undefined, false,
+  reply => {
+    const fullSpoken = roadmapIntro ? `${roadmapIntro}\n\n${reply.answer}` : reply.answer;
+    audio = playTutorReply({text: fullSpoken, language: reply.language});
+  }, chapter, true);
+  const completedText = await audio;
+  if (guide !== guidedLesson) return;
+  if (completedText && lessonReply?.visual) {
+    await presentFullscreenVisual(lessonReply.visual, {
+      isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
+      language: lessonReply.language || byId("language").value,
+      autoExplain: true,
+    });
+    if (guide !== guidedLesson) return;
+  } else if (lessonReply?.visual) {
+    showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration));
+  }
+  notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
+  processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
+  try {
+    const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter}, sendRemote: remote()});
+    state.quiz = guide.quiz = result.id;
+    await loadDashboard();
+    showPanel("quiz");
+    if (!byId("readerQuizDock")?.hidden) {
+      byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "nearest"});
+    }
+    notice(t("Mini-quiz · ", "Mini quiz · ") + title);
+  } catch (error) {
+    notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
+  }
+}
+
+function lessonStart(chapters, page) {
+  if (page <= 1) {
+    const intro = chapters.findIndex(chapter => /^(?:[0-9]+[. ):-]+)?(?:introduction|avant-propos)\b/i.test(chapter.title));
+    return {index: Math.max(0, intro), firstPage: null};
+  }
+  const index = chapters.findIndex(chapter => chapter.end >= page);
+  if (index < 0) return {index: chapters.length, firstPage: null};
+  return {index, firstPage: Math.max(page, chapters[index].start)};
+}
+
+async function startLesson() {
+  lessonStarting = true;
+  try {
+    const chapters = await api("/documents/" + requireDoc() + "/chapters");
+    const page = preview ? Number(byId("pageNumber").value) : 1;
+    guidedLesson = {chapters, ...lessonStart(chapters, page), quiz: "", roadmapAnnounced: false};
+    await teachChapter();
+  } finally {
+    lessonStarting = false;
+  }
+}
+
+byId("lesson").addEventListener("click", () => {
+  if (lessonStarting) return;
+  if (!state.busy) {
+    void run(startLesson);
+    return;
+  }
+  queuedLesson = startLesson;
+  notice(t("La leçon démarrera dès que le traitement en cours sera terminé.",
+    "The lesson will start as soon as the current task finishes."));
+});
+
+async function continueFromCenterScreen() {
+  window.enterCourseFocusMode?.();
+  if (guidedLesson) {
+    await nextChapter();
+    return;
+  }
+  if (preview && selectedPage() < preview.pages) {
+    const nextPage = selectedPage() + 1;
+    showReaderVisual(null);
+    closeFullscreenVisual({stopAudio: false});
+    clearReaderHighlight();
+    await displayPage(nextPage);
+    scrollReaderToTop();
+    let audio;
+    const lessonReply = await sendTutor(
+      "lesson",
+      t("Explique clairement cette partie du cours en mots simples avec un exemple concret.", "Explain this section of the course clearly with a concrete example."),
+      [nextPage], false, false, false, undefined, false,
+      reply => { audio = playTutorReply({text: reply.answer, language: reply.language}); }, undefined, true
+    );
+    const completedText = await audio;
+    if (completedText && lessonReply?.visual) {
+      await presentFullscreenVisual(lessonReply.visual, {
+        isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
+        language: lessonReply.language || byId("language").value,
+        autoExplain: true,
+      });
+    } else if (lessonReply?.visual) {
+      showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration));
+    }
+    return;
+  }
+  await nextChapter();
+}
+
+async function nextChapter() {
+  if (!guidedLesson) {
+    await sendTutor("next", t("Passons à la prochaine étape.", "Let's move to the next step."));
+    return;
+  }
+  const quiz = state.data?.quizzes.find(item => item.id === guidedLesson.quiz);
+  if (quiz && !quiz.result) {
+    state.quiz = quiz.id;
+    showQuiz(quiz);
+    showPanel("quiz");
+    return;
+  }
+  guidedLesson.index++;
+  guidedLesson.firstPage = null;
+  await teachChapter();
+}
+bind("next", nextChapter);
+bind("continueLesson", nextChapter);
+bind("generateSummary", () => generateStudyAid("summary"));
+bind("generateMindmap", () => generateStudyAid("mindmap"));
+bind("summary", () => sendTutor("summary", t("Fais une fiche de synthèse.", "Create a study summary.")));
+bind("createQuiz", () => newQuiz(false));
+bind("createChapterQuiz", () => newChapterQuiz(Number(byId("quizChapter").value)));
+bind("nextChapterQuiz", async () => {
+  const index = chapterQuizIds.get(state.quiz);
+  if (index !== undefined) await newChapterQuiz(index + 1);
+});
+bind("createExam", () => newQuiz(true));
+bind("quizForm", async () => {
+  const answers = [...new FormData(byId("quizForm")).values()].map(Number);
+  await api("/study/" + requireDoc() + "/quizzes/" + state.quiz + "/submit", {data: {answers}});
+  await loadDashboard();
+}, "submit");
+bind("createCards", async () => {
+  await api("/study/cards", {data: {...context(), count: 4}, sendRemote: remote()});
+  await loadDashboard();
+});
+for (const [id, format] of [["createPodcast", "podcast"], ["createAudioLesson", "lesson"]]) {
+  bind(id, async () => {
+    const checked = [...(byId("podcastChapterList")?.querySelectorAll("input:checked") || [])]
+      .map(input => quizChapters[Number(input.value)])
+      .filter(Boolean);
+    const chapters = checked.map(ch => ({start: ch.start, end: ch.end}));
+    const chapter_titles = checked.map(ch => ch.title || (t("Pages ", "Pages ") + ch.start + "–" + ch.end));
+    await api("/study/podcasts", {
+      data: {...context(), format, duration: state.podcastDuration, chapters, chapter_titles},
+      sendRemote: remote(),
+    });
+    await loadDashboard();
+  });
+}
+byId("mic").addEventListener("click", () => dictate(byId("mic"), async text => {
+  byId("question").value = text;
+  if (byId("autoRead").checked) await sendTutor("question", text);
+}));
+byId("repeat").addEventListener("click", () => playTutorReply(state.lastSpeech));
+byId("stopSpeak").addEventListener("click", stopSpeaking);
+byId("stopPodcast").addEventListener("click", stopSpeaking);
+document.querySelectorAll("[data-panel]").forEach(item => item.addEventListener("click", () => {
+  if (item.dataset.panel === "msLearn" && learnCatalog.platform === "google") {
+    setLearnPlatform("microsoft", {reload: false});
+    learnCatalog.stale = true;
+  }
+  showPanel(item.dataset.panel);
+}));
+bind("indexDocument", async () => {
+  const result = await api("/study/" + requireDoc() + "/index", {data: {}});
+  notice(t("Passages indexés", "Passages indexed") + " · " + result.chunks);
+});
+bind("deleteDocument", async () => {
+  if (!confirm(t("Supprimer ce support et ses activités ?", "Delete this source and its activities?"))) return;
+  await api("/documents/" + requireDoc(), {method: "DELETE"});
+  learnCatalog.stale = true;
+  await loadLibrary("");
+});
+bind("exportData", async () => {
+  const data = await api("/export");
+  download(new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}), "professeur-ia.json");
+});
+bind("newProfile", async () => {
+  const name = prompt(t("Nom du profil", "Profile name"))?.trim().slice(0, 50);
+  if (!name) return;
+  const key = freshProfile();
+  profiles.push({key, name});
+  localStorage.setItem("studyProfiles", JSON.stringify(profiles));
+  optionList(byId("profile"), profiles.map(p => [p.key, p.name]), key);
+  await changeProfile();
+});
+async function changeProfile() {
+  byId("remote").checked = false;
+  localStorage.setItem("studyActive", selection());
+  refreshSettings();
+  syncConfiguredVoicePill({notify: false});
+  await loadLibrary("");
+  learnCatalog.stale = true;
+  if (!byId("msLearn").hidden) void loadLearnCatalog({page: 1});
+}
+bind("profile", changeProfile, "change");
+bind("language", async () => {
+  localStorage.setItem("studyLanguage", byId("language").value);
+  refreshLanguage();
+  const {documents} = await api("/documents");
+  optionList(byId("documents"), [["", t("Choisir un support", "Select a source")],
+    ...documents.map(doc => [doc.id, doc.name])], state.doc);
+  if (!state.doc) byId("sourceMeta").textContent = t("Importez un support pour commencer.", "Import a source to get started.");
+  await loadDashboard();
+  learnCatalog.stale = true;
+  learnCatalog.filtersLocale = "";
+  if (!byId("msLearn").hidden) void loadLearnCatalog({page: 1});
+}, "change");
+
+const learnCatalog = {
+  loaded: false,
+  stale: false,
+  platform: "microsoft",
+  language: "",
+  filtersLocale: "",
+  page: 1,
+  pathUid: "",
+  request: null,
+  timer: null,
+};
+
+function ensureOpenLevelOptions() {
+  const select = byId("msLearnLevel");
+  if (!select || select.options.length > 1) return;
+  optionList(select, [
+    ["", t("Tous les niveaux", "All levels")],
+    ["Débutant", t("Débutant", "Beginner")],
+    ["Intermédiaire", t("Intermédiaire", "Intermediate")],
+    ["Avancé", t("Avancé", "Advanced")],
+  ], select.value);
+}
+
+function setLearnPlatform(platform, {reload = true} = {}) {
+  const valid = ["microsoft", "google", "open", "all-open"].includes(platform) ? platform : "microsoft";
+  const changed = learnCatalog.platform !== valid;
+  learnCatalog.platform = valid;
+  learnCatalog.pathUid = "";
+  const isMs = valid === "microsoft";
+
+  document.querySelectorAll("#learnPlatformTabs [data-learn-platform]").forEach(btn => {
+    const active = btn.dataset.learnPlatform === valid;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+
+  const titleEl = byId("msLearnTitle");
+  if (titleEl) {
+    if (valid === "microsoft") titleEl.textContent = t("Formation Microsoft Learn (100 % gratuit)", "Microsoft Learn Training (Free)");
+    else if (valid === "google") titleEl.textContent = t("Formation Google (100 % gratuit)", "Google Training (100% Free)");
+    else if (valid === "open") titleEl.textContent = t("Formations Open Source · Python, MDN, Kubernetes & Git", "Open Source Courses · Python, MDN, Kubernetes & Git");
+    else titleEl.textContent = t("Formations Google & Open Source (100 % gratuit)", "Google & Open Source Courses (100% Free)");
+  }
+
+  if (byId("msLearnRefresh")) byId("msLearnRefresh").hidden = !isMs;
+  if (byId("msLearnProductWrap")) byId("msLearnProductWrap").hidden = !isMs;
+  if (byId("msLearnRoleWrap")) byId("msLearnRoleWrap").hidden = !isMs;
+  if (byId("msLearnChips")) byId("msLearnChips").hidden = !isMs;
+  if (byId("openLearnChips")) byId("openLearnChips").hidden = isMs;
+  if (!isMs) ensureOpenLevelOptions();
+
+  if (changed) {
+    byId("msLearnQuery").value = "";
+    byId("msLearnKind").value = "all";
+    byId("msLearnLevel").value = "";
+    if (isMs) {
+      byId("msLearnProduct").value = "";
+      byId("msLearnRole").value = "";
+    }
+    document.querySelectorAll("#msLearnChips .ms-chip").forEach((c, i) => c.classList.toggle("is-active", i === 0));
+    document.querySelectorAll("#openLearnChips .ms-chip").forEach((c, i) => c.classList.toggle("is-active", i === 0));
+  }
+  const navGoogle = byId("navGoogleLearn");
+  if (navGoogle && !byId("msLearn").hidden) {
+    navGoogle.setAttribute("aria-pressed", String(valid === "google"));
+    document.querySelector('[data-panel="msLearn"]')?.setAttribute("aria-pressed", String(valid !== "google"));
+  }
+  if (reload) void loadLearnCatalog({page: 1});
+  renderExternalProfileBox();
+}
+
+const externalProfiles = {loaded: false, microsoft: null, google: null};
+
+function isCourseCompletedExternally(item) {
+  if (!item) return false;
+  const uid = String(item.uid || "").trim().toLowerCase();
+  const title = String(item.title || "").trim().toLowerCase();
+  const ms = externalProfiles.microsoft;
+  const gg = externalProfiles.google;
+  if (ms?.connected) {
+    if (uid && (ms.completed_uids || []).includes(uid)) return "Microsoft Learn";
+    if (title && (ms.completed_titles || []).some(t => t === title || (t.length >= 12 && (title.includes(t) || t.includes(title))))) {
+      return "Microsoft Learn";
+    }
+  }
+  if (gg?.connected && title) {
+    if ((gg.completed_titles || []).some(t => t === title || (t.length >= 12 && (title.includes(t) || t.includes(title))))) {
+      return gg.source || "Google";
+    }
+  }
+  return false;
+}
+
+function renderExternalProfileBox() {
+  const box = byId("learnProfileSyncBox");
+  if (!box) return;
+  const isMs = learnCatalog.platform === "microsoft";
+  const isGoogle = learnCatalog.platform === "google" || learnCatalog.platform === "all-open";
+  box.hidden = !isMs && !isGoogle;
+  if (box.hidden) return;
+
+  const msForm = byId("msProfileSyncForm");
+  const ggForm = byId("googleProfileSyncForm");
+  if (msForm) msForm.hidden = !isMs;
+  if (ggForm) ggForm.hidden = isMs;
+
+  const active = isMs ? externalProfiles.microsoft : externalProfiles.google;
+  const sumTxt = byId("learnProfileSyncSummaryText");
+  const pill = byId("learnProfileSyncPill");
+  const result = byId("learnProfileBadgesResult");
+  if (sumTxt) {
+    sumTxt.textContent = isMs
+      ? t("🏅 Mon profil & Mes badges Microsoft Learn", "🏅 My Microsoft Learn Profile & Badges")
+      : t("🏅 Mon profil & Mes badges Google", "🏅 My Google Profile & Badges");
+  }
+  if (pill) {
+    if (active?.connected) {
+      const countTxt = `${active.badge_count || 0} ${t("badges", "badges")}`
+        + (active.certification_count ? ` · ${active.certification_count} ${t("certif.", "certs")}` : "");
+      pill.textContent = `✓ ${active.display_name || t("Connecté", "Connected")} (${countTxt})`;
+      pill.classList.add("is-connected");
+    } else {
+      pill.textContent = t("Non connecté", "Not connected");
+      pill.classList.remove("is-connected");
+    }
+  }
+
+  if (isMs) {
+    if (byId("msProfileUrl") && !byId("msProfileUrl").value && active?.profile_url) byId("msProfileUrl").value = active.profile_url;
+    if (byId("msTranscriptUrl") && !byId("msTranscriptUrl").value && active?.transcript_url) byId("msTranscriptUrl").value = active.transcript_url;
+    if (byId("msProfileRefreshBtn")) byId("msProfileRefreshBtn").hidden = !active?.connected;
+    if (byId("msProfileDisconnectBtn")) byId("msProfileDisconnectBtn").hidden = !active?.connected;
+  } else {
+    if (byId("googleProfileUrl") && !byId("googleProfileUrl").value && active?.profile_url) byId("googleProfileUrl").value = active.profile_url;
+    if (byId("googleProfileRefreshBtn")) byId("googleProfileRefreshBtn").hidden = !active?.connected;
+    if (byId("googleProfileDisconnectBtn")) byId("googleProfileDisconnectBtn").hidden = !active?.connected;
+  }
+
+  if (!result) return;
+  if (!active?.connected) {
+    result.hidden = true;
+    result.replaceChildren();
+    return;
+  }
+
+  const metrics = node("div", undefined, "profile-metrics-row");
+  if (active.level) metrics.append(node("span", `${t("Niveau", "Level")} ${active.level}`, "profile-metric-pill"));
+  if (active.xp) metrics.append(node("span", `${Number(active.xp).toLocaleString()} XP`, "profile-metric-pill"));
+  metrics.append(node("span", `🏅 ${active.badge_count || 0} ${t("badges", "badges")}`, "profile-metric-pill"));
+  if (active.certification_count) {
+    metrics.append(node("span", `🎓 ${active.certification_count} ${t("certifications", "certifications")}`, "profile-metric-pill"));
+  }
+  if (active.synced_at) {
+    metrics.append(node("span", `${t("Synchro", "Synced")} · ${active.synced_at.slice(0, 16).replace("T", " ")} UTC`, "profile-metric-pill"));
+  }
+
+  const frag = document.createDocumentFragment();
+  frag.append(metrics);
+
+  if (active.certifications?.length) {
+    const certGrid = node("div", undefined, "profile-badges-grid");
+    active.certifications.forEach(c => {
+      const a = node("a", `🎓 ${c.title}` + (c.earned_at ? ` (${c.earned_at})` : "") + " ↗", "profile-badge-chip profile-cert-chip");
+      a.href = c.url || active.profile_url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      certGrid.append(a);
+    });
+    frag.append(certGrid);
+  }
+  if (active.badges?.length) {
+    const bGrid = node("div", undefined, "profile-badges-grid");
+    active.badges.slice(0, 40).forEach(b => {
+      const a = node("a", `🏅 ${b.title}` + (b.earned_at ? ` · ${b.earned_at}` : ""), "profile-badge-chip");
+      a.href = b.url || active.profile_url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      bGrid.append(a);
+    });
+    frag.append(bGrid);
+  } else if (!active.certifications?.length) {
+    frag.append(node("p", t("Profil connecté. Aucun badge public trouvé pour le moment (vérifiez que vos badges sont publics).", "Profile connected. No public badges found yet."), "profile-sync-note"));
+  }
+
+  result.replaceChildren(frag);
+  result.hidden = false;
+}
+
+async function loadExternalProfiles() {
+  try {
+    const data = await api("/profiles/badges");
+    externalProfiles.microsoft = data?.microsoft || null;
+    externalProfiles.google = data?.google || null;
+    externalProfiles.loaded = true;
+    renderExternalProfileBox();
+  } catch {
+    renderExternalProfileBox();
+  }
+}
+
+byId("msProfileSyncForm")?.addEventListener("submit", event => {
+  event.preventDefault();
+  const profile_url = byId("msProfileUrl")?.value.trim() || "";
+  const transcript_url = byId("msTranscriptUrl")?.value.trim() || "";
+  const statusEl = byId("learnProfileSyncStatus");
+  if (!profile_url && !transcript_url) {
+    if (statusEl) statusEl.textContent = t("Saisissez votre profil public ou lien de relevé Microsoft Learn.", "Enter your Microsoft Learn public profile or transcript link.");
+    return;
+  }
+  void run(async () => {
+    if (statusEl) statusEl.textContent = t("Synchronisation du profil Microsoft Learn…", "Syncing Microsoft Learn profile…");
+    const res = await api("/profiles/microsoft/sync", {
+      data: {profile_url, transcript_url, language: byId("language")?.value || "fr"},
+    });
+    externalProfiles.microsoft = res.microsoft || null;
+    renderExternalProfileBox();
+    if (statusEl) statusEl.textContent = t("✓ Profil Microsoft Learn synchronisé !", "✓ Microsoft Learn profile synced!");
+    if (learnCatalog.loaded) void loadLearnCatalog({page: learnCatalog.page});
+  }, t("🏅 Synchronisation Microsoft Learn…", "🏅 Syncing Microsoft Learn…"));
+});
+
+byId("msProfileRefreshBtn")?.addEventListener("click", () => {
+  byId("msProfileSyncForm")?.requestSubmit();
+});
+byId("msProfileDisconnectBtn")?.addEventListener("click", () => {
+  void run(async () => {
+    await api("/profiles/microsoft", {method: "DELETE"});
+    externalProfiles.microsoft = null;
+    if (byId("msProfileUrl")) byId("msProfileUrl").value = "";
+    if (byId("msTranscriptUrl")) byId("msTranscriptUrl").value = "";
+    if (byId("learnProfileSyncStatus")) byId("learnProfileSyncStatus").textContent = t("Profil Microsoft Learn déconnecté.", "Microsoft Learn profile disconnected.");
+    renderExternalProfileBox();
+    if (learnCatalog.loaded) void loadLearnCatalog({page: learnCatalog.page});
+  });
+});
+
+byId("googleProfileSyncForm")?.addEventListener("submit", event => {
+  event.preventDefault();
+  const profile_url = byId("googleProfileUrl")?.value.trim() || "";
+  const statusEl = byId("learnProfileSyncStatus");
+  if (!profile_url) {
+    if (statusEl) statusEl.textContent = t("Collez votre URL de profil public Google Skills Boost, g.dev ou Credly.", "Paste your Google Skills Boost, g.dev or Credly public profile URL.");
+    return;
+  }
+  void run(async () => {
+    if (statusEl) statusEl.textContent = t("Synchronisation des badges Google…", "Syncing Google badges…");
+    const res = await api("/profiles/google/sync", {data: {profile_url}});
+    externalProfiles.google = res.google || null;
+    renderExternalProfileBox();
+    if (statusEl) statusEl.textContent = t("✓ Badges Google synchronisés !", "✓ Google badges synced!");
+    if (learnCatalog.loaded) void loadLearnCatalog({page: learnCatalog.page});
+  }, t("🏅 Synchronisation du profil Google…", "🏅 Syncing Google profile…"));
+});
+
+byId("googleProfileRefreshBtn")?.addEventListener("click", () => {
+  byId("googleProfileSyncForm")?.requestSubmit();
+});
+byId("googleProfileDisconnectBtn")?.addEventListener("click", () => {
+  void run(async () => {
+    await api("/profiles/google", {method: "DELETE"});
+    externalProfiles.google = null;
+    if (byId("googleProfileUrl")) byId("googleProfileUrl").value = "";
+    if (byId("learnProfileSyncStatus")) byId("learnProfileSyncStatus").textContent = t("Profil Google déconnecté.", "Google profile disconnected.");
+    renderExternalProfileBox();
+    if (learnCatalog.loaded) void loadLearnCatalog({page: learnCatalog.page});
+  });
+});
+
+let pendingCourseChoice = null;
+
+function stopCourseVideoPlayer() {
+  const iframe = byId("courseVideoIframe");
+  const wrap = byId("courseVideoPlayerWrap");
+  if (iframe) iframe.src = "about:blank";
+  if (wrap) wrap.hidden = true;
+}
+
+function playCourseVideo(video) {
+  if (!video) return;
+  stopCourseVideoPlayer();
+  byId("courseModeDialog")?.close();
+  if (openYouTubeInApp(video, video.title || "")) {
+    const switchBtn = byId("readerYoutubeSwitchAiBtn");
+    if (switchBtn) switchBtn.hidden = !pendingCourseChoice?.item;
+    notice(t("Lecture YouTube intégrée dans Professeur IA : ", "Playing YouTube inside Professeur IA: ") + (video.title || ""));
+    return;
+  }
+  const wrap = byId("courseVideoPlayerWrap");
+  const iframe = byId("courseVideoIframe");
+  const ext = byId("courseVideoExtLink");
+  if (iframe) iframe.src = video.embed_url;
+  if (ext) ext.href = video.url;
+  if (wrap) wrap.hidden = false;
+  document.querySelectorAll("#courseVideoList .course-video-item").forEach(btn => {
+    btn.classList.toggle("is-selected", btn.dataset.videoId === video.id);
+  });
+}
+
+function openCourseModeDialog(item, videos, trigger) {
+  const dialog = byId("courseModeDialog");
+  if (!dialog) return void importLearnCourse(item, trigger);
+  pendingCourseChoice = {item, videos, trigger};
+  stopCourseVideoPlayer();
+  byId("courseModeQuestion").textContent = t(
+    "Des cours vidéo YouTube existent pour « " + item.title + " ». Souhaitez-vous regarder la vidéo ou suivre le cours interactif avec Professeur IA ?",
+    "YouTube video courses are available for \"" + item.title + "\". Would you like to watch the video or follow the interactive course with Professeur IA?"
+  );
+  const aiBtn = byId("chooseCourseAiBtn");
+  if (aiBtn) {
+    aiBtn.textContent = item.imported_id
+      ? t("🤖 Ouvrir le cours dans Professeur IA", "🤖 Open course in Professeur IA")
+      : t("🤖 Suivre le cours avec l’IA", "🤖 Follow course with AI");
+  }
+  const list = byId("courseVideoList");
+  list.replaceChildren(...videos.map((v, idx) => {
+    const btn = node("button", undefined, "course-video-item" + (idx === 0 ? " is-selected" : ""));
+    btn.type = "button";
+    btn.dataset.videoId = v.id;
+    const thumb = node("div", undefined, "course-video-thumb");
+    const img = document.createElement("img");
+    img.src = v.thumbnail;
+    img.alt = v.title;
+    img.loading = "lazy";
+    thumb.append(img);
+    if (v.duration) thumb.append(node("span", v.duration, "course-video-dur"));
+    btn.append(thumb, node("strong", v.title), node("small", v.channel || "YouTube"));
+    btn.addEventListener("click", () => playCourseVideo(v));
+    return btn;
+  }));
+  if (!dialog.open) dialog.showModal();
+}
+
+async function handleCourseAction(item, trigger, {forceDialog = false} = {}) {
+  const previous = trigger?.textContent;
+  if (trigger) {
+    trigger.disabled = true;
+    trigger.textContent = t("Vérification vidéo…", "Checking video…");
+  }
+  let videos = [];
+  try {
+    const providerParam = item.provider || (learnCatalog.platform === "microsoft" ? "microsoft" : learnCatalog.platform);
+    const params = new URLSearchParams({
+      q: item.title,
+      provider: providerParam,
+      language: byId("language").value,
+    });
+    const res = await api("/learn/videos?" + params.toString());
+    videos = res.videos || [];
+  } catch {
+    videos = [];
+  } finally {
+    if (trigger) {
+      trigger.disabled = false;
+      trigger.textContent = previous;
+    }
+  }
+  if (videos.length || forceDialog) {
+    if (videos.length) {
+      openCourseModeDialog(item, videos, trigger);
+      return;
+    }
+    notice(t("Aucune vidéo YouTube trouvée pour ce cours — ouverture directe avec Professeur IA.", "No YouTube video found — opening directly with Professeur IA."));
+  }
+  if (item.imported_id) {
+    await openImportedLearnCourse(item.imported_id, item.title);
+  } else {
+    await importLearnCourse(item, trigger);
+  }
+}
+
+function formatLearnDuration(minutes) {
+  const total = Math.max(0, Math.round(Number(minutes) || 0));
+  if (!total) return "";
+  if (total < 60) return total + " min";
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  return rest ? hours + " h " + String(rest).padStart(2, "0") : hours + " h";
+}
+
+function populateLearnFilters(filters, locale) {
+  if (!filters || learnCatalog.filtersLocale === locale) return;
+  learnCatalog.filtersLocale = locale;
+  const fill = (id, allLabel, rows) => {
+    const select = byId(id);
+    const current = select.value;
+    optionList(select, [["", allLabel], ...rows.map(r => [r.id, r.name + " (" + r.count + ")"])], current);
+  };
+  fill("msLearnProduct", t("Tous les produits", "All products"), filters.products || []);
+  fill("msLearnLevel", t("Tous les niveaux", "All levels"), filters.levels || []);
+  fill("msLearnRole", t("Tous les rôles", "All roles"), filters.roles || []);
+}
+
+async function openImportedLearnCourse(docId, title) {
+  await run(async () => {
+    byId("documents").value = docId;
+    await loadDocument();
+    readerLayout(true);
+    showPanel("tutor");
+    notice(t("Formation ouverte · ", "Training opened · ") + title);
+  });
+}
+
+async function importLearnCourse(item, trigger) {
+  await run(async () => {
+    const previous = trigger?.textContent;
+    if (trigger) {
+      trigger.disabled = true;
+      trigger.textContent = t("Importation…", "Importing…");
+    }
+    const providerLabel = item.provider_name || "Microsoft Learn";
+    notice(t("Import de la formation " + providerLabel + " en cours : ", "Importing " + providerLabel + " course: ") + item.title);
+    try {
+      const result = await api("/links", {
+        data: {url: item.url, authorized: true, language: byId("language").value}
+      });
+      learnCatalog.stale = true;
+      await loadLibrary(result.id);
+      readerLayout(true);
+      showPanel("tutor");
+      const summary = t(
+        "Formation importée · " + result.name + " (" + result.pages + " unités).",
+        "Course imported · " + result.name + " (" + result.pages + " units)."
+      );
+      notice([summary, ...(result.warnings || [])].join(" "));
+    } finally {
+      if (trigger) {
+        trigger.disabled = false;
+        trigger.textContent = previous;
+      }
+    }
+  });
+}
+
+function renderLearnCatalog(payload) {
+  const status = byId("msLearnStatus");
+  const meta = byId("msLearnMeta");
+  const grid = byId("msLearnGrid");
+  const pager = byId("msLearnPager");
+  const banner = byId("msLearnPathBanner");
+
+  if (payload.filters) populateLearnFilters(payload.filters, payload.locale);
+  if (learnCatalog.platform === "microsoft") {
+    meta.textContent = t(
+      payload.catalog_total.toLocaleString("fr-FR") + " formations gratuites en français ("
+        + payload.paths_total.toLocaleString("fr-FR") + " parcours · "
+        + payload.modules_total.toLocaleString("fr-FR") + " modules)"
+        + (payload.stale ? " · mode cache hors ligne" : ""),
+      payload.catalog_total.toLocaleString("en-US") + " free courses ("
+        + payload.paths_total.toLocaleString("en-US") + " learning paths · "
+        + payload.modules_total.toLocaleString("en-US") + " modules)"
+        + (payload.stale ? " · offline cache" : "")
+    );
+  } else {
+    const scopeCount = learnCatalog.platform === "google"
+      ? (payload.google_total || payload.total)
+      : learnCatalog.platform === "open"
+        ? (payload.open_total || payload.total)
+        : payload.catalog_total;
+    const scopeName = learnCatalog.platform === "google"
+      ? t("formations officielles Google gratuites (IA, Machine Learning, Web.dev, Rédaction tech)", "official free Google courses (AI, ML, Web.dev, Tech Writing)")
+      : learnCatalog.platform === "open"
+        ? t("formations open-source gratuites en français (Python, MDN Web, Kubernetes, Pro Git)", "free open-source courses (Python, MDN Web, Kubernetes, Pro Git)")
+        : t("formations gratuites Google & Open Source vérifiées — import multi-chapitres en 1 clic", "verified free Google & Open Source courses — 1-click multi-chapter import");
+    meta.textContent = scopeCount.toLocaleString(byId("language").value === "en" ? "en-US" : "fr-FR") + " " + scopeName;
+  }
+
+  if (payload.selected_path) {
+    banner.hidden = false;
+    const back = button(t("◀ Retour au catalogue", "◀ Back to catalog"), () => {
+      learnCatalog.pathUid = "";
+      void loadLearnCatalog({page: 1});
+    });
+    const importPath = button(t("Importer tout le parcours", "Import full path"), () => {
+      void importLearnCourse(payload.selected_path, importPath);
+    });
+    importPath.classList.add("primary");
+    const info = node("div");
+    info.append(
+      node("strong", t("Modules du parcours : ", "Modules in path: ") + payload.selected_path.title)
+    );
+    const controls = node("div", undefined, "actions");
+    controls.append(back, importPath);
+    banner.replaceChildren(info, controls);
+  } else {
+    banner.hidden = true;
+    banner.replaceChildren();
+  }
+
+  status.textContent = payload.total
+    ? t(
+        payload.total.toLocaleString("fr-FR") + " formation(s) trouvée(s) · Page " + payload.page + " / " + payload.pages,
+        payload.total.toLocaleString("en-US") + " course(s) found · Page " + payload.page + " / " + payload.pages
+      )
+    : t("Aucune formation ne correspond à cette recherche. Essaie un autre mot-clé ou réinitialise les filtres.",
+        "No courses match your search. Try another keyword or clear filters.");
+
+  if (!payload.items.length) {
+    grid.replaceChildren();
+    pager.hidden = true;
+    return;
+  }
+
+  grid.replaceChildren(...payload.items.map(item => {
+    const card = node("article", undefined, "ms-card" + (item.imported_id ? " is-imported" : ""));
+    const badges = node("div", undefined, "ms-card-badges");
+    if (item.provider_name) {
+      badges.append(node("span", item.provider_name, "ms-badge ms-badge-provider"));
+    }
+    const extDone = isCourseCompletedExternally(item);
+    if (extDone) {
+      badges.append(node("span", "✓ " + t("Badge obtenu", "Badge earned"), "ms-badge ms-badge-completed"));
+    }
+    badges.append(
+      node("span",
+        item.kind === "course" ? t("Cours certif.", "Cert. course")
+          : item.kind === "path" ? t("Parcours", "Learning path") : "Module",
+        "ms-badge " + (item.kind === "course" ? "ms-badge-course" : item.kind === "path" ? "ms-badge-path" : "ms-badge-module")),
+      node("span", t("Gratuit", "Free"), "ms-badge ms-badge-free")
+    );
+    if (item.levels?.[0]) badges.append(node("span", item.levels[0], "ms-badge"));
+    const duration = formatLearnDuration(item.duration);
+    if (duration) badges.append(node("span", duration, "ms-badge"));
+    if (item.children > 0) {
+      badges.append(node("span",
+        item.kind === "course"
+          ? item.children + " " + t("parcours", "paths")
+          : item.kind === "path"
+            ? item.children + " " + t("modules", "modules")
+            : item.children + " " + t("unités", "units"),
+        "ms-badge"));
+    }
+
+    const title = node("h3", item.title);
+    const summary = node("p", item.summary || t("Formation officielle gratuite Microsoft Learn.", "Official free Microsoft Learn training."), "ms-card-summary");
+
+    const tags = node("div", undefined, "ms-card-tags");
+    [...(item.products || []), ...(item.roles || [])].slice(0, 4).forEach(label => {
+      tags.append(node("span", label, "ms-tag"));
+    });
+
+    const actions = node("div", undefined, "ms-card-actions");
+    if (item.imported_id) {
+      const openBtn = button(t("✓ Ouvrir dans Professeur IA", "✓ Open in Professeur IA"), () => {
+        void openImportedLearnCourse(item.imported_id, item.title);
+      });
+      openBtn.classList.add("ms-open-imported");
+      actions.append(openBtn);
+    } else {
+      const importBtn = button(t("Importer et étudier", "Import & study"), () => {
+        void handleCourseAction(item, importBtn);
+      });
+      importBtn.classList.add("primary");
+      actions.append(importBtn);
+    }
+    const videoBtn = button(t("▶ Vidéo / IA", "▶ Video / AI"), () => {
+      void handleCourseAction(item, videoBtn, {forceDialog: true});
+    });
+    actions.append(videoBtn);
+    if ((item.kind === "path" || item.kind === "course") && item.module_count > 0 && !learnCatalog.pathUid) {
+      const drillLabel = item.kind === "course" ? t("Parcours", "Paths") : t("Modules", "Modules");
+      actions.append(button(drillLabel + " (" + item.module_count + ")", () => {
+        learnCatalog.pathUid = item.uid;
+        void loadLearnCatalog({page: 1});
+      }));
+    }
+    const extLabel = learnCatalog.platform === "microsoft"
+      ? t("🏅 Valider sur Microsoft Learn ↗", "🏅 Validate on Microsoft Learn ↗")
+      : (item.provider === "google"
+        ? t("🏅 Valider sur Google ↗", "🏅 Validate on Google ↗")
+        : (item.provider_name || "Microsoft Learn") + " ↗");
+    const ext = node("a", extLabel, "ms-card-link");
+    ext.href = item.url;
+    ext.target = "_blank";
+    ext.rel = "noopener noreferrer";
+    actions.append(ext);
+
+    card.append(badges, title, summary);
+    if (tags.children.length) card.append(tags);
+    card.append(actions);
+    return card;
+  }));
+
+  if (payload.pages > 1) {
+    pager.hidden = false;
+    const prev = button(t("◀ Précédent", "◀ Previous"), () => void loadLearnCatalog({page: payload.page - 1}));
+    prev.disabled = payload.page <= 1;
+    const next = button(t("Suivant ▶", "Next ▶"), () => void loadLearnCatalog({page: payload.page + 1}));
+    next.disabled = payload.page >= payload.pages;
+    const info = node("span", t("Page " + payload.page + " / " + payload.pages, "Page " + payload.page + " / " + payload.pages));
+    pager.replaceChildren(prev, info, next);
+  } else {
+    pager.hidden = true;
+    pager.replaceChildren();
+  }
+}
+
+async function loadLearnCatalog({page = learnCatalog.page, refresh = false} = {}) {
+  learnCatalog.request?.abort();
+  const controller = new AbortController();
+  learnCatalog.request = controller;
+  learnCatalog.page = Math.max(1, page);
+  const language = byId("language").value;
+  const isMs = learnCatalog.platform === "microsoft";
+  let endpoint;
+  if (isMs) {
+    const params = new URLSearchParams({
+      language,
+      q: byId("msLearnQuery").value.trim(),
+      kind: byId("msLearnKind").value || "all",
+      product: byId("msLearnProduct").value || "",
+      role: byId("msLearnRole").value || "",
+      level: byId("msLearnLevel").value || "",
+      path_uid: learnCatalog.pathUid || "",
+      page: String(learnCatalog.page),
+      page_size: "24",
+      refresh: refresh ? "true" : "false",
+    });
+    endpoint = "/learn/catalog?" + params.toString();
+    byId("msLearnStatus").textContent = refresh
+      ? t("Actualisation du catalogue Microsoft Learn…", "Refreshing Microsoft Learn catalog…")
+      : t("Chargement des formations gratuites Microsoft Learn…", "Loading free Microsoft Learn courses…");
+  } else {
+    const providerParam = learnCatalog.platform === "all-open" ? "all" : learnCatalog.platform;
+    const openKind = byId("msLearnKind").value || "all";
+    const params = new URLSearchParams({
+      provider: providerParam,
+      q: byId("msLearnQuery").value.trim(),
+      kind: openKind === "course" ? "path" : openKind,
+      level: byId("msLearnLevel").value || "",
+      page: String(learnCatalog.page),
+      page_size: "24",
+    });
+    endpoint = "/learn/open-courses?" + params.toString();
+    byId("msLearnStatus").textContent = t("Chargement des formations gratuites…", "Loading free courses…");
+  }
+  try {
+    const payload = await api(endpoint, {signal: controller.signal});
+    if (controller.signal.aborted) return;
+    learnCatalog.loaded = true;
+    learnCatalog.stale = false;
+    learnCatalog.language = language;
+    renderLearnCatalog(payload);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    byId("msLearnStatus").textContent = error.message;
+  }
+}
+
+async function ensureLearnCatalog() {
+  if (!externalProfiles.loaded) void loadExternalProfiles();
+  renderExternalProfileBox();
+  if (!learnCatalog.loaded || learnCatalog.stale || learnCatalog.language !== byId("language").value) {
+    await loadLearnCatalog({page: learnCatalog.stale ? learnCatalog.page : 1});
+  }
+}
+
+byId("openMsLearn")?.addEventListener("click", () => {
+  if (document.querySelector("main")?.classList.contains("right-collapsed")) byId("toggleRightPanel")?.click();
+  if (learnCatalog.platform !== "microsoft") setLearnPlatform("microsoft", {reload: false});
+  learnCatalog.stale = true;
+  showPanel("msLearn");
+  document.querySelector(".classroom")?.scrollIntoView({behavior: "smooth", block: "start"});
+});
+byId("openGoogleLearn")?.addEventListener("click", () => {
+  if (document.querySelector("main")?.classList.contains("right-collapsed")) byId("toggleRightPanel")?.click();
+  setLearnPlatform("google", {reload: false});
+  learnCatalog.stale = true;
+  showPanel("msLearn");
+  document.querySelector(".classroom")?.scrollIntoView({behavior: "smooth", block: "start"});
+});
+byId("navGoogleLearn")?.addEventListener("click", () => {
+  setLearnPlatform("google", {reload: false});
+  learnCatalog.stale = true;
+  showPanel("msLearn");
+});
+byId("openUdemyLearn")?.addEventListener("click", () => {
+  if (document.querySelector("main")?.classList.contains("right-collapsed")) byId("toggleRightPanel")?.click();
+  showPanel("udemyPane");
+  document.querySelector(".classroom")?.scrollIntoView({behavior: "smooth", block: "start"});
+});
+byId("openServiceNow")?.addEventListener("click", () => {
+  if (document.querySelector("main")?.classList.contains("right-collapsed")) byId("toggleRightPanel")?.click();
+  showPanel("servicenowPane");
+  document.querySelector(".classroom")?.scrollIntoView({behavior: "smooth", block: "start"});
+});
+
+const snowState = {loaded: false, configured: false, instance: "", selected: new Set()};
+
+function renderServiceNowTracks(tracks) {
+  const grid = byId("snowTracksGrid");
+  if (!grid) return;
+  grid.replaceChildren(...(tracks || []).map(track => {
+    const card = node("article", undefined, "ms-card");
+    const badges = node("div", undefined, "ms-card-badges");
+    badges.append(
+      node("span", "ServiceNow", "ms-badge ms-badge-provider"),
+      node("span", track.tag || "Formation", "ms-badge ms-badge-path"),
+      node("span", track.level || "Débutant", "ms-badge")
+    );
+    const title = node("h3", track.title);
+    const summary = node("p", track.summary, "ms-card-summary");
+    const actions = node("div", undefined, "ms-card-actions");
+    const vidBtn = button(t("▶ Vidéo YouTube", "▶ YouTube Video"), () => {
+      void handleCourseAction({
+        title: track.video_query || track.title,
+        provider: "servicenow",
+        url: track.url,
+        externalOnly: true,
+      }, vidBtn, {forceDialog: true});
+    });
+    vidBtn.classList.add("primary");
+    const ext = node("a", t("Portail officiel ↗", "Official portal ↗"), "ms-card-link");
+    ext.href = track.url;
+    ext.target = "_blank";
+    ext.rel = "noopener noreferrer";
+    actions.append(vidBtn, ext);
+    card.append(badges, title, summary, actions);
+    return card;
+  }));
+}
+
+function updateSnowImportButton() {
+  const btn = byId("snowImportSelectedBtn");
+  if (!btn) return;
+  const count = snowState.selected.size;
+  btn.hidden = count === 0;
+  btn.textContent = t("Importer la sélection (" + count + ")", "Import selected (" + count + ")");
+}
+
+async function importServiceNowArticles(sysIds, title = "") {
+  await run(async () => {
+    const result = await api("/servicenow/import", {data: {sys_ids: sysIds, title}});
+    snowState.selected.clear();
+    updateSnowImportButton();
+    await loadLibrary(result.id);
+    readerLayout(true);
+    showPanel("tutor");
+    notice(t(
+      "ServiceNow importé · " + result.name + " (" + result.pages + " article(s)).",
+      "ServiceNow imported · " + result.name + " (" + result.pages + " article(s))."
+    ));
+  });
+}
+
+async function loadServiceNowKb() {
+  const statusEl = byId("snowKbStatus");
+  const grid = byId("snowKbGrid");
+  if (!statusEl || !grid) return;
+  const q = byId("snowKbQuery")?.value.trim() || "";
+  statusEl.textContent = t("Interrogation de votre instance ServiceNow…", "Querying your ServiceNow instance…");
+  try {
+    const res = await api("/servicenow/kb?q=" + encodeURIComponent(q) + "&limit=24");
+    snowState.selected.clear();
+    updateSnowImportButton();
+    statusEl.textContent = res.total
+      ? t(res.total + " article(s) Knowledge Base trouvés sur " + res.instance, res.total + " KB article(s) found on " + res.instance)
+      : t("Aucun article publié trouvé pour cette recherche.", "No published articles matched this query.");
+    grid.replaceChildren(...(res.items || []).map(item => {
+      const card = node("article", undefined, "ms-card");
+      const badges = node("div", undefined, "ms-card-badges");
+      if (item.number) badges.append(node("span", item.number, "ms-badge ms-badge-provider"));
+      if (item.knowledge_base) badges.append(node("span", item.knowledge_base, "ms-badge"));
+      if (item.category) badges.append(node("span", item.category, "ms-badge"));
+      const title = node("h3", item.title);
+      const actions = node("div", undefined, "ms-card-actions");
+      const checkLabel = node("label", undefined, "snow-kb-check");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.addEventListener("change", () => {
+        if (cb.checked) snowState.selected.add(item.sys_id);
+        else snowState.selected.delete(item.sys_id);
+        updateSnowImportButton();
+      });
+      checkLabel.append(cb, document.createTextNode(t("Sélectionner", "Select")));
+      const impBtn = button(t("Importer", "Import"), () => void importServiceNowArticles([item.sys_id]));
+      impBtn.classList.add("primary");
+      const ext = node("a", "KB ↗", "ms-card-link");
+      ext.href = item.url;
+      ext.target = "_blank";
+      ext.rel = "noopener noreferrer";
+      actions.append(checkLabel, impBtn, ext);
+      card.append(badges, title, actions);
+      return card;
+    }));
+  } catch (error) {
+    statusEl.textContent = error.message;
+    grid.replaceChildren();
+  }
+}
+
+async function ensureServiceNowPanel() {
+  const status = await api("/servicenow/status");
+  snowState.loaded = true;
+  snowState.configured = Boolean(status.configured);
+  snowState.instance = status.instance || "";
+  renderServiceNowTracks(status.tracks || []);
+  const badge = byId("snowConnBadge");
+  const discBtn = byId("snowDisconnectBtn");
+  const kbBox = byId("snowKbBox");
+  if (badge) {
+    badge.textContent = status.configured
+      ? t("✓ Connecté : ", "✓ Connected: ") + status.instance
+      : t("Non connecté", "Not connected");
+    badge.classList.toggle("ms-badge-free", Boolean(status.configured));
+  }
+  if (discBtn) discBtn.hidden = !status.configured;
+  if (kbBox) kbBox.hidden = !status.configured;
+  if (status.instance && byId("snowInstance") && !byId("snowInstance").value) byId("snowInstance").value = status.instance;
+  if (status.username && byId("snowUsername") && !byId("snowUsername").value) byId("snowUsername").value = status.username;
+  if (status.auth_mode && byId("snowAuthMode")) {
+    byId("snowAuthMode").value = status.auth_mode;
+    if (byId("snowUserWrap")) byId("snowUserWrap").hidden = status.auth_mode !== "basic";
+  }
+  if (status.configured) void loadServiceNowKb();
+}
+
+byId("snowAuthMode")?.addEventListener("change", () => {
+  const mode = byId("snowAuthMode").value;
+  if (byId("snowUserWrap")) byId("snowUserWrap").hidden = mode !== "basic";
+  if (byId("snowSecretLabel")) {
+    byId("snowSecretLabel").textContent = mode === "apikey"
+      ? t("Clé API ServiceNow (x-sn-apikey)", "ServiceNow API Key (x-sn-apikey)")
+      : mode === "bearer"
+        ? t("Token OAuth2 (Bearer)", "OAuth2 Bearer token")
+        : t("Mot de passe ServiceNow", "ServiceNow password");
+  }
+});
+
+bind("snowConfigForm", async () => {
+  const statusEl = byId("snowConfigStatus");
+  notice("");
+  statusEl.textContent = t("Test de connexion à ServiceNow…", "Testing ServiceNow connection…");
+  try {
+    const res = await api("/servicenow/config", {
+      data: {
+        instance: byId("snowInstance").value.trim(),
+        auth_mode: byId("snowAuthMode").value,
+        username: byId("snowUsername").value.trim() || "admin",
+        secret: byId("snowSecret").value,
+      },
+    });
+    byId("snowSecret").value = "";
+    statusEl.textContent = t("✓ Connecté à ", "✓ Connected to ") + res.instance;
+    await ensureServiceNowPanel();
+  } catch (error) {
+    statusEl.textContent = error.message;
+    throw error;
+  }
+}, "submit");
+
+byId("snowDisconnectBtn")?.addEventListener("click", () => run(async () => {
+  await api("/servicenow/config", {method: "DELETE"});
+  byId("snowConfigStatus").textContent = t("Instance déconnectée.", "Instance disconnected.");
+  byId("snowKbGrid")?.replaceChildren();
+  await ensureServiceNowPanel();
+}));
+
+bind("snowKbSearchForm", () => loadServiceNowKb(), "submit");
+byId("snowImportSelectedBtn")?.addEventListener("click", () => {
+  if (snowState.selected.size) void importServiceNowArticles([...snowState.selected]);
+});
+
+/* ───────────────────────── NOVASAVO (COURS GRATUITS & CERTIFICATS) ───────────────────────── */
+byId("openNovaSavo")?.addEventListener("click", () => {
+  if (document.querySelector("main")?.classList.contains("right-collapsed")) byId("toggleRightPanel")?.click();
+  showPanel("novasavoPane");
+  document.querySelector(".classroom")?.scrollIntoView({behavior: "smooth", block: "start"});
+});
+
+const novaSavoState = {loaded: false, configured: false, email: ""};
+
+function renderNovaSavoCatalog(data) {
+  const grid = byId("novasavoCatalogGrid");
+  const status = byId("novasavoCatalogStatus");
+  if (!grid) return;
+  const items = data?.items || [];
+  if (status) {
+    status.textContent = items.length
+      ? (items.length + t(" formation(s) NovaSavo trouvée(s)", " NovaSavo course(s) found")
+          + (data?.source === "live" ? t(" (catalogue en direct)", " (live catalog)") : t(" (sélection populaire)", " (popular selection)")))
+      : t("Aucun cours NovaSavo trouvé pour cette recherche.", "No NovaSavo courses found for this query.");
+  }
+  grid.replaceChildren(...items.map(item => {
+    const card = node("article", undefined, "ms-card");
+    const badges = node("div", undefined, "ms-card-badges");
+    badges.append(
+      node("span", item.category || "NovaSavo", "ms-badge"),
+      node("span", t("Gratuit · Certificat", "Free · Certificate"), "ms-badge is-level")
+    );
+    const title = node("h3", item.title || item.slug);
+    const summary = node("p", item.summary || "");
+    const actions = node("div", undefined, "ms-card-actions");
+    const importBtn = node("button", t("Importer dans Professeur IA", "Import into Professeur IA"), "primary");
+    importBtn.type = "button";
+    importBtn.addEventListener("click", () => void importNovaSavoCourse(item.url, importBtn));
+    const link = node("a", t("Ouvrir sur NovaSavo ↗", "Open on NovaSavo ↗"), "ms-card-link");
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    actions.append(importBtn, link);
+    card.append(badges, title, summary, actions);
+    return card;
+  }));
+}
+
+function renderNovaSavoCertificates(data) {
+  const box = byId("novasavoCertBox");
+  const list = byId("novasavoCertList");
+  const status = byId("novasavoCertStatus");
+  if (!box || !list) return;
+  box.hidden = !data?.connected;
+  const certs = data?.certificates || [];
+  if (status) {
+    status.textContent = certs.length
+      ? certs.length + t(" certificat(s) synchronisé(s) depuis votre compte NovaSavo.", " certificate(s) synced from your NovaSavo account.")
+      : t("Aucun certificat obtenu pour l’instant. Passez l’examen officiel sur NovaSavo après votre étude ici, puis cliquez sur Actualiser.",
+          "No certificates earned yet. Complete the official exam on NovaSavo after studying here, then click Refresh.");
+  }
+  list.replaceChildren(...certs.map(cert => {
+    const card = node("article", undefined, "ms-card");
+    card.append(node("h3", cert.title || t("Certificat NovaSavo", "NovaSavo Certificate")));
+    const actions = node("div", undefined, "ms-card-actions");
+    const dl = node("a", t("Télécharger / Voir le certificat ↗", "Download / View certificate ↗"), "ms-card-link");
+    dl.href = cert.download_url || cert.url;
+    dl.target = "_blank";
+    dl.rel = "noopener noreferrer";
+    actions.append(dl);
+    card.append(actions);
+    return card;
+  }));
+}
+
+async function loadNovaSavoCatalog(query = "") {
+  const status = byId("novasavoCatalogStatus");
+  if (status) status.textContent = t("Recherche sur NovaSavo…", "Searching NovaSavo…");
+  const data = await api("/novasavo/catalog?q=" + encodeURIComponent(query));
+  renderNovaSavoCatalog(data);
+}
+
+async function loadNovaSavoCertificates() {
+  const status = byId("novasavoCertStatus");
+  if (status) status.textContent = t("Synchronisation des certificats NovaSavo…", "Syncing NovaSavo certificates…");
+  try {
+    const data = await api("/novasavo/certificates");
+    renderNovaSavoCertificates(data);
+  } catch (error) {
+    if (status) status.textContent = error.message;
+  }
+}
+
+async function importNovaSavoCourse(url, triggerBtn = null) {
+  if (!url) return;
+  if (triggerBtn) triggerBtn.disabled = true;
+  const status = byId("novasavoCatalogStatus");
+  if (status) status.textContent = t("Import du cours NovaSavo en cours…", "Importing NovaSavo course…");
+  const doImport = async () => {
+    const saved = await api("/novasavo/import", {data: {url}});
+    await loadLibrary(saved.id);
+    showPanel("tutor");
+    readerLayout(true);
+    notice(t("Cours NovaSavo importé : ", "NovaSavo course imported: ") + saved.name);
+    if (status) status.textContent = t("✓ Importé : ", "✓ Imported: ") + saved.name;
+  };
+  try {
+    if (state.busy) await doImport();
+    else await run(doImport);
+  } catch (error) {
+    if (status) status.textContent = error.message;
+    notice(error.message);
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
+  }
+}
+
+async function ensureNovaSavoPanel() {
+  try {
+    const st = await api("/novasavo/status");
+    novaSavoState.configured = Boolean(st.configured);
+    novaSavoState.email = st.email || "";
+    const badge = byId("novasavoConnBadge");
+    if (badge) {
+      badge.textContent = st.configured
+        ? t("✓ Connecté : ", "✓ Connected: ") + st.email
+        : t("Non connecté", "Not connected");
+    }
+    if (byId("novasavoEmail") && st.email && !byId("novasavoEmail").value) {
+      byId("novasavoEmail").value = st.email;
+    }
+    if (byId("novasavoDisconnectBtn")) byId("novasavoDisconnectBtn").hidden = !st.configured;
+    if (byId("novasavoRefreshCertsBtn")) byId("novasavoRefreshCertsBtn").hidden = !st.configured;
+    if (st.configured) void loadNovaSavoCertificates();
+    else if (byId("novasavoCertBox")) byId("novasavoCertBox").hidden = true;
+    if (!novaSavoState.loaded) {
+      novaSavoState.loaded = true;
+      await loadNovaSavoCatalog("");
+    }
+  } catch (error) {
+    const status = byId("novasavoCatalogStatus");
+    if (status) status.textContent = error.message;
+  }
+}
+
+bind("novasavoConfigForm", async () => {
+  const statusEl = byId("novasavoConfigStatus");
+  statusEl.textContent = t("Connexion à NovaSavo…", "Signing in to NovaSavo…");
+  try {
+    const email = byId("novasavoEmail").value.trim();
+    const password = byId("novasavoPassword").value;
+    const res = await api("/novasavo/config", {data: {email, password}});
+    byId("novasavoPassword").value = "";
+    statusEl.textContent = t("✓ Connecté : ", "✓ Connected: ") + res.email;
+    await ensureNovaSavoPanel();
+  } catch (error) {
+    statusEl.textContent = error.message;
+    throw error;
+  }
+}, "submit");
+
+byId("novasavoDisconnectBtn")?.addEventListener("click", () => run(async () => {
+  await api("/novasavo/config", {method: "DELETE"});
+  byId("novasavoConfigStatus").textContent = t("Compte NovaSavo déconnecté.", "NovaSavo account disconnected.");
+  byId("novasavoCertList")?.replaceChildren();
+  await ensureNovaSavoPanel();
+}));
+byId("novasavoRefreshCertsBtn")?.addEventListener("click", () => void loadNovaSavoCertificates());
+bind("novasavoSearchForm", () => loadNovaSavoCatalog(byId("novasavoQuery").value.trim()), "submit");
+byId("novasavoUrlForm")?.addEventListener("submit", event => {
+  event.preventDefault();
+  const input = byId("novasavoCourseUrl");
+  const url = input?.value.trim() || "";
+  if (!url) return;
+  const btn = event.currentTarget.querySelector('button[type="submit"]');
+  void importNovaSavoCourse(url, btn).then(() => {
+    if (input) input.value = "";
+  });
+});
+
+byId("closeCourseMode")?.addEventListener("click", () => {
+  stopCourseVideoPlayer();
+  byId("courseModeDialog")?.close();
+});
+byId("courseModeDialog")?.addEventListener("close", () => stopCourseVideoPlayer());
+byId("readerYoutubeSwitchAiBtn")?.addEventListener("click", () => {
+  closeYouTubeInApp();
+  const choice = pendingCourseChoice;
+  pendingCourseChoice = null;
+  if (choice?.item) void importLearnCourse(choice.item, choice.trigger);
+});
+byId("chooseCourseVideoBtn")?.addEventListener("click", () => {
+  if (pendingCourseChoice?.videos?.length) playCourseVideo(pendingCourseChoice.videos[0]);
+});
+byId("pinCourseVideoToPageBtn")?.addEventListener("click", () => {
+  if (pendingCourseChoice?.videos?.length) playCourseVideo(pendingCourseChoice.videos[0]);
+});
+const proceedCourseWithAi = async () => {
+  const choice = pendingCourseChoice;
+  stopCourseVideoPlayer();
+  byId("courseModeDialog")?.close();
+  if (!choice) return;
+  if (choice.item.externalOnly) {
+    window.open(choice.item.url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  if (choice.item.imported_id) {
+    await openImportedLearnCourse(choice.item.imported_id, choice.item.title);
+  } else {
+    await importLearnCourse(choice.item, choice.trigger);
+  }
+};
+byId("chooseCourseAiBtn")?.addEventListener("click", () => void proceedCourseWithAi());
+byId("switchToAiCourseBtn")?.addEventListener("click", () => void proceedCourseWithAi());
+
+bind("udemyImportForm", async () => {
+  const title = byId("udemyCourseTitle").value.trim();
+  const chapter = byId("udemyChapterTitle").value.trim();
+  const transcript = byId("udemyTranscript").value.trim();
+  const courseUrl = byId("udemyCourseUrl").value.trim();
+  const appendDoc = byId("udemyAppendDoc").value.trim();
+  const statusEl = byId("udemyStatus");
+  statusEl.textContent = t("Import du cours Udemy en cours…", "Importing Udemy course…");
+  const result = await api("/udemy/import", {
+    data: {
+      title: title || (byId("udemyAppendDoc").selectedOptions[0]?.textContent || "Cours Udemy"),
+      chapter_title: chapter,
+      transcript,
+      course_url: courseUrl,
+      append_document_id: appendDoc,
+    },
+  });
+  byId("udemyTranscript").value = "";
+  byId("udemyChapterTitle").value = "";
+  statusEl.textContent = t("Cours Udemy importé !", "Udemy course imported!");
+  await loadLibrary(result.id);
+  readerLayout(true);
+  showPanel("tutor");
+  notice(t(
+    "Cours Udemy prêt · " + result.name + " (" + result.pages + " chapitre(s)).",
+    "Udemy course ready · " + result.name + " (" + result.pages + " chapter(s))."
+  ));
+}, "submit");
+
+byId("udemyAppendDoc")?.addEventListener("change", () => {
+  const sel = byId("udemyAppendDoc");
+  const titleInput = byId("udemyCourseTitle");
+  if (sel.value && !titleInput.value.trim()) {
+    titleInput.value = sel.selectedOptions[0]?.textContent || "";
+  }
+});
+
+bind("udemyFileForm", async () => {
+  const file = byId("udemyFile").files[0];
+  if (!file) return;
+  let result;
+  if (/\.txt$/i.test(file.name)) {
+    const transcript = (await file.text()).trim();
+    result = await api("/udemy/import", {
+      data: {
+        title: file.name.replace(/\.txt$/i, "") || "Cours Udemy",
+        transcript,
+      },
+    });
+  } else {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("language", byId("language").value);
+    result = await api("/upload", {data: form});
+  }
+  byId("udemyFileForm").reset();
+  await loadLibrary(result.id);
+  readerLayout(true);
+  showPanel("tutor");
+  notice(t("Fichier Udemy importé · ", "Udemy file imported · ") + result.name);
+}, "submit");
+document.querySelectorAll("#learnPlatformTabs [data-learn-platform]").forEach(tab => {
+  tab.addEventListener("click", () => {
+    setLearnPlatform(tab.dataset.learnPlatform || "microsoft", {reload: true});
+  });
+});
+document.querySelectorAll("#openLearnChips [data-open-topic]").forEach(chip => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll("#openLearnChips .ms-chip").forEach(c => c.classList.toggle("is-active", c === chip));
+    byId("msLearnQuery").value = chip.dataset.openTopic || "";
+    void loadLearnCatalog({page: 1});
+  });
+});
+byId("msLearnRefresh")?.addEventListener("click", () => void loadLearnCatalog({page: 1, refresh: true}));
+byId("msLearnSearchForm")?.addEventListener("submit", event => {
+  event.preventDefault();
+  clearTimeout(learnCatalog.timer);
+  void loadLearnCatalog({page: 1});
+});
+byId("msLearnQuery")?.addEventListener("input", () => {
+  clearTimeout(learnCatalog.timer);
+  learnCatalog.timer = setTimeout(() => void loadLearnCatalog({page: 1}), 220);
+});
+for (const id of ["msLearnKind", "msLearnProduct", "msLearnLevel", "msLearnRole"]) {
+  byId(id)?.addEventListener("change", () => {
+    learnCatalog.pathUid = "";
+    void loadLearnCatalog({page: 1});
+  });
+}
+document.querySelectorAll("#msLearnChips [data-ms-topic]").forEach(chip => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll("#msLearnChips .ms-chip").forEach(c => c.classList.toggle("is-active", c === chip));
+    const topic = chip.dataset.msTopic || "";
+    learnCatalog.pathUid = "";
+    byId("msLearnProduct").value = "";
+    byId("msLearnRole").value = "";
+    byId("msLearnLevel").value = "";
+    const topicQueries = {
+      "": "",
+      "azure": "Azure",
+      "ai": t("IA", "AI"),
+      "m365": "Microsoft 365",
+      "power-platform": "Power Platform",
+      "dotnet": ".NET",
+      "github": "GitHub",
+      "security": t("sécurité", "security"),
+      "python": "Python",
+    };
+    const productSelect = byId("msLearnProduct");
+    if (topic === "azure" && [...productSelect.options].some(opt => opt.value === "azure")) {
+      byId("msLearnQuery").value = "";
+      productSelect.value = "azure";
+    } else if (topic === "power-platform" && [...productSelect.options].some(opt => opt.value === "power-platform")) {
+      byId("msLearnQuery").value = "";
+      productSelect.value = "power-platform";
+    } else if (topic === "dotnet" && [...productSelect.options].some(opt => opt.value === "dotnet")) {
+      byId("msLearnQuery").value = "";
+      productSelect.value = "dotnet";
+    } else if (topic === "github" && [...productSelect.options].some(opt => opt.value === "github")) {
+      byId("msLearnQuery").value = "";
+      productSelect.value = "github";
+    } else {
+      byId("msLearnQuery").value = topicQueries[topic] ?? topic;
+    }
+    void loadLearnCatalog({page: 1});
+  });
+});
+
+/* ───────────────────────── CHAT MODE, PODCAST DURATION, CARDS/MASKS & NOTES ───────────────────────── */
+function setChatSourceMode(mode) {
+  state.sourceMode = mode === "ai" ? "ai" : "source";
+  const srcBtn = byId("chatModeSource");
+  const aiBtn = byId("chatModeAi");
+  if (srcBtn) {
+    srcBtn.classList.toggle("is-active", state.sourceMode === "source");
+    srcBtn.setAttribute("aria-pressed", String(state.sourceMode === "source"));
+  }
+  if (aiBtn) {
+    aiBtn.classList.toggle("is-active", state.sourceMode === "ai");
+    aiBtn.setAttribute("aria-pressed", String(state.sourceMode === "ai"));
+  }
+  if (byId("question")) {
+    byId("question").placeholder = state.sourceMode === "ai"
+      ? t("Posez n’importe quelle question libre à l’IA…", "Ask the AI anything freely…")
+      : t("Demandez ce que vous voulez sur ce support…", "Ask anything about this source…");
+  }
+}
+byId("chatModeSource")?.addEventListener("click", () => setChatSourceMode("source"));
+byId("chatModeAi")?.addEventListener("click", () => setChatSourceMode("ai"));
+
+document.querySelectorAll("#podcastDurationGroup .pill-choice").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.podcastDuration = btn.dataset.duration || "short";
+    document.querySelectorAll("#podcastDurationGroup .pill-choice").forEach(other => {
+      const active = other === btn;
+      other.classList.toggle("is-active", active);
+      other.setAttribute("aria-pressed", String(active));
+    });
+  });
+});
+
+byId("reviewCardsBtn")?.addEventListener("click", () => {
+  state.showAllCards = false;
+  if (byId("allCardsList")) byId("allCardsList").hidden = true;
+  byId("cardView")?.scrollIntoView({behavior: "smooth", block: "nearest"});
+});
+byId("toggleManualCard")?.addEventListener("click", () => {
+  const form = byId("manualCardForm");
+  if (!form) return;
+  form.hidden = !form.hidden;
+  if (!form.hidden) byId("manualCardQ")?.focus();
+});
+byId("cancelManualCard")?.addEventListener("click", () => {
+  const form = byId("manualCardForm");
+  if (form) { form.reset(); form.hidden = true; }
+});
+bind("manualCardForm", async () => {
+  const question = byId("manualCardQ").value.trim();
+  const answer = byId("manualCardA").value.trim();
+  if (!question || !answer) return;
+  const page = preview ? selectedPage() : 1;
+  await api("/study/cards/manual", {data: {document_id: requireDoc(), question, answer, page, deck: t("Mes fiches", "My flashcards")}});
+  byId("manualCardForm").reset();
+  byId("manualCardForm").hidden = true;
+  await loadDashboard();
+  notice(t("Fiche enregistrée dans votre paquet.", "Flashcard saved to your deck."));
+}, "submit");
+byId("toggleAllCards")?.addEventListener("click", () => {
+  state.showAllCards = !state.showAllCards;
+  showCards(state.data?.cards || []);
+});
+
+/* PDF Figures & Image Occlusion Mask Editor */
+const maskEditor = {figure: null, boxes: [], draft: null};
+
+function renderMaskEditorBoxes() {
+  const overlay = byId("maskEditorOverlay");
+  if (!overlay) return;
+  overlay.replaceChildren(...maskEditor.boxes.map((box, idx) => {
+    const el = node("button", String(idx + 1), "mask-box");
+    el.type = "button";
+    el.style.left = (box.x * 100) + "%";
+    el.style.top = (box.y * 100) + "%";
+    el.style.width = (box.w * 100) + "%";
+    el.style.height = (box.h * 100) + "%";
+    el.title = t("Cliquer pour retirer ce masque", "Click to remove this mask");
+    el.addEventListener("click", event => {
+      event.stopPropagation();
+      maskEditor.boxes.splice(idx, 1);
+      renderMaskEditorBoxes();
+    });
+    return el;
+  }));
+  if (byId("maskCountInfo")) {
+    const n = maskEditor.boxes.length;
+    byId("maskCountInfo").textContent = t(n + (n > 1 ? " masques" : " masque"), n + (n === 1 ? " mask" : " masks"));
+  }
+}
+
+function openMaskEditor(fig) {
+  maskEditor.figure = fig;
+  maskEditor.boxes = [];
+  byId("maskEditorImg").src = "/documents/" + requireDoc() + "/figures/" + fig.index;
+  byId("maskEditorImg").alt = fig.caption;
+  byId("maskCardTitle").value = fig.caption || t("Identifier les zones masquées", "Identify the masked regions");
+  byId("maskCardNotes").value = "";
+  renderMaskEditorBoxes();
+  byId("maskDialog").showModal();
+}
+
+(function initMaskDrawing() {
+  const overlay = byId("maskEditorOverlay");
+  if (!overlay) return;
+  let draftEl = null;
+  overlay.addEventListener("pointerdown", event => {
+    if (event.target !== overlay) return;
+    const rect = overlay.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x0 = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const y0 = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+    maskEditor.draft = {x0, y0, rect};
+    draftEl = node("div", "+", "mask-box");
+    draftEl.style.left = (x0 * 100) + "%";
+    draftEl.style.top = (y0 * 100) + "%";
+    draftEl.style.width = "0%";
+    draftEl.style.height = "0%";
+    overlay.append(draftEl);
+    overlay.setPointerCapture(event.pointerId);
+  });
+  overlay.addEventListener("pointermove", event => {
+    if (!maskEditor.draft || !draftEl) return;
+    const {x0, y0, rect} = maskEditor.draft;
+    const x1 = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const y1 = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+    const x = Math.min(x0, x1), y = Math.min(y0, y1);
+    const w = Math.abs(x1 - x0), h = Math.abs(y1 - y0);
+    draftEl.style.left = (x * 100) + "%";
+    draftEl.style.top = (y * 100) + "%";
+    draftEl.style.width = (w * 100) + "%";
+    draftEl.style.height = (h * 100) + "%";
+  });
+  overlay.addEventListener("pointerup", event => {
+    if (!maskEditor.draft) return;
+    const {x0, y0, rect} = maskEditor.draft;
+    const x1 = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const y1 = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+    const x = Math.min(x0, x1), y = Math.min(y0, y1);
+    const w = Math.abs(x1 - x0), h = Math.abs(y1 - y0);
+    maskEditor.draft = null;
+    draftEl?.remove();
+    draftEl = null;
+    if (w >= 0.03 && h >= 0.03) {
+      maskEditor.boxes.push({x: Number(x.toFixed(4)), y: Number(y.toFixed(4)), w: Number(w.toFixed(4)), h: Number(h.toFixed(4))});
+    } else {
+      // Quick click places a neat default label mask right where the user clicked
+      const dw = 0.18, dh = 0.10;
+      maskEditor.boxes.push({
+        x: Number(Math.max(0, Math.min(1 - dw, x0 - dw / 2)).toFixed(4)),
+        y: Number(Math.max(0, Math.min(1 - dh, y0 - dh / 2)).toFixed(4)),
+        w: dw, h: dh,
+      });
+    }
+    renderMaskEditorBoxes();
+  });
+})();
+
+byId("closeMaskDialog")?.addEventListener("click", () => byId("maskDialog").close());
+byId("clearMasks")?.addEventListener("click", () => {
+  maskEditor.boxes = [];
+  renderMaskEditorBoxes();
+});
+bind("saveMaskCard", async () => {
+  if (!maskEditor.figure) return;
+  if (!maskEditor.boxes.length) {
+    throw Error(t("Placez au moins un masque sur la figure.", "Place at least one mask on the figure."));
+  }
+  const question = byId("maskCardTitle").value.trim() || maskEditor.figure.caption;
+  const answer = byId("maskCardNotes").value.trim() || t("Vérifiez les étiquettes révélées sur le schéma.", "Check the revealed labels on the diagram.");
+  await api("/study/cards/manual", {
+    data: {
+      document_id: requireDoc(),
+      question,
+      answer,
+      page: maskEditor.figure.page || 1,
+      deck: t("Cartes à masques", "Image occlusion"),
+      figure_index: maskEditor.figure.index,
+      masks: maskEditor.boxes,
+    },
+  });
+  byId("maskDialog").close();
+  await loadDashboard();
+  notice(t("Carte à masques ajoutée à vos fiches.", "Masked flashcard added to your deck."));
+});
+
+async function loadPdfFigures() {
+  const doc = state.doc;
+  const box = byId("pdfFiguresBox");
+  const grid = byId("pdfFiguresGrid");
+  if (!doc || !box || !grid) return;
+  if (state.figuresDoc === doc) {
+    box.hidden = !state.figures.length;
+    return;
+  }
+  try {
+    const res = await api("/documents/" + doc + "/figures");
+    if (doc !== state.doc) return;
+    state.figuresDoc = doc;
+    state.figures = res.figures || [];
+    if (byId("pdfFiguresCount")) byId("pdfFiguresCount").textContent = String(state.figures.length);
+    box.hidden = !state.figures.length;
+    grid.replaceChildren(...state.figures.slice(0, 24).map(fig => {
+      const card = node("article", undefined, "figure-card");
+      const img = node("img");
+      img.loading = "lazy";
+      img.src = "/documents/" + doc + "/figures/" + fig.index;
+      img.alt = fig.caption;
+      const cap = node("p", fig.caption);
+      const maskBtn = button(t("Masquer les étiquettes", "Mask labels"), () => openMaskEditor(fig));
+      card.append(img, cap, maskBtn);
+      return card;
+    }));
+  } catch {
+    box.hidden = true;
+  }
+}
+
+/* Complete Notes Studio */
+const NOTE_TEMPLATES = {
+  course: {
+    fr: {
+      title: "Fiche de cours",
+      content: "## Idées clés\n- **Notion 1** : explication simple\n- **Notion 2** : rôle et utilité\n\n## Exemples concrets\n- \n\n## Questions de vérification\nQ: Quelle est l’idée principale de ce chapitre ?\nR: ",
+    },
+    en: {
+      title: "Course sheet",
+      content: "## Key concepts\n- **Concept 1** : plain explanation\n- **Concept 2** : role and use case\n\n## Examples\n- \n\n## Self-check questions\nQ: What is the core idea of this chapter?\nA: ",
+    },
+  },
+  exam: {
+    fr: {
+      title: "Préparation d’examen",
+      content: "## Définitions indispensables\n- **Terme clé** : définition précise\n\n## Points souvent testés / Pièges\n- \n\n## Questions d’entraînement\nQ: \nR: ",
+    },
+    en: {
+      title: "Exam preparation",
+      content: "## Must-know definitions\n- **Key term** : clear definition\n\n## Common exam traps\n- \n\n## Practice questions\nQ: \nA: ",
+    },
+  },
+  lab: {
+    fr: {
+      title: "Compte rendu de TP",
+      content: "## Objectif du TP\n- \n\n## Étapes & Commandes\n- **Commande** : explication\n\n## Résultats observés\n- \n\n## Conclusion\n- ",
+    },
+    en: {
+      title: "Lab report",
+      content: "## Objective\n- \n\n## Steps & Commands\n- **Command** : purpose\n\n## Observed results\n- \n\n## Conclusion\n- ",
+    },
+  },
+  article: {
+    fr: {
+      title: "Lecture d’article",
+      content: "## Thèse principale\n- \n\n## Arguments & preuves\n- **Argument 1** : détail\n\n## Liens avec le cours & questions\n- ",
+    },
+    en: {
+      title: "Article notes",
+      content: "## Main thesis\n- \n\n## Key arguments\n- **Argument 1** : detail\n\n## Connections & questions\n- ",
+    },
+  },
+  cornell: {
+    fr: {
+      title: "Notes — Méthode Cornell",
+      content: "## Indices & Questions (colonne gauche)\nQ: Quel problème ce concept résout-il ?\nR: \n\n## Notes détaillées\n- **Concept** : explication\n\n## Synthèse en 3 lignes\n- ",
+    },
+    en: {
+      title: "Cornell Notes",
+      content: "## Cues & Questions\nQ: What problem does this concept solve?\nA: \n\n## Detailed notes\n- **Concept** : explanation\n\n## 3-line summary\n- ",
+    },
+  },
+};
+
+function showNotes(notes = [], cards = []) {
+  const selector = byId("noteSelector");
+  if (!selector) return;
+  const noteCards = cards.filter(c => c.note_id).length;
+  if (byId("noteCardsCount")) byId("noteCardsCount").textContent = String(noteCards || cards.length);
+  optionList(
+    selector,
+    [["", t("Nouvelle note", "New note")], ...notes.map(n => [n.id, n.title || t("Note sans titre", "Untitled note")])],
+    state.noteId
+  );
+  const current = notes.find(n => n.id === state.noteId);
+  if (current) {
+    byId("noteTitle").value = current.title || "";
+    byId("noteContent").value = current.content || "";
+    byId("deleteNoteBtn").hidden = false;
+  } else {
+    state.noteId = "";
+    byId("deleteNoteBtn").hidden = true;
+  }
+}
+
+byId("noteSelector")?.addEventListener("change", () => {
+  state.noteId = byId("noteSelector").value;
+  const notes = state.data?.notes || [];
+  const found = notes.find(n => n.id === state.noteId);
+  byId("noteTitle").value = found?.title || "";
+  byId("noteContent").value = found?.content || "";
+  byId("deleteNoteBtn").hidden = !found;
+  byId("noteStatus").textContent = "";
+});
+
+byId("newNoteBtn")?.addEventListener("click", () => {
+  state.noteId = "";
+  byId("noteSelector").value = "";
+  byId("noteTitle").value = "";
+  byId("noteContent").value = "";
+  byId("deleteNoteBtn").hidden = true;
+  byId("noteStatus").textContent = "";
+  byId("noteTitle").focus();
+});
+
+document.querySelectorAll("[data-note-tpl]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const lang = byId("language").value === "en" ? "en" : "fr";
+    const tpl = NOTE_TEMPLATES[btn.dataset.noteTpl]?.[lang];
+    if (!tpl) return;
+    if (!byId("noteTitle").value.trim()) byId("noteTitle").value = tpl.title;
+    const area = byId("noteContent");
+    area.value = area.value.trim() ? area.value.trim() + "\n\n" + tpl.content : tpl.content;
+    area.focus();
+  });
+});
+
+async function persistActiveNote() {
+  const title = byId("noteTitle").value.trim() || t("Note sans titre", "Untitled note");
+  const content = byId("noteContent").value;
+  const saved = await api("/study/notes", {
+    data: {document_id: requireDoc(), id: state.noteId || null, title, content},
+  });
+  state.noteId = saved.id;
+  await loadDashboard();
+  return saved;
+}
+
+bind("saveNoteBtn", async () => {
+  await persistActiveNote();
+  byId("noteStatus").textContent = t("Note enregistrée.", "Note saved.");
+});
+
+bind("deleteNoteBtn", async () => {
+  if (!state.noteId) return;
+  if (!confirm(t("Supprimer cette note ?", "Delete this note?"))) return;
+  await api("/study/" + requireDoc() + "/notes/" + state.noteId, {method: "DELETE"});
+  state.noteId = "";
+  byId("noteTitle").value = "";
+  byId("noteContent").value = "";
+  await loadDashboard();
+  byId("noteStatus").textContent = t("Note supprimée.", "Note deleted.");
+});
+
+bind("convertNoteToCards", async () => {
+  const saved = await persistActiveNote();
+  const result = await api("/study/" + requireDoc() + "/notes/" + saved.id + "/to-cards", {data: {}});
+  await loadDashboard();
+  byId("noteStatus").textContent = t(
+    result.count + " fiche(s) créée(s) depuis votre note !",
+    result.count + " flashcard(s) created from your note!"
+  );
+  notice(byId("noteStatus").textContent);
+});
+
+byId("notesReviewBtn")?.addEventListener("click", () => showPanel("cards"));
+byId("exportNoteBtn")?.addEventListener("click", () => {
+  const title = byId("noteTitle").value.trim() || "note-professeur-ia";
+  const body = "# " + title + "\n\n" + byId("noteContent").value;
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "note";
+  download(new Blob([body], {type: "text/markdown;charset=utf-8"}), slug + ".md");
+});
+
+function updateHudEngine() {
+  const pill = byId("enginePillText");
+  if (!pill) return;
+  const provider = applied("onlineProvider");
+  const labels = {
+    groq: "Online · Groq GPT-OSS 20B",
+    gemini: "Online · Gemini Flash-Lite",
+    mistral: "Online · Mistral Small",
+    ollama: t("Online · Ollama distant", "Online · Remote Ollama")
+  };
+  const model = applied("model") || state.settings.default_model || "";
+  pill.textContent = labels[provider] || (model ? "Local · " + model : t("Ollama local", "Local Ollama"));
+  syncConfiguredVoicePill();
+}
+byId("voiceNoticeToast")?.addEventListener("click", () => {
+  const toast = byId("voiceNoticeToast");
+  if (toast) toast.hidden = true;
+});
+const openSettingsDialog = () => {
+  const dlg = byId("settingsDialog");
+  if (!dlg) return;
+  syncRemoteTtsBoxes();
+  if (!dlg.open) dlg.showModal();
+};
+byId("openSettingsModal")?.addEventListener("click", openSettingsDialog);
+byId("activeVoicePill")?.addEventListener("click", openSettingsDialog);
+byId("closeSettingsDialog")?.addEventListener("click", () => byId("settingsDialog")?.close());
+byId("closeSettingsFooterBtn")?.addEventListener("click", () => byId("settingsDialog")?.close());
+byId("settingsDialog")?.addEventListener("click", event => {
+  if (event.target === byId("settingsDialog")) byId("settingsDialog").close();
+});
+
+(function initFuturisticHud() {
+  document.documentElement.dataset.theme = "emerald";
+
+  const mainEl = document.querySelector("main");
+  const sidebarBtn = byId("toggleSidebar");
+  const rightBtn = byId("toggleRightPanel");
+  const focusBtn = byId("focusCourseBtn");
+
+  const syncFocusBtn = () => {
+    if (!focusBtn || !mainEl) return;
+    const focused = mainEl.classList.contains("sidebar-collapsed") && mainEl.classList.contains("right-collapsed");
+    focusBtn.setAttribute("aria-pressed", String(focused));
+    focusBtn.textContent = focused
+      ? t("Quitter le grand écran", "Exit course focus")
+      : t("Mode grand écran", "Course focus");
+  };
+
+  const applySidebar = collapsed => {
+    if (!mainEl || !sidebarBtn) return;
+    mainEl.classList.toggle("sidebar-collapsed", collapsed);
+    sidebarBtn.setAttribute("aria-pressed", String(collapsed));
+    localStorage.setItem("studySidebarCollapsed", collapsed ? "1" : "");
+    syncFocusBtn();
+  };
+  sidebarBtn?.addEventListener("click", () => applySidebar(!mainEl.classList.contains("sidebar-collapsed")));
+
+  const applyRightPanel = collapsed => {
+    if (!mainEl || !rightBtn) return;
+    if (collapsed && preview && byId("reader").hidden) readerLayout(true);
+    mainEl.classList.toggle("right-collapsed", collapsed);
+    rightBtn.setAttribute("aria-pressed", String(collapsed));
+    syncFocusBtn();
+  };
+  rightBtn?.addEventListener("click", () => applyRightPanel(!mainEl.classList.contains("right-collapsed")));
+
+  const enterCourseFocusMode = () => {
+    if (!mainEl) return;
+    if (preview && byId("reader")?.hidden) readerLayout(true);
+    applySidebar(true);
+    applyRightPanel(true);
+  };
+  window.enterCourseFocusMode = enterCourseFocusMode;
+
+  focusBtn?.addEventListener("click", () => {
+    const focused = mainEl.classList.contains("sidebar-collapsed") && mainEl.classList.contains("right-collapsed");
+    if (!focused && preview && byId("reader").hidden) readerLayout(true);
+    applySidebar(!focused);
+    applyRightPanel(!focused);
+  });
+
+  byId("hideReaderVisual")?.addEventListener("click", () => showReaderVisual(null));
+  byId("expandReaderVisualBtn")?.addEventListener("click", () => {
+    if (lastReaderVisual?.visual) {
+      void presentFullscreenVisual(lastReaderVisual.visual, {
+        isIllustration: lastReaderVisual.isIllustration,
+        language: byId("language")?.value || "fr",
+        autoExplain: true,
+      });
+    }
+  });
+  byId("fsVisualCloseBtn")?.addEventListener("click", () => closeFullscreenVisual({stopAudio: true}));
+  byId("fsVisualPauseBtn")?.addEventListener("click", () => {
+    const frame = byId("fsVisualFrame");
+    const btn = byId("fsVisualPauseBtn");
+    if (player.paused) {
+      void player.play().catch(() => {});
+      frame?.classList.add("is-illuminated");
+      if (btn) btn.textContent = t("⏸ Pause", "⏸ Pause");
+    } else {
+      player.pause();
+      frame?.classList.remove("is-illuminated");
+      if (btn) btn.textContent = t("▶ Reprendre", "▶ Resume");
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !byId("fullscreenVisualStage")?.hidden) {
+      closeFullscreenVisual({stopAudio: true});
+    }
+  });
+  byId("hideReaderQuiz")?.addEventListener("click", () => showReaderQuiz(null));
+  byId("readerStartLesson")?.addEventListener("click", () => byId("lesson")?.click());
+  byId("readerContinueBtn")?.addEventListener("click", () => {
+    showReaderQuiz(null);
+    void run(continueFromCenterScreen, t("🧠 Poursuite du cours en cours…", "🧠 Continuing course…"));
+  });
+  byId("readerNextStepBtn")?.addEventListener("click", () => {
+    showReaderQuiz(null);
+    void run(async () => {
+      window.enterCourseFocusMode?.();
+      if (guidedLesson) {
+        await nextChapter();
+        return;
+      }
+      if (preview && selectedPage() < preview.pages) {
+        await continueFromCenterScreen();
+        return;
+      }
+      await nextChapter();
+    }, t("⏭ Passage à l’étape suivante…", "⏭ Moving to next step…"));
+  });
+  byId("readerQuizBtn")?.addEventListener("click", () => {
+    void run(async () => {
+      const page = selectedPage();
+      const chapters = quizChapters.length ? quizChapters : await api("/documents/" + requireDoc() + "/chapters");
+      quizChapters = chapters;
+      const chapter = chapters.find(c => c.start <= page && page <= c.end) || chapters[0] || null;
+      const result = await api("/study/quizzes", {
+        data: {...context(), count: 3, ...(chapter ? {chapter} : {})},
+        sendRemote: remote(),
+      });
+      state.quiz = result.id;
+      readerQuizForced = true;
+      await loadDashboard();
+      const activeQuiz = state.data?.quizzes.find(q => q.id === state.quiz);
+      if (activeQuiz) {
+        showReaderQuiz(activeQuiz, {force: true});
+        byId("readerQuizDock")?.scrollIntoView({behavior: "smooth", block: "nearest"});
+      }
+    });
+  });
+  byId("readerStopAudio")?.addEventListener("click", () => {
+    stopConversationLesson();
+    stopSpeaking();
+    closeFullscreenVisual({stopAudio: false});
+  });
+  byId("readerIllustrateBtn")?.addEventListener("click", () => {
+    const page = selectedPage();
+    const prompt = t("Illustre clairement la notion principale de cette section du cours.", "Clearly illustrate the main concept of this course section.");
+    void run(async () => {
+      notice(t("🎨 Génération de l’illustration contextuelle IA…", "🎨 Generating contextual AI illustration…"));
+      const res = await sendTutor("question", prompt, preview ? [page] : [], true, false, true, undefined, false, undefined, undefined, true, true);
+      if (res?.visual) {
+        await presentFullscreenVisual(res.visual, {
+          isIllustration: true,
+          narration: spokenText(res.answer || ""),
+          language: res.language || byId("language")?.value || "fr",
+          autoExplain: true,
+        });
+      }
+    });
+  });
+
+  const wideBtn = byId("toggleWideMode");
+  const applyWide = wide => {
+    document.body.classList.toggle("wide-layout", wide);
+    wideBtn?.setAttribute("aria-pressed", String(wide));
+    localStorage.setItem("studyWideMode", wide ? "1" : "");
+  };
+  applyWide(localStorage.getItem("studyWideMode") === "1");
+  wideBtn?.addEventListener("click", () => applyWide(!document.body.classList.contains("wide-layout")));
+
+  const themeSelect = byId("themeSelect");
+  const nightBtn = byId("quickNightToggle");
+  const brandTag = byId("brandThemeTag");
+  const validThemes = new Set(["originkit", "emerald", "night", "midnight", "paper"]);
+  const themeTagNames = {
+    originkit: "ORIGINKIT ACADEMY",
+    emerald: "EMERALD STUDIO",
+    night: "NUIT OLED",
+    midnight: "BLEU MINUIT",
+    paper: "JOUR · PAPIER",
+  };
+  if (localStorage.getItem("studyThemeMigrated") !== "originkit-v1") {
+    localStorage.setItem("studyThemeMigrated", "originkit-v1");
+    localStorage.setItem("studyTheme", "originkit");
+  }
+  let lastNonNightTheme = localStorage.getItem("studyPrevTheme") || "originkit";
+  const applyTheme = theme => {
+    const next = validThemes.has(theme) ? theme : "originkit";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("studyTheme", next);
+    if (next !== "night") {
+      lastNonNightTheme = next;
+      localStorage.setItem("studyPrevTheme", next);
+    }
+    if (themeSelect) themeSelect.value = next;
+    if (brandTag) brandTag.textContent = themeTagNames[next] || "ORIGINKIT ACADEMY";
+    window.OriginKitParticleDrift?.setTheme(next);
+    if (nightBtn) {
+      const isNight = next === "night";
+      nightBtn.setAttribute("aria-pressed", String(isNight));
+      nightBtn.textContent = isNight ? t("🌙 Nuit actif", "🌙 Night on") : t("🌙 Nuit", "🌙 Night");
+    }
+  };
+  applyTheme(localStorage.getItem("studyTheme") || "originkit");
+  themeSelect?.addEventListener("change", () => applyTheme(themeSelect.value));
+  nightBtn?.addEventListener("click", () => {
+    const isNight = document.documentElement.dataset.theme === "night";
+    applyTheme(isNight ? lastNonNightTheme : "night");
+  });
+
+  const bgSelect = byId("bgEffectSelect");
+  const syncBgSelect = () => {
+    if (!bgSelect) return;
+    bgSelect.value = window.OriginKitBackdrop?.getMode() || "lattice";
+  };
+  syncBgSelect();
+  bgSelect?.addEventListener("change", () => {
+    window.OriginKitBackdrop?.setMode(bgSelect.value);
+    syncBgSelect();
+  });
+
+  if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    document.addEventListener("pointermove", event => {
+      if (document.documentElement.dataset.theme !== "originkit") return;
+      const btn = event.target?.closest?.("button");
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      btn.style.setProperty("--bx", (event.clientX - rect.left) + "px");
+      btn.style.setProperty("--by", (event.clientY - rect.top) + "px");
+    }, { passive: true });
+  }
+
+  const navIconsBtn = byId("toggleNavIcons");
+  const studyNavEl = document.querySelector(".study-nav");
+  const navMainEl = document.querySelector("main");
+  const applyNavIcons = iconsOnly => {
+    studyNavEl?.classList.toggle("is-icons-only", iconsOnly);
+    navMainEl?.classList.toggle("nav-icons-only", iconsOnly);
+    navIconsBtn?.setAttribute("aria-pressed", String(iconsOnly));
+    if (navIconsBtn) {
+      navIconsBtn.textContent = iconsOnly ? "⊞" : t("⊟ Icônes", "⊟ Icons");
+    }
+    localStorage.setItem("studyNavIconsOnly", iconsOnly ? "1" : "");
+  };
+  applyNavIcons(localStorage.getItem("studyNavIconsOnly") === "1");
+  navIconsBtn?.addEventListener("click", () => applyNavIcons(!studyNavEl?.classList.contains("is-icons-only")));
+
+  if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    document.querySelectorAll("aside, .workspace, .study-nav").forEach(surface => {
+      let frame = 0;
+      surface.addEventListener("pointermove", event => {
+        if (frame) return;
+        const {clientX, clientY} = event;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const rect = surface.getBoundingClientRect();
+          surface.style.setProperty("--mx", (clientX - rect.left) + "px");
+          surface.style.setProperty("--my", (clientY - rect.top) + "px");
+        });
+      });
+    });
+  }
+
+  const zone = byId("uploadForm");
+  const fileInput = byId("file");
+  if (zone && fileInput) {
+    ["dragenter", "dragover"].forEach(type => zone.addEventListener(type, event => {
+      event.preventDefault();
+      zone.classList.add("is-dragover");
+    }));
+    ["dragleave", "drop"].forEach(type => zone.addEventListener(type, () => {
+      zone.classList.remove("is-dragover");
+    }));
+    zone.addEventListener("drop", event => {
+      event.preventDefault();
+      const dropped = event.dataTransfer?.files?.[0];
+      if (!dropped || typeof DataTransfer === "undefined") return;
+      const transfer = new DataTransfer();
+      transfer.items.add(dropped);
+      fileInput.files = transfer.files;
+    });
+  }
+})();
+
+byId("language").value = localStorage.getItem("studyLanguage") === "en" ? "en" : "fr";
+optionList(byId("profile"), profiles.map(p => [p.key, p.name]), localStorage.getItem("studyActive"));
+refreshLanguage();
+run(async () => {
+  const loadingSettings = api("/settings").then(settings => {state.settings = settings; refreshSettings();});
+  await Promise.all([loadLibrary(), loadingSettings]);
+});
