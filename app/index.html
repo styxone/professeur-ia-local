@@ -4,9 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=originkit-v26">
-  <script src="/assets/particle-drift.js?v=originkit-v26" defer></script>
-  <script src="/assets/study.js?v=originkit-v26" defer></script>
+  <link rel="stylesheet" href="/assets/study.css?v=originkit-v27">
+  <script src="/assets/particle-drift.js?v=originkit-v27" defer></script>
+  <script src="/assets/anime-professor.js?v=originkit-v27" defer></script>
+  <script src="/assets/study.js?v=originkit-v27" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -925,6 +926,7 @@
           <span></span><span></span><span></span><span></span><span></span>
         </div>
       </div>
+      <canvas id="profAnimeCanvas" class="prof-anime-canvas" width="360" height="360" hidden role="img" aria-label="Professeur IA Animé (FR/EN)"></canvas>
       <!-- Illustrated Gesturing Avatar: Temi (Female Professor) -->
       <svg id="profTemiSvg" class="professor-svg" viewBox="0 0 180 180" role="img" aria-label="Temi — Professeure IA animée" hidden>
         <defs>
@@ -1134,7 +1136,22 @@
     </div>
     <p class="hint" data-en="The avatar appears automatically when the professor explains, pauses on Pause, and hides on Stop.">L’avatar apparaît automatiquement quand le professeur explique, se fige en pause et disparaît à l’arrêt.</p>
     <div class="avatar-choice-grid" role="group" aria-label="Choix de l’avatar">
-      <button type="button" class="avatar-choice-card" data-avatar-choice="auto" aria-pressed="true">
+      <button type="button" class="avatar-choice-card" data-avatar-choice="anime" aria-pressed="true">
+        <span class="avatar-choice-thumb avatar-choice-icon avatar-choice-anime" aria-hidden="true">✨</span>
+        <strong data-en="Anime Studio (Auto FR/EN)">Animé Studio (Aria &amp; Léo)</strong>
+        <span data-en="Lip-sync + course gaze (FR/EN)">Synchro lèvres + suivi du cours</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="anime-f" aria-pressed="false">
+        <span class="avatar-choice-thumb avatar-choice-icon avatar-choice-anime" aria-hidden="true">👩‍🏫</span>
+        <strong data-en="Aria (Anime Prof)">Aria (Animé Féminin)</strong>
+        <span data-en="Animated anime tutor · FR/EN">Professeure animée · FR/EN</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="anime-m" aria-pressed="false">
+        <span class="avatar-choice-thumb avatar-choice-icon avatar-choice-anime" aria-hidden="true">👨‍🏫</span>
+        <strong data-en="Léo (Anime Prof)">Léo (Animé Masculin)</strong>
+        <span data-en="Animated anime tutor · FR/EN">Professeur animé · FR/EN</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="auto" aria-pressed="false">
         <span class="avatar-choice-duo" aria-hidden="true">
           <img src="/assets/professor-temi-1.jpg?v=originkit-v9" alt="">
           <img src="/assets/professor-male-1.jpg?v=originkit-v9" alt="">

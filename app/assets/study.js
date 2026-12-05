@@ -524,7 +524,7 @@ bind("applySettings", async () => {
   ]) localStorage.setItem(preference(name), value);
   refreshSettings();
   syncConfiguredVoicePill({notify: true});
-  if (avatarStyle === "auto" || avatarStyle === "cartoon") applyAvatarStyle(avatarStyle);
+  if (avatarStyle === "auto" || avatarStyle === "cartoon" || avatarStyle === "anime") applyAvatarStyle(avatarStyle);
   byId("applyStatus").textContent = key
     ? t("Paramètres appliqués. Clé Gemini enregistrée.", "Settings applied. Gemini key saved.")
     : openaiKey
@@ -3179,15 +3179,31 @@ function activeAvatarVideoUrl(kind) {
   if (kind === "custom" && avatarCustomType === "video" && avatarMediaUrl) return avatarMediaUrl;
   return AVATAR_VIDEOS[kind] || "";
 }
-const VALID_AVATAR_STYLES = new Set(["auto", "temi", "male", "cartoon", "custom", "off"]);
-if (localStorage.getItem("studyAvatarMigrated") !== "photo-gestures-v3") {
-  localStorage.setItem("studyAvatarMigrated", "photo-gestures-v3");
-  localStorage.setItem("studyAvatarStyle", "auto");
+const VALID_AVATAR_STYLES = new Set(["anime", "anime-f", "anime-m", "auto", "temi", "male", "cartoon", "custom", "off"]);
+if (localStorage.getItem("studyAvatarMigrated") !== "anime-studio-v1") {
+  localStorage.setItem("studyAvatarMigrated", "anime-studio-v1");
+  localStorage.setItem("studyAvatarStyle", "anime");
 }
 let avatarStyle = VALID_AVATAR_STYLES.has(localStorage.getItem("studyAvatarStyle"))
   ? localStorage.getItem("studyAvatarStyle")
-  : "auto";
-if (avatarStyle === "custom" && !avatarMediaUrl) avatarStyle = "auto";
+  : "anime";
+if (avatarStyle === "custom" && !avatarMediaUrl) avatarStyle = "anime";
+let animeAvatarEngine = null;
+function ensureAnimeEngine() {
+  const cv = byId("profAnimeCanvas");
+  if (!animeAvatarEngine && cv && window.ProfesseurAnimeAvatar?.createEngine) {
+    animeAvatarEngine = window.ProfesseurAnimeAvatar.createEngine(cv);
+  }
+  return animeAvatarEngine;
+}
+function isAnimeAvatarKind(kind) {
+  return kind === "anime" || kind === "anime-f" || kind === "anime-m";
+}
+function animeAvatarGender(kind) {
+  if (kind === "anime-m") return "male";
+  if (kind === "anime-f") return "female";
+  return isMaleVoiceActive() ? "male" : "female";
+}
 let avatarPoseIdx = 0;
 let avatarLastGestureTs = 0;
 let avatarSilentSince = 0;
@@ -3219,6 +3235,11 @@ function setAvatarPoseLayer(idx) {
 
 function avatarSpeakingLabel() {
   const kind = resolvedAvatarKind();
+  if (isAnimeAvatarKind(kind)) {
+    return animeAvatarGender(kind) === "male"
+      ? t("Léo explique…", "Léo explains…")
+      : t("Aria explique…", "Aria explains…");
+  }
   if (kind === "temi") return t("Temi explique…", "Temi explains…");
   if (kind === "male") return t("Professeur explique…", "Professor explains…");
   if (kind === "cartoon") return isMaleVoiceActive() ? t("Professeur explique…", "Professor explains…") : t("Temi explique…", "Temi explains…");
@@ -3230,6 +3251,9 @@ function syncAvatarPickerUi() {
   const btn = byId("openAvatarPicker");
   const kind = resolvedAvatarKind();
   const labels = {
+    anime: animeAvatarGender("anime") === "male" ? t("🎭 Léo (Animé)", "🎭 Léo (Anime)") : t("🎭 Aria (Animé)", "🎭 Aria (Anime)"),
+    "anime-f": t("🎭 Aria (Animé)", "🎭 Aria (Anime)"),
+    "anime-m": t("🎭 Léo (Animé)", "🎭 Léo (Anime)"),
     auto: kind === "male" ? t("🎭 Professeur", "🎭 Professor") : t("🎭 Temi", "🎭 Temi"),
     temi: t("🎭 Temi", "🎭 Temi"),
     male: t("🎭 Professeur", "🎭 Professor"),
@@ -3244,20 +3268,33 @@ function syncAvatarPickerUi() {
 }
 
 function applyAvatarStyle(style) {
-  avatarStyle = VALID_AVATAR_STYLES.has(style) ? style : "auto";
-  localStorage.setItem("studyAvatarStyle", avatarStyle === "custom" ? "auto" : avatarStyle);
+  avatarStyle = VALID_AVATAR_STYLES.has(style) ? style : "anime";
+  localStorage.setItem("studyAvatarStyle", avatarStyle === "custom" ? "anime" : avatarStyle);
   const kind = resolvedAvatarKind();
   const frame = byId("avatarPortraitFrame");
+  const animeCanvas = byId("profAnimeCanvas");
   const temiSvg = byId("profTemiSvg");
   const maleSvg = byId("profMaleSvg");
   const vid = byId("profAvatarVideo");
   const poseImgs = [0, 1, 2, 3].map(i => byId("profPose" + i));
 
+  const showAnime = isAnimeAvatarKind(kind);
   const showPortrait = kind === "temi" || kind === "male" || kind === "custom";
   const maleVoice = isMaleVoiceActive();
   if (frame) frame.toggleAttribute("hidden", !showPortrait);
+  if (animeCanvas) animeCanvas.toggleAttribute("hidden", !showAnime);
   if (temiSvg) temiSvg.toggleAttribute("hidden", !(kind === "cartoon" && !maleVoice));
   if (maleSvg) maleSvg.toggleAttribute("hidden", !(kind === "cartoon" && maleVoice));
+  if (showAnime) {
+    if (vid) { vid.pause(); vid.toggleAttribute("hidden", true); }
+    ensureAnimeEngine()?.updateAndDraw({
+      gender: animeAvatarGender(kind),
+      language: byId("language")?.value || "fr",
+      speaking: Boolean(byId("professorAvatarDock")?.classList.contains("is-speaking")),
+      paused: Boolean(byId("professorAvatarDock")?.classList.contains("is-paused")),
+      level: 0,
+    });
+  }
 
   if (kind === "temi" || kind === "male") {
     const videoSrc = activeAvatarVideoUrl(kind);
@@ -3324,7 +3361,7 @@ function applyAvatarStyle(style) {
 }
 applyAvatarStyle(avatarStyle);
 byId("voice")?.addEventListener("change", () => {
-  if (avatarStyle === "auto" || avatarStyle === "cartoon") applyAvatarStyle(avatarStyle);
+  if (avatarStyle === "auto" || avatarStyle === "cartoon" || avatarStyle === "anime") applyAvatarStyle(avatarStyle);
 });
 
 function ensureAvatarAnalyser() {
@@ -3354,7 +3391,7 @@ function setProfessorAvatar(mode) {
     dock.hidden = true;
     return;
   }
-  if (mode === "speaking" && (avatarStyle === "auto" || avatarStyle === "cartoon")) applyAvatarStyle(avatarStyle);
+  if (mode === "speaking" && (avatarStyle === "auto" || avatarStyle === "cartoon" || avatarStyle === "anime")) applyAvatarStyle(avatarStyle);
   if (avatarRaf) {
     cancelAnimationFrame(avatarRaf);
     avatarRaf = 0;
@@ -3380,6 +3417,16 @@ function setProfessorAvatar(mode) {
     mouths.forEach(m => { m.style.transform = "scaleY(0.28)"; });
     eqBars.forEach(bar => { bar.style.height = "4px"; });
     if (vid && !vid.hidden) vid.pause();
+    const kPaused = resolvedAvatarKind();
+    if (isAnimeAvatarKind(kPaused)) {
+      ensureAnimeEngine()?.updateAndDraw({
+        gender: animeAvatarGender(kPaused),
+        language: byId("language")?.value || "fr",
+        speaking: false,
+        paused: true,
+        level: 0,
+      });
+    }
     return;
   }
   dock.classList.remove("is-paused");
@@ -3406,12 +3453,24 @@ function setProfessorAvatar(mode) {
   const tick = ts => {
     if (!dock.classList.contains("is-speaking")) return;
     let level = 0;
+    let lowBand = 0;
+    let midBand = 0;
+    let highBand = 0;
     let hasLiveAudio = false;
     if (avatarAnalyser && avatarData) {
       avatarAnalyser.getByteFrequencyData(avatarData);
-      let sum = 0;
-      for (let i = 1; i < Math.min(24, avatarData.length); i++) sum += avatarData[i];
+      let sum = 0, lo = 0, md = 0, hi = 0;
+      for (let i = 1; i < Math.min(24, avatarData.length); i++) {
+        const v = avatarData[i];
+        sum += v;
+        if (i <= 5) lo += v;
+        else if (i <= 13) md += v;
+        else hi += v;
+      }
       level = sum / (23 * 255);
+      lowBand = lo / (5 * 255);
+      midBand = md / (8 * 255);
+      highBand = hi / (10 * 255);
       hasLiveAudio = !player.paused && Boolean(player.getAttribute("src"));
     }
     const speakingNow = hasLiveAudio ? level > 0.014 : true;
@@ -3420,6 +3479,24 @@ function setProfessorAvatar(mode) {
     const fsStage = byId("fullscreenVisualStage");
     if (fsStage && !fsStage.hidden) {
       fsStage.style.setProperty("--voice-lvl", effective.toFixed(2));
+    }
+
+    const activeKind = resolvedAvatarKind();
+    if (isAnimeAvatarKind(activeKind)) {
+      const activeWordEl = karaokeState?.words?.[karaokeState.lastWordIdx];
+      ensureAnimeEngine()?.updateAndDraw({
+        ts,
+        gender: animeAvatarGender(activeKind),
+        language: byId("language")?.value || "fr",
+        speaking: speakingNow,
+        paused: false,
+        level: effective,
+        low: lowBand || effective * 0.55,
+        mid: midBand || effective * 0.5,
+        high: highBand || effective * 0.35,
+        currentWord: activeWordEl?.textContent || "",
+        followingCourse: Boolean(preview && !byId("reader")?.hidden),
+      });
     }
 
     if (useMultiPose) {

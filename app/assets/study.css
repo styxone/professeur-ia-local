@@ -5159,3 +5159,19 @@ header.top {
   border-color: rgba(244, 63, 94, 0.85);
   box-shadow: 0 0 12px rgba(244, 63, 94, 0.28);
 }
+
+/* Studio Live2D-style Anime Professor Canvas */
+.prof-anime-canvas {
+  width: 158px;
+  height: 158px;
+  display: block;
+  border-radius: 1.15rem;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), 0 0 22px rgba(45, 212, 191, 0.24);
+}
+.prof-anime-canvas[hidden] {
+  display: none;
+}
+.avatar-choice-anime {
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.22), rgba(99, 102, 241, 0.28)) !important;
+  border: 1px solid rgba(56, 189, 248, 0.48);
+}
