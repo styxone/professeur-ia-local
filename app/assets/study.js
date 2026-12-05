@@ -5423,14 +5423,18 @@ function renderLearnCatalog(payload) {
   } else {
     const scopeCount = learnCatalog.platform === "google"
       ? (payload.google_total || payload.total)
-      : learnCatalog.platform === "open"
-        ? (payload.open_total || payload.total)
-        : payload.catalog_total;
+      : learnCatalog.platform === "aws"
+        ? (payload.aws_total || payload.total)
+        : learnCatalog.platform === "open"
+          ? (payload.open_total || payload.total)
+          : payload.catalog_total;
     const scopeName = learnCatalog.platform === "google"
       ? t("formations officielles Google gratuites (IA, Machine Learning, Web.dev, Rédaction tech)", "official free Google courses (AI, ML, Web.dev, Tech Writing)")
-      : learnCatalog.platform === "open"
-        ? t("formations open-source gratuites en français (Python, MDN Web, Kubernetes, Pro Git)", "free open-source courses (Python, MDN Web, Kubernetes, Pro Git)")
-        : t("formations gratuites Google & Open Source vérifiées — import multi-chapitres en 1 clic", "verified free Google & Open Source courses — 1-click multi-chapter import");
+      : learnCatalog.platform === "aws"
+        ? t("formations officielles Amazon AWS gratuites en français (Cloud Practitioner, EC2, S3, IAM, Lambda, Bedrock…)", "official free Amazon AWS courses (Cloud Practitioner, EC2, S3, IAM, Lambda, Bedrock…)")
+        : learnCatalog.platform === "open"
+          ? t("formations open-source gratuites en français (Python, MDN Web, Kubernetes, Pro Git)", "free open-source courses (Python, MDN Web, Kubernetes, Pro Git)")
+          : t("formations gratuites Google, AWS & Open Source vérifiées — import multi-chapitres en 1 clic", "verified free Google, AWS & Open Source courses — 1-click multi-chapter import");
     meta.textContent = scopeCount.toLocaleString(byId("language").value === "en" ? "en-US" : "fr-FR") + " " + scopeName;
   }
 
