@@ -33,7 +33,25 @@ This guide walks new users, contributors, and packagers through every prerequisi
 
 ## 2. Automated Installation (Recommended)
 
-### A. Windows (PowerShell)
+### A. Windows — All-in-One Prerequisite Installer (`setup-professeur-ia.ps1` / `INSTALLER_PROFESSEUR_IA.bat`)
+
+On a fresh Windows 10/11 (64-bit) PC with **nothing pre-installed**, simply double-click **`INSTALLER_PROFESSEUR_IA.bat`** or run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-professeur-ia.ps1
+```
+
+This single script automatically:
+1. Installs **Python 3.12 (64-bit)** via `winget` if Python 3.11+ is missing.
+2. Installs and starts **Ollama** via `winget` (skip with `-SkipOllama` if using a free Gemini/Groq API key).
+3. Creates `.venv` and installs all core dependencies (FastAPI, Uvicorn, PyPDF, free Microsoft Edge Neural TTS, PyAV, WebSockets).
+4. Installs **Whisper** local speech-to-text and offline **Piper** French neural voices (skip with `-Minimal`).
+5. Pulls the local Ollama tutor and semantic search models (`llama3.2:3b` + `embeddinggemma`).
+6. Verifies Python bytecode compilation and creates a **Desktop shortcut (`Professeur IA`)** + **`LANCER_PROFESSEUR_IA.bat`** (auto-starts server and opens `http://127.0.0.1:8000`).
+
+Available flags for `setup-professeur-ia.ps1`: `-SkipOllama`, `-Minimal`, `-Ocr`, `-RunTests`, `-NoShortcut`, `-Launch`.
+
+### B. Windows — Advanced Component Installer (`install.ps1`)
 
 Open PowerShell in the project folder:
 

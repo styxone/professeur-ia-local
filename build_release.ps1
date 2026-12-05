@@ -31,6 +31,7 @@ $zipPath = Join-Path $outDir "professeur-ia-local-$Version.zip"
 
 $include = @(
     'app', 'tests',
+    'setup-professeur-ia.ps1', 'INSTALLER_PROFESSEUR_IA.bat', 'LANCER_PROFESSEUR_IA.bat',
     'install.ps1', 'start.ps1', 'install.sh', 'start.sh', 'build_release.ps1',
     'requirements.txt', 'requirements-voice.txt', 'requirements-ocr.txt',
     'README.md', 'INSTALL.md', 'GUIDE_INSTALLATION_ET_COMPILATION.md', 'VALIDATION.md',

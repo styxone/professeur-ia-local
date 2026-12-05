@@ -50,6 +50,25 @@ Ce document explique **tous les prérequis**, la **procédure d’installation p
 
 ## 3. Procédure d’installation pas à pas (Windows)
 
+### Méthode 1 — Installation tout-en-un en 1 clic (recommandée pour un nouveau PC)
+
+Double-cliquez simplement sur **`INSTALLER_PROFESSEUR_IA.bat`** (ou lancez `setup-professeur-ia.ps1` dans PowerShell) :
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-professeur-ia.ps1
+```
+
+Ce script installe **automatiquement tous les prérequis manquants** via `winget` :
+- **Python 3.12 (64 bits)** si absent,
+- **Ollama** (sauf option `-SkipOllama`),
+- L’environnement `.venv` et toutes les dépendances (FastAPI, Uvicorn, PyPDF, **Microsoft Edge Neural TTS gratuit**, Whisper micro local, voix hors ligne Piper),
+- Les modèles Ollama locaux (`llama3.2:3b` + `embeddinggemma`),
+- Un **raccourci sur le Bureau (`Professeur IA`)** et **`LANCER_PROFESSEUR_IA.bat`** qui lance le serveur et ouvre automatiquement `http://127.0.0.1:8000`.
+
+Options utiles : `-SkipOllama` (sans Ollama, mode clé Gemini/Groq), `-Minimal` (installation ultra-rapide), `-Ocr`, `-RunTests`, `-Launch`.
+
+### Méthode 2 — Installation avancée via `install.ps1`
+
 Ouvrir **PowerShell** dans le dossier du projet (`professeur-ia-local`) :
 
 ```powershell

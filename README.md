@@ -70,29 +70,22 @@ flowchart LR
 
 For full step-by-step instructions, manual setup, troubleshooting, and desktop packaging, read **[`INSTALL.md`](./INSTALL.md)**.
 
-### Windows (PowerShell)
+### Windows (1-Click All-in-One Installer — Installs Python, Ollama, Voices & Shortcuts Automatically)
 
-```powershell
-git clone https://github.com/styxone/professeur-ia-local.git
-cd professeur-ia-local
+1. Download or clone the repository:
+   ```powershell
+   git clone https://github.com/styxone/professeur-ia-local.git
+   cd professeur-ia-local
+   ```
+2. **Double-click `INSTALLER_PROFESSEUR_IA.bat`** — or run the PowerShell prerequisite installer directly:
+   ```powershell
+   # Full all-in-one install (automatically installs Python 3.12, Ollama, Whisper, offline Piper voices, free Edge TTS & Desktop shortcut)
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-professeur-ia.ps1
 
-# Allow local scripts for this PowerShell session
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-
-# Option A: Full install (Local Ollama + Whisper mic + Offline Piper voices + OCR + Semantic index + Tests)
-.\install.ps1 -Voice -Piper -Ocr -Semantic -Tests
-
-# Option B: Fast lightweight install (no Ollama needed; works immediately with free Edge Neural voices + Gemini/Groq key)
-.\install.ps1 -Voice -SkipModel
-```
-
-Start the server:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 -Semantic
-```
-
-Open **`http://127.0.0.1:8000`** in your browser.
+   # Fast cloud-ready install (skips Ollama; installs Python, free Edge Neural TTS + Whisper & launches immediately)
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-professeur-ia.ps1 -SkipOllama -Launch
+   ```
+3. **Double-click `LANCER_PROFESSEUR_IA.bat`** (or the **Professeur IA** Desktop shortcut) to start the server and open **`http://127.0.0.1:8000`** automatically!
 
 ### macOS / Linux (Bash)
 
