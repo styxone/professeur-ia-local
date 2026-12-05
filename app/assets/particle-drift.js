@@ -1,6 +1,7 @@
-/* OriginKit Backdrops ("ASCII Rain" + "Lattice Flight" + "Particle Drift")
+/* OriginKit Backdrops ("Wire Terrain 4" + "ASCII Rain" + "Lattice Flight" + "Particle Drift")
  * Pure offline vanilla Canvas2D / WebGL ports for Professeur IA.
  * Sources:
+ *   - https://www.originkit.dev/components/wire-terrain
  *   - https://www.originkit.dev/components/ascii-rain
  *   - https://www.originkit.dev/components/lattice-flight
  *   - https://www.originkit.dev/components/particle-drift
@@ -10,15 +11,15 @@
 
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-  // Migrate once so newly installed ASCII Rain is showcased right away
-  if (localStorage.getItem("studyBgMigrated") !== "ascii-rain-v1") {
-    localStorage.setItem("studyBgMigrated", "ascii-rain-v1");
-    localStorage.setItem("studyBgEffect", reducedMotion ? "off" : "ascii-rain");
+  // Preserve user selection; only initialize once if unset
+  if (!localStorage.getItem("studyBgMigrated")) {
+    localStorage.setItem("studyBgMigrated", "wire-terrain-v1");
+    localStorage.setItem("studyBgEffect", reducedMotion ? "off" : "wire-terrain");
   }
-  const VALID_MODES = new Set(["ascii-rain", "lattice", "particles", "off"]);
+  const VALID_MODES = new Set(["wire-terrain", "ascii-rain", "lattice", "particles", "off"]);
   let currentMode = VALID_MODES.has(localStorage.getItem("studyBgEffect"))
     ? localStorage.getItem("studyBgEffect")
-    : (reducedMotion ? "off" : "ascii-rain");
+    : (reducedMotion ? "off" : "wire-terrain");
   let currentTheme = document.documentElement.dataset.theme || "originkit";
 
   function parseColor(input, fb) {
@@ -621,18 +622,163 @@ void main(){
     };
   }
 
+  /* ═════════════════════════ 4. WIRE TERRAIN 4 (OriginKit 3D Wireframe Mountain Flyover) ═════════════════════════ */
+  function createWireTerrainRenderer(canvas) {
+    if (!canvas) return { start() {}, stop() {}, canvas: null };
+    const ctx = canvas.getContext("2d", { alpha: true });
+    if (!ctx) return { start() {}, stop() {}, canvas };
+
+    const PRESETS = {
+      originkit: { ridge: "56,189,248", valley: "129,140,248", peak: "45,212,191", horizon: "rgba(56,189,248,0.16)", alpha: 0.78 },
+      emerald:   { ridge: "52,211,153", valley: "13,148,136",  peak: "167,243,208", horizon: "rgba(52,211,153,0.16)", alpha: 0.76 },
+      night:     { ridge: "34,211,238", valley: "74,222,128",  peak: "186,230,253", horizon: "rgba(34,211,238,0.14)", alpha: 0.72 },
+      midnight:  { ridge: "96,165,250", valley: "167,139,250", peak: "224,242,254", horizon: "rgba(96,165,250,0.16)", alpha: 0.76 },
+      paper:     { ridge: "30,64,175",  valley: "71,85,105",   peak: "15,118,110",  horizon: "rgba(30,64,175,0.06)",  alpha: 0.24 },
+    };
+
+    let dpr = 1, cw = 1, ch = 1, raf = 0, last = 0, travel = 0;
+    let camX = 0, camTilt = 0;
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      cw = Math.max(1, Math.round(window.innerWidth));
+      ch = Math.max(1, Math.round(window.innerHeight));
+      canvas.width = Math.round(cw * dpr);
+      canvas.height = Math.round(ch * dpr);
+      canvas.style.width = cw + "px";
+      canvas.style.height = ch + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function terrainHeight(gx, gz) {
+      // Multi-octave ridge noise forming dramatic valleys in center & peaks on flanks
+      const canyon = Math.min(1, Math.abs(gx) / 9.5);
+      const ridge1 = Math.sin(gx * 0.42 + gz * 0.24) * Math.cos(gx * 0.19 - gz * 0.31);
+      const ridge2 = Math.sin(gx * 0.95 - gz * 0.62) * 0.48;
+      const ridge3 = Math.cos(gx * 1.7 + gz * 1.15) * 0.22;
+      const mountain = Math.abs(ridge1 + ridge2 + ridge3);
+      return (0.25 + canyon * canyon * 2.4) * (1.2 + mountain * 2.1);
+    }
+
+    const COLS = 44;
+    const ROWS = 34;
+
+    const render = now => {
+      raf = 0;
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      travel += dt * 3.1;
+
+      const preset = PRESETS[currentTheme] || PRESETS.originkit;
+      camX += (pointer.nx * 2.2 - camX) * Math.min(1, dt * 3.2);
+      camTilt += (pointer.ny * 26 - camTilt) * Math.min(1, dt * 3.2);
+
+      ctx.clearRect(0, 0, cw, ch);
+
+      const horizonY = ch * 0.41 + camTilt;
+      const fov = Math.min(cw, ch) * 0.88;
+      const camH = 4.6;
+      const zSpacing = 1.15;
+      const xSpacing = 0.92;
+      const zFrac = travel % zSpacing;
+      const zBase = Math.floor(travel / zSpacing);
+
+      // Soft horizon atmospheric glow
+      const glow = ctx.createLinearGradient(0, horizonY - ch * 0.22, 0, horizonY + ch * 0.32);
+      glow.addColorStop(0, "rgba(0,0,0,0)");
+      glow.addColorStop(0.5, preset.horizon);
+      glow.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, horizonY - ch * 0.22, cw, ch * 0.54);
+
+      // Project grid vertices back-to-front
+      const grid = new Array(ROWS);
+      for (let r = 0; r < ROWS; r++) {
+        const zWorldIndex = zBase + (ROWS - 1 - r);
+        const z = (ROWS - 1 - r) * zSpacing - zFrac + 1.4;
+        const depth = Math.max(0.4, z);
+        const fade = Math.max(0, Math.min(1, 1 - (depth / (ROWS * zSpacing))));
+        const rowPts = new Array(COLS);
+        for (let c = 0; c < COLS; c++) {
+          const gx = (c - (COLS - 1) * 0.5) * xSpacing;
+          const h = terrainHeight(gx, zWorldIndex * 0.45);
+          const wx = gx - camX;
+          const wy = camH - h;
+          const sx = cw * 0.5 + (wx * fov) / depth;
+          const sy = horizonY + (wy * fov) / depth;
+          rowPts[c] = { sx, sy, h, fade };
+        }
+        grid[r] = rowPts;
+      }
+
+      ctx.lineJoin = "round";
+      // Draw horizontal ridge contours (back-to-front) + longitudinal ribs
+      for (let r = 0; r < ROWS; r++) {
+        const row = grid[r];
+        const rowFade = row[0].fade;
+        if (rowFade <= 0.02) continue;
+        const a = (rowFade * rowFade * preset.alpha).toFixed(3);
+        ctx.strokeStyle = r % 3 === 0 ? `rgba(${preset.ridge},${a})` : `rgba(${preset.valley},${a})`;
+        ctx.lineWidth = 0.75 + rowFade * 0.85;
+        ctx.beginPath();
+        for (let c = 0; c < COLS; c++) {
+          const pt = row[c];
+          if (c === 0) ctx.moveTo(pt.sx, pt.sy);
+          else ctx.lineTo(pt.sx, pt.sy);
+        }
+        ctx.stroke();
+
+        // Subtle longitudinal wireframe connectors
+        if (r > 0) {
+          const prev = grid[r - 1];
+          const la = (rowFade * rowFade * preset.alpha * 0.52).toFixed(3);
+          ctx.strokeStyle = `rgba(${preset.peak},${la})`;
+          ctx.lineWidth = 0.6 + rowFade * 0.4;
+          ctx.beginPath();
+          for (let c = 0; c < COLS; c += 2) {
+            ctx.moveTo(prev[c].sx, prev[c].sy);
+            ctx.lineTo(row[c].sx, row[c].sy);
+          }
+          ctx.stroke();
+        }
+      }
+
+      raf = requestAnimationFrame(render);
+    };
+
+    return {
+      canvas,
+      start() {
+        if (raf) return;
+        last = performance.now();
+        raf = requestAnimationFrame(render);
+      },
+      stop() {
+        if (!raf) return;
+        cancelAnimationFrame(raf);
+        raf = 0;
+        ctx.clearRect(0, 0, cw, ch);
+      },
+    };
+  }
+
   const latticeCanvas = document.getElementById("latticeFlightCanvas");
   const particleCanvas = document.getElementById("particleDriftCanvas");
   const asciiCanvas = document.getElementById("asciiRainCanvas");
+  const wireCanvas = document.getElementById("wireTerrainCanvas");
   const lattice = createLatticeFlightRenderer(latticeCanvas);
   const particles = createParticleDriftRenderer(particleCanvas);
   const asciiRain = createAsciiRainRenderer(asciiCanvas);
+  const wireTerrain = createWireTerrainRenderer(wireCanvas);
 
   function sync() {
-    const allowBg = currentTheme !== "paper" && currentMode !== "off";
+    const allowBg = currentMode !== "off" && (currentTheme !== "paper" || currentMode === "wire-terrain");
     const showLattice = allowBg && currentMode === "lattice" && !document.hidden;
     const showParticles = allowBg && currentMode === "particles" && !document.hidden;
     const showAscii = allowBg && currentMode === "ascii-rain" && !document.hidden;
+    const showWire = allowBg && currentMode === "wire-terrain" && !document.hidden;
 
     document.documentElement.classList.toggle("has-live-bg", allowBg);
     document.documentElement.dataset.bgEffect = allowBg ? currentMode : "off";
@@ -640,22 +786,24 @@ void main(){
     if (latticeCanvas) latticeCanvas.hidden = !showLattice;
     if (particleCanvas) particleCanvas.hidden = !showParticles;
     if (asciiCanvas) asciiCanvas.hidden = !showAscii;
+    if (wireCanvas) wireCanvas.hidden = !showWire;
 
     if (showLattice) lattice.start(); else lattice.stop();
     if (showParticles) particles.start(); else particles.stop();
     if (showAscii) asciiRain.start(); else asciiRain.stop();
+    if (showWire) wireTerrain.start(); else wireTerrain.stop();
   }
 
   const api = {
     getMode: () => currentMode,
     isEnabled: () => currentMode !== "off",
     setMode(mode) {
-      currentMode = VALID_MODES.has(mode) ? mode : "ascii-rain";
+      currentMode = VALID_MODES.has(mode) ? mode : "wire-terrain";
       localStorage.setItem("studyBgEffect", currentMode);
       sync();
     },
     setEnabled(next) {
-      api.setMode(next ? "ascii-rain" : "off");
+      api.setMode(next ? "wire-terrain" : "off");
     },
     setTheme(theme) {
       currentTheme = theme || "originkit";
