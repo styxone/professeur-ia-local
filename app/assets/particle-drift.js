@@ -1,6 +1,7 @@
-/* OriginKit WebGL Backdrops ("Lattice Flight" + "Particle Drift")
- * Pure offline vanilla WebGL ports for Professeur IA.
+/* OriginKit Backdrops ("ASCII Rain" + "Lattice Flight" + "Particle Drift")
+ * Pure offline vanilla Canvas2D / WebGL ports for Professeur IA.
  * Sources:
+ *   - https://www.originkit.dev/components/ascii-rain
  *   - https://www.originkit.dev/components/lattice-flight
  *   - https://www.originkit.dev/components/particle-drift
  */
@@ -9,15 +10,15 @@
 
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-  // Migrate once so newly installed Lattice Flight is showcased right away
-  if (localStorage.getItem("studyBgMigrated") !== "lattice-v1") {
-    localStorage.setItem("studyBgMigrated", "lattice-v1");
-    localStorage.setItem("studyBgEffect", reducedMotion ? "off" : "lattice");
+  // Migrate once so newly installed ASCII Rain is showcased right away
+  if (localStorage.getItem("studyBgMigrated") !== "ascii-rain-v1") {
+    localStorage.setItem("studyBgMigrated", "ascii-rain-v1");
+    localStorage.setItem("studyBgEffect", reducedMotion ? "off" : "ascii-rain");
   }
-  const VALID_MODES = new Set(["lattice", "particles", "off"]);
+  const VALID_MODES = new Set(["ascii-rain", "lattice", "particles", "off"]);
   let currentMode = VALID_MODES.has(localStorage.getItem("studyBgEffect"))
     ? localStorage.getItem("studyBgEffect")
-    : (reducedMotion ? "off" : "lattice");
+    : (reducedMotion ? "off" : "ascii-rain");
   let currentTheme = document.documentElement.dataset.theme || "originkit";
 
   function parseColor(input, fb) {
@@ -504,36 +505,157 @@ void main(){
     };
   }
 
+  /* ═════════════════════════ 3. ASCII RAIN (OriginKit Digital Glyph Cascade) ═════════════════════════ */
+  function createAsciiRainRenderer(canvas) {
+    if (!canvas) return { start() {}, stop() {}, canvas: null };
+    const ctx = canvas.getContext("2d", { alpha: true });
+    if (!ctx) return { start() {}, stop() {}, canvas };
+
+    const GLYPHS = "01{}[]<>/\\|=+*~^:;.·#$%@&!?λ∑ΔπΩαβ0123456789ABCDEF";
+    const PRESETS = {
+      originkit: { head: "#e0f2fe", mid: "#38bdf8", tail: "#6366f1", glow: "rgba(56,189,248,0.65)", fade: "rgba(6,11,24,0.16)", maxAlpha: 0.62 },
+      emerald:   { head: "#ecfdf5", mid: "#34d399", tail: "#0d9488", glow: "rgba(52,211,153,0.62)", fade: "rgba(4,16,14,0.17)", maxAlpha: 0.60 },
+      night:     { head: "#dcfce7", mid: "#4ade80", tail: "#15803d", glow: "rgba(74,222,128,0.65)", fade: "rgba(4,8,12,0.18)", maxAlpha: 0.58 },
+      midnight:  { head: "#f0f9ff", mid: "#7dd3fc", tail: "#3b82f6", glow: "rgba(125,211,252,0.62)", fade: "rgba(7,12,28,0.17)", maxAlpha: 0.58 },
+    };
+
+    const CELL = 16;
+    let dpr = 1, cw = 1, ch = 1, cols = 0, rows = 0;
+    let drops = [];
+    let raf = 0;
+    let last = 0;
+
+    function initColumns() {
+      cols = Math.max(12, Math.ceil(cw / CELL));
+      rows = Math.max(12, Math.ceil(ch / CELL));
+      drops = Array.from({ length: cols }, (_, i) => ({
+        y: Math.random() * rows - rows * 0.4,
+        speed: 4.5 + Math.random() * 8.5,
+        len: 8 + Math.floor(Math.random() * 14),
+        seed: (i * 17 + Math.floor(Math.random() * GLYPHS.length)) % GLYPHS.length,
+        phase: Math.random() * 10,
+      }));
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      cw = Math.max(1, Math.round(window.innerWidth));
+      ch = Math.max(1, Math.round(window.innerHeight));
+      canvas.width = Math.round(cw * dpr);
+      canvas.height = Math.round(ch * dpr);
+      canvas.style.width = cw + "px";
+      canvas.style.height = ch + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
+      initColumns();
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    const render = now => {
+      raf = 0;
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+
+      const preset = PRESETS[currentTheme] || PRESETS.originkit;
+      ctx.clearRect(0, 0, cw, ch);
+      ctx.font = "600 13px 'Cascadia Code', 'Fira Code', 'JetBrains Mono', Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      const t = now * 0.001;
+      for (let c = 0; c < drops.length; c++) {
+        const drop = drops[c];
+        drop.y += drop.speed * dt;
+        if (drop.y - drop.len > rows + 2) {
+          drop.y = -Math.random() * 12;
+          drop.speed = 4.5 + Math.random() * 8.5;
+          drop.len = 8 + Math.floor(Math.random() * 14);
+        }
+
+        const x = c * CELL + CELL * 0.5;
+        const headRow = Math.floor(drop.y);
+        for (let k = 0; k < drop.len; k++) {
+          const r = headRow - k;
+          if (r < -1 || r > rows + 1) continue;
+          const y = r * CELL + CELL * 0.5;
+          const ratio = 1 - k / drop.len;
+          const dx = x - pointer.x;
+          const dy = y - pointer.y;
+          const dist = Math.hypot(dx, dy);
+          const near = dist < 150 ? (1 - dist / 150) : 0;
+
+          const glyphIdx = Math.abs(Math.floor(drop.seed + r * 3 + Math.floor(t * (k === 0 ? 9 : 2.2) + drop.phase))) % GLYPHS.length;
+          const chChar = GLYPHS[glyphIdx];
+
+          if (k === 0) {
+            ctx.fillStyle = preset.head;
+            ctx.globalAlpha = Math.min(0.95, preset.maxAlpha + 0.28 + near * 0.3);
+          } else if (k < 4 || near > 0.35) {
+            ctx.fillStyle = preset.mid;
+            ctx.globalAlpha = Math.min(0.88, ratio * preset.maxAlpha + near * 0.35);
+          } else {
+            ctx.fillStyle = preset.tail;
+            ctx.globalAlpha = Math.max(0.05, ratio * ratio * (preset.maxAlpha * 0.85) + near * 0.25);
+          }
+          ctx.fillText(chChar, x, y);
+        }
+      }
+      ctx.globalAlpha = 1;
+      raf = requestAnimationFrame(render);
+    };
+
+    return {
+      canvas,
+      start() {
+        if (raf) return;
+        last = performance.now();
+        raf = requestAnimationFrame(render);
+      },
+      stop() {
+        if (!raf) return;
+        cancelAnimationFrame(raf);
+        raf = 0;
+        ctx.clearRect(0, 0, cw, ch);
+      },
+    };
+  }
+
   const latticeCanvas = document.getElementById("latticeFlightCanvas");
   const particleCanvas = document.getElementById("particleDriftCanvas");
+  const asciiCanvas = document.getElementById("asciiRainCanvas");
   const lattice = createLatticeFlightRenderer(latticeCanvas);
   const particles = createParticleDriftRenderer(particleCanvas);
+  const asciiRain = createAsciiRainRenderer(asciiCanvas);
 
   function sync() {
     const allowBg = currentTheme !== "paper" && currentMode !== "off";
     const showLattice = allowBg && currentMode === "lattice" && !document.hidden;
     const showParticles = allowBg && currentMode === "particles" && !document.hidden;
+    const showAscii = allowBg && currentMode === "ascii-rain" && !document.hidden;
 
     document.documentElement.classList.toggle("has-live-bg", allowBg);
     document.documentElement.dataset.bgEffect = allowBg ? currentMode : "off";
 
     if (latticeCanvas) latticeCanvas.hidden = !showLattice;
     if (particleCanvas) particleCanvas.hidden = !showParticles;
+    if (asciiCanvas) asciiCanvas.hidden = !showAscii;
 
     if (showLattice) lattice.start(); else lattice.stop();
     if (showParticles) particles.start(); else particles.stop();
+    if (showAscii) asciiRain.start(); else asciiRain.stop();
   }
 
   const api = {
     getMode: () => currentMode,
     isEnabled: () => currentMode !== "off",
     setMode(mode) {
-      currentMode = VALID_MODES.has(mode) ? mode : "lattice";
+      currentMode = VALID_MODES.has(mode) ? mode : "ascii-rain";
       localStorage.setItem("studyBgEffect", currentMode);
       sync();
     },
     setEnabled(next) {
-      api.setMode(next ? "lattice" : "off");
+      api.setMode(next ? "ascii-rain" : "off");
     },
     setTheme(theme) {
       currentTheme = theme || "originkit";
