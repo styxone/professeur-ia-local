@@ -87,17 +87,29 @@ For full step-by-step instructions, manual setup, troubleshooting, and desktop p
    ```
 3. **Double-click `LANCER_PROFESSEUR_IA.bat`** (or the **Professeur IA** Desktop shortcut) to start the server and open **`http://127.0.0.1:8000`** automatically!
 
-### macOS / Linux (Bash)
+### macOS (1-Click All-in-One Installer — Homebrew, Python 3.12, Ollama & Voices)
+
+1. Download or clone the repository:
+   ```bash
+   git clone https://github.com/styxone/professeur-ia-local.git
+   cd professeur-ia-local
+   ```
+2. **Double-click `INSTALLER_PROFESSEUR_IA_MAC.command`** in Finder — or run in Terminal:
+   ```bash
+   chmod +x setup-professeur-ia-mac.sh INSTALLER_PROFESSEUR_IA_MAC.command LANCER_PROFESSEUR_IA_MAC.command start.sh
+   ./setup-professeur-ia-mac.sh            # Full install (Homebrew, Python 3.12, Ollama, Whisper, Piper, Edge TTS)
+   # Or lightweight cloud-ready install:
+   ./setup-professeur-ia-mac.sh --skip-ollama --launch
+   ```
+3. **Double-click `LANCER_PROFESSEUR_IA_MAC.command`** (or run `./start.sh --semantic`) to launch and open **`http://127.0.0.1:8000`**.
+
+### Linux (Bash)
 
 ```bash
 git clone https://github.com/styxone/professeur-ia-local.git
 cd professeur-ia-local
 chmod +x install.sh start.sh
-
-# Lightweight install (skip Ollama) or full install (omit --skip-model)
 ./install.sh --voice --skip-model
-
-# Start locally on http://127.0.0.1:8000
 ./start.sh
 ```
 

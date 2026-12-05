@@ -87,7 +87,18 @@ Choose the installation profile that fits your hardware:
 | `-SkipModel` | Skips Ollama checks and model downloads (ideal for cloud-key or low-RAM setups). |
 | `-Tests` | Runs `pytest -q` at the end of setup to verify the installation. |
 
-### B. macOS / Linux (Bash)
+### C. macOS — All-in-One Prerequisite Installer (`setup-professeur-ia-mac.sh` / `INSTALLER_PROFESSEUR_IA_MAC.command`)
+
+On Apple Silicon or Intel Macs, double-click **`INSTALLER_PROFESSEUR_IA_MAC.command`** in Finder (or run `./setup-professeur-ia-mac.sh` in Terminal):
+
+```bash
+chmod +x setup-professeur-ia-mac.sh INSTALLER_PROFESSEUR_IA_MAC.command LANCER_PROFESSEUR_IA_MAC.command start.sh
+./setup-professeur-ia-mac.sh
+```
+
+This script automatically installs **Homebrew** (if missing), **Python 3.12**, **Ollama** (unless `--skip-ollama`), `.venv`, all core dependencies + free Microsoft Edge Neural TTS, Whisper STT, offline Piper voices, and local Ollama models. Start anytime by double-clicking **`LANCER_PROFESSEUR_IA_MAC.command`**.
+
+### D. Linux (Bash)
 
 ```bash
 cd path/to/professeur-ia-local
