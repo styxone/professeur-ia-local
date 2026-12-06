@@ -22,7 +22,7 @@ COMMON_FR_TECH_RULES: list[tuple[str, str]] = [
     (r"\bAzure\s+AD\b", "Azur A-D"),
     (r"\bZero\s+Trust\b", "Zéro Treuste"),
     # Single-word (1 token -> 1 token, no spaces!)
-    (r"\bIntune\b", "Ine-tioune"),
+    (r"\bIntune\b", "Inn-tioune"),
     (r"\bAutopilot\b", "Auto-païlote"),
     (r"\bCopilot\b", "Co-païlote"),
     (r"\bPowerShell\b", "Paouer-Chèle"),

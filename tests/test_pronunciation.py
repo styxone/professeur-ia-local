@@ -7,7 +7,7 @@ def test_intune_and_tech_terms_for_edge_and_kokoro():
     edge_out = pronunciation.prepare_speech_text(sample, language="fr", engine="edge")
     kokoro_out = pronunciation.prepare_speech_text(sample, language="fr", engine="kokoro")
 
-    assert "Ine-tioune" in edge_out
+    assert "Inn-tioune" in edge_out
     assert "Entra Aï-Di" in edge_out
     assert "End-poyntes" in edge_out
     assert "Auto-païlote" in edge_out
@@ -16,7 +16,7 @@ def test_intune_and_tech_terms_for_edge_and_kokoro():
     # Edge Multilingual handles Cloud natively, while Kokoro FR gets phonetic Claoude
     assert "Cloud" in edge_out
     assert "Claoude" in kokoro_out
-    assert "Ine-tioune" in kokoro_out
+    assert "Inn-tioune" in kokoro_out
 
     # Exact whitespace-token preservation guarantees 1-to-1 Edge WordBoundary karaoke sync
     assert len(edge_out.split()) == len(sample.split())
