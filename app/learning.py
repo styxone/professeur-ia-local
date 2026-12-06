@@ -10,7 +10,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from . import credentials, core, gemini_live, image_gen, media, model, storage, study_store as store, web_study
+from . import credentials, core, diagnostics, gemini_live, image_gen, media, model, storage, study_store as store, web_study
 
 router = APIRouter(prefix="/study")
 
@@ -78,6 +78,7 @@ class ActivityRequest(StudyRequest):
     count: int = Field(default=5, ge=1, le=15)
     exam: bool = False
     chapter: ChapterRange | None = None
+    pages: list[int] | None = None
 
 
 class Choice(BaseModel):
@@ -1006,7 +1007,13 @@ def generate_study_image(req: ContextualImageRequest):
 
 def structured(q, schema, task):
     doc = core.document_or_404(q.document_id)
-    chunks = chapter_chunks(doc["chunks"], q.chapter) if q.chapter else doc["chunks"]
+    if getattr(q, "pages", None):
+        wanted = {int(p) for p in q.pages if isinstance(p, int) or str(p).isdigit()}
+        chunks = [c for c in doc["chunks"] if c["page"] in wanted] or doc["chunks"]
+    elif q.chapter:
+        chunks = chapter_chunks(doc["chunks"], q.chapter)
+    else:
+        chunks = doc["chunks"]
     passages = materials(chunks)
     pages = {p["page"] for p in passages}
     item_schema = schema.model_json_schema()
@@ -1029,7 +1036,13 @@ def structured(q, schema, task):
                              "Cite textuellement correct_answer dans explanation, en expliquant pourquoi elle est juste.")
         prompt = prompt_for(q, task + " " + instructions, passages,
                             {"questions_déjà_acceptées": [row["question"] for row in accepted.values()]})
-        raw = core.generate_json(prompt, output_schema)
+        try:
+            raw = core.generate_json(prompt, output_schema)
+        except HTTPException as exc:
+            if schema == Choice and exc.status_code in (429, 500, 502, 503, 504):
+                diagnostics.log_event("QUIZ_FALLBACK", "Model unavailable for quiz; using extractive course questions", level="WARNING", status=exc.status_code)
+                break
+            raise
         attempts += 1
         try:
             rows = json.loads(raw)["items"]
@@ -1056,6 +1069,13 @@ def structured(q, schema, task):
             accepted.setdefault(normalized_words(row["question"]), row)
             if len(accepted) == q.count:
                 break
+        if len(accepted) < q.count and chunks is not doc["chunks"]:
+            for row in extractive_questions(materials(doc["chunks"]), q.language):
+                accepted.setdefault(normalized_words(row["question"]), row)
+                if len(accepted) == q.count:
+                    break
+    if schema == Choice and accepted:
+        return list(accepted.values())[:q.count]
     if len(accepted) != q.count:
         raise HTTPException(502, "Le modèle ne fournit pas assez de questions valides. Réessayez avec un support plus détaillé.")
     return list(accepted.values())

@@ -1959,6 +1959,10 @@ async function displayPage(page) {
   const controller = new AbortController();
   pageRequest = controller;
   const current = Math.min(preview.pages, Math.max(1, Math.trunc(Number(page)) || 1));
+  const prevPageNum = Number(byId("pageNumber").value) || 0;
+  if (prevPageNum && prevPageNum !== current) {
+    dismissReaderQuiz();
+  }
   byId("pageNumber").value = current;
   if (courseOutlineChapters.length && !guidedLesson) {
     const activeOutlineIdx = Math.max(0, courseOutlineChapters.findIndex(ch => current >= ch.start && current <= ch.end));
@@ -2068,7 +2072,9 @@ async function loadDocument() {
   state.figures = [];
   clearReaderHighlight();
   showReaderVisual(null);
-  showReaderQuiz(null);
+  dismissReaderQuiz();
+  dismissedReaderQuizId = "";
+  lastExplainedChapter = null;
   if (byId("pdfFiguresBox")) byId("pdfFiguresBox").hidden = true;
   if (byId("pdfFiguresGrid")) byId("pdfFiguresGrid").replaceChildren();
   byId("sourceMeta").textContent = state.doc ? byId("documents").selectedOptions[0].textContent :
@@ -3545,20 +3551,335 @@ function renderQuizDebriefCard(quiz) {
   });
   listenBtn.classList.add("primary");
   const stopBtn = button(t("⏹ Stop", "⏹ Stop"), () => stopSpeaking());
-  const retryExamBtn = button(t("🔄 Refaire un examen", "🔄 Retake Exam"), () => void run(() => newQuiz(true)));
   actions.append(listenBtn, stopBtn);
-  if (debrief.weakPages.length > 0) {
-    const firstWeakPage = debrief.weakPages[0][0];
-    const reviewBtn = button(t(`📖 Réviser la 1re faiblesse (p. ${firstWeakPage})`, `📖 Review 1st Weakness (p. ${firstWeakPage})`), () => {
-      showReaderQuiz(null);
-      void displayPage(firstWeakPage);
-      notice(t(`Page ${firstWeakPage} ouverte pour réviser votre notion faible.`, `Opened page ${firstWeakPage} to review your weak topic.`));
-    });
+  if (debrief.weaknesses.length > 0) {
+    const firstWeak = debrief.weaknesses[0];
+    const reviewBtn = button(
+      t(`🎓 Refaire le cours sur ma 1re faiblesse (p. ${firstWeak.page})`, `🎓 Re-teach 1st Weakness (p. ${firstWeak.page})`),
+      () => void run(() => reteachWeakness(firstWeak))
+    );
+    reviewBtn.classList.add("exam-launch-btn");
     actions.append(reviewBtn);
   }
-  actions.append(retryExamBtn);
+  const retryQuizBtn = button(t("🔄 Refaire un quiz", "🔄 Retake Quiz"), event => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    btn.textContent = t("⏳ Nouveau quiz…", "⏳ New quiz…");
+    const weakPages = debrief.weakPages.map(([p]) => p);
+    void run(async () => {
+      try {
+        await newQuiz(false, {pages: weakPages.length ? weakPages : null, showInReader: !byId("readerQuizDock")?.hidden});
+      } finally {
+        btn.disabled = false;
+        btn.textContent = t("🔄 Refaire un quiz", "🔄 Retake Quiz");
+      }
+    }, t("📝 Génération d’un nouveau quiz…", "📝 Generating new quiz…"));
+  });
+  const retryExamBtn = button(t("🎓 Refaire un examen", "🎓 Retake Exam"), event => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    btn.textContent = t("⏳ Nouvel examen…", "⏳ New exam…");
+    void run(async () => {
+      try {
+        await newQuiz(true, {showInReader: !byId("readerQuizDock")?.hidden});
+      } finally {
+        btn.disabled = false;
+        btn.textContent = t("🎓 Refaire un examen", "🎓 Retake Exam");
+      }
+    }, t("🎓 Génération d’un nouvel examen…", "🎓 Generating new exam…"));
+  });
+  actions.append(retryQuizBtn, retryExamBtn);
   card.append(actions);
   return card;
+}
+
+let lastExplainedChapter = null;
+let dismissedReaderQuizId = "";
+
+function dismissReaderQuiz() {
+  readerQuizForced = false;
+  if (state.quiz) dismissedReaderQuizId = state.quiz;
+  const dock = byId("readerQuizDock");
+  const body = byId("readerQuizBody");
+  if (dock) dock.hidden = true;
+  if (body) body.replaceChildren();
+}
+
+function buildCourseMemory(quizzes = state.data?.quizzes || []) {
+  const graded = (Array.isArray(quizzes) ? quizzes : []).filter(q => q?.result && Array.isArray(q.result.details));
+  const unitTitleForPage = page => {
+    const p = Number(page) || 1;
+    const ch = courseOutlineChapters.find(c => p >= c.start && p <= c.end);
+    return ch?.title ? String(ch.title).trim() : (preview?.units?.[p - 1]?.title || "");
+  };
+  const byPage = new Map();
+  let totalCorrect = 0;
+  let totalQuestions = 0;
+
+  graded.forEach(quiz => {
+    const answers = Array.isArray(quiz.result.answers) ? quiz.result.answers : [];
+    quiz.result.details.forEach((row, idx) => {
+      const page = Number(row.page) || 1;
+      const ok = answers[idx] === row.answer;
+      totalQuestions += 1;
+      if (ok) totalCorrect += 1;
+      let bucket = byPage.get(page);
+      if (!bucket) {
+        bucket = {
+          page,
+          title: unitTitleForPage(page) || t("Page " + page, "Page " + page),
+          attempts: 0,
+          correct: 0,
+          wrong: 0,
+          missed: [],
+        };
+        byPage.set(page, bucket);
+      }
+      bucket.attempts += 1;
+      if (ok) {
+        bucket.correct += 1;
+      } else {
+        bucket.wrong += 1;
+        const qText = String(row.question || "").replace(/\s+/g, " ").trim();
+        if (!bucket.missed.some(m => m.question === qText)) {
+          bucket.missed.push({
+            index: idx + 1,
+            question: qText,
+            chosen: row.options?.[answers[idx]] ?? t("Aucune réponse", "No answer"),
+            expected: row.options?.[row.answer] ?? "",
+            explanation: String(row.explanation || "").replace(/\s+/g, " ").trim(),
+            page,
+            unitTitle: bucket.title,
+          });
+        }
+      }
+    });
+  });
+
+  const sections = [...byPage.values()].map(b => ({
+    ...b,
+    pct: b.attempts ? Math.round((b.correct / b.attempts) * 100) : 0,
+  }));
+  const strengths = sections
+    .filter(s => s.correct > 0 && s.pct >= 75)
+    .sort((a, b) => b.pct - a.pct || b.correct - a.correct);
+  const weaknesses = sections
+    .filter(s => s.wrong > 0 && s.pct < 75)
+    .sort((a, b) => a.pct - b.pct || b.wrong - a.wrong);
+  const overallPct = totalQuestions ? Math.round((totalCorrect / totalQuestions) * 100) : 0;
+
+  return {
+    quizCount: graded.length,
+    totalCorrect,
+    totalQuestions,
+    overallPct,
+    strengths,
+    weaknesses,
+    weakPages: weaknesses.map(w => w.page),
+  };
+}
+
+async function speakCourseMemoryBriefing() {
+  const mem = buildCourseMemory();
+  const isEn = byId("language")?.value === "en";
+  if (!mem.totalQuestions) {
+    notice(t("Faites au moins un quiz pour que le professeur mémorise vos forces et faiblesses.", "Complete at least one quiz so the professor can track your strengths and weaknesses."));
+    return false;
+  }
+  const parts = [];
+  if (isEn) {
+    parts.push(`Here is your cumulative course assessment across ${mem.quizCount} completed quiz${mem.quizCount > 1 ? "zes" : ""}: ${mem.totalCorrect} out of ${mem.totalQuestions} correct, or ${mem.overallPct} percent.`);
+    if (mem.strengths.length) {
+      parts.push(`Your strongest topics are: ${mem.strengths.slice(0, 4).map(s => `${s.title} at ${s.pct} percent`).join(", ")}.`);
+    }
+    if (mem.weaknesses.length) {
+      parts.push(`Your remaining weak areas to review are: ${mem.weaknesses.slice(0, 4).map(w => `${w.title} (page ${w.page}, ${w.wrong} mistake${w.wrong > 1 ? "s" : ""})`).join(", ")}. Click any weakness and I will re-teach that lesson clearly from scratch.`);
+    } else {
+      parts.push("You have no remaining weak areas detected — congratulations on mastering this course!");
+    }
+  } else {
+    parts.push(`Voici votre bilan cumulé sur l’ensemble du cours après ${mem.quizCount} quiz : ${mem.totalCorrect} bonnes réponses sur ${mem.totalQuestions}, soit ${mem.overallPct} pour cent.`);
+    if (mem.strengths.length) {
+      parts.push(`Vos points forts maîtrisés sont : ${mem.strengths.slice(0, 4).map(s => `${s.title} à ${s.pct} pour cent`).join(", ")}.`);
+    }
+    if (mem.weaknesses.length) {
+      parts.push(`Vos faiblesses mémorisées à retravailler concernent : ${mem.weaknesses.slice(0, 4).map(w => `${w.title} (page ${w.page}, ${w.wrong} erreur${w.wrong > 1 ? "s" : ""})`).join(", ")}. Cliquez sur une faiblesse pour que je refasse le cours simplement sur cette partie !`);
+    } else {
+      parts.push("Aucune faiblesse restante n’a été détectée : bravo pour votre maîtrise complète du cours !");
+    }
+  }
+  return play({
+    text: parts.join(" "),
+    language: isEn ? "en" : "fr",
+    continuous: false,
+    mount: byId("tutorAudio"),
+    audioStatus: byId("tutorAudioStatus"),
+  });
+}
+
+async function reteachWeakness(weakItem) {
+  if (!weakItem) return;
+  const page = Number(weakItem.page) || selectedPage();
+  const title = weakItem.unitTitle || weakItem.title || preview?.units?.[page - 1]?.title || t("Page " + page, "Page " + page);
+  const sampleMissed = weakItem.question
+    ? weakItem
+    : (Array.isArray(weakItem.missed) && weakItem.missed[0] ? weakItem.missed[0] : null);
+
+  dismissReaderQuiz();
+  stopSpeaking();
+  window.enterCourseFocusMode?.();
+  showReaderVisual(null);
+  closeFullscreenVisual({stopAudio: false});
+  clearReaderHighlight();
+  showPanel("tutor");
+  if (preview) await displayPage(page);
+  scrollReaderToTop();
+
+  const roadmapDock = byId("readerRoadmapDock");
+  if (roadmapDock) roadmapDock.hidden = true;
+
+  const isEn = byId("language")?.value === "en";
+  let prompt;
+  if (sampleMissed) {
+    prompt = isEn
+      ? `The student missed a quiz question on "${title}" (page ${page}). Question: "${sampleMissed.question}". They answered "${sampleMissed.chosen}" instead of "${sampleMissed.expected}". Re-teach this exact part of the course from the fundamentals in very clear, encouraging language with a concrete analogy and example, and clearly explain why "${sampleMissed.expected}" is correct.`
+      : `L’élève n’a pas encore compris une notion du chapitre « ${title} » (page ${page}). Au quiz, à la question « ${sampleMissed.question} », il a répondu « ${sampleMissed.chosen} » au lieu de « ${sampleMissed.expected} ». Refais entièrement le cours sur cette partie en repartant des bases, très simplement et avec bienveillance, en donnant une analogie et un exemple concret, puis explique clairement pourquoi « ${sampleMissed.expected} » est la bonne réponse.`;
+  } else {
+    prompt = isEn
+      ? `The student needs a focused review on "${title}" (page ${page}). Re-teach this section clearly from the fundamentals with a concrete example.`
+      : `L’élève a besoin de revoir en profondeur le chapitre « ${title} » (page ${page}). Refais le cours sur cette partie très simplement en repartant des bases avec un exemple concret.`;
+  }
+
+  notice(t(`🎓 Reprise complète du cours sur votre faiblesse : ${title} (p. ${page})…`, `🎓 Re-teaching your weak topic: ${title} (p. ${page})…`));
+  processingBar.start(t(`🎓 Reprise du cours · ${title}…`, `🎓 Re-teaching · ${title}…`), "lesson", 12);
+  let audio;
+  const chapterRange = {start: page, end: page, title};
+  const lessonReply = await sendTutor(
+    "lesson", prompt, [page], false, false, false, undefined, false,
+    reply => {
+      audio = playTutorReply({text: reply.answer, language: reply.language});
+    }, chapterRange, true
+  );
+  const completedText = await audio;
+  if (lessonReply?.visual) {
+    showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
+    if (completedText) {
+      await presentFullscreenVisual(lessonReply.visual, {
+        isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
+        language: lessonReply.language || byId("language").value,
+        autoExplain: true,
+      });
+      showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
+    }
+  }
+  rememberExplainedChapter(title, page, lessonReply);
+  notice(t(
+    `✅ Explication renforcée terminée pour « ${title} ». Cliquez sur « Quiz du chapitre » pour valider votre progression !`,
+    `✅ Reinforced lesson complete for "${title}". Click "Chapter quiz" to test your mastery!`
+  ));
+}
+
+function rememberExplainedChapter(title, page, lessonReply) {
+  const items = Array.isArray(lessonReply?.visual?.items) ? lessonReply.visual.items : [];
+  let keyPoints = items
+    .map(it => String(it?.label || "").trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  if (!keyPoints.length && lessonReply?.answer) {
+    const firstSents = String(lessonReply.answer)
+      .replace(/[#*_`>]+/g, " ")
+      .split(/(?<=[.!?])\s+/)
+      .map(s => s.trim())
+      .filter(s => s.length > 20)
+      .slice(0, 2);
+    keyPoints = firstSents.map(s => s.slice(0, 95));
+  }
+  lastExplainedChapter = {
+    title: String(title || t("Page " + page, "Page " + page)).trim(),
+    page: Number(page) || 1,
+    keyPoints,
+  };
+}
+
+function buildChapterTransitionBriefing(nextTitle, nextPage, language = byId("language")?.value || "fr") {
+  if (!lastExplainedChapter || lastExplainedChapter.page === Number(nextPage)) return "";
+  const prev = lastExplainedChapter;
+  const pts = prev.keyPoints.length
+    ? prev.keyPoints.join(", ")
+    : (language === "en" ? "the core concepts and practical examples" : "les notions essentielles et l’exemple pratique");
+  if (language === "en") {
+    return `Quick recap before moving on: we have finished "${prev.title}", where we covered ${pts}. Now let’s move to the next chapter: ${nextTitle}.`;
+  }
+  return `Petit bilan avant de continuer : le chapitre « ${prev.title} » est bien terminé, nous y avons vu ${pts}. Passons maintenant au nouveau chapitre : ${nextTitle}.`;
+}
+
+function renderCourseMemoryCard() {
+  const mem = buildCourseMemory();
+  if (!mem.totalQuestions) return null;
+  const card = node("section", undefined, "course-memory-card");
+  const head = node("div", undefined, "debrief-head");
+  const tw = node("div", undefined, "debrief-title-wrap");
+  tw.append(
+    node("span", t("🧠 Mémoire du Professeur · Bilan cumulé du cours", "🧠 Professor Memory · Cumulative Course Mastery"), "debrief-badge"),
+    node("h3", t(`Forces & faiblesses mémorisées (${mem.quizCount} quiz)`, `Tracked Strengths & Weaknesses (${mem.quizCount} quizzes)`))
+  );
+  const tier = mem.overallPct >= 80 ? "is-high" : mem.overallPct >= 50 ? "is-mid" : "is-low";
+  head.append(tw, node("span", `${mem.totalCorrect} / ${mem.totalQuestions} · ${mem.overallPct} %`, "debrief-score-pill " + tier));
+  card.append(head);
+
+  const grid = node("div", undefined, "course-memory-grid");
+  const strBox = node("div", undefined, "debrief-section debrief-strengths");
+  strBox.append(node("h4", t(`✅ Vos forces (${mem.strengths.length})`, `✅ Your Strengths (${mem.strengths.length})`)));
+  if (mem.strengths.length) {
+    const chips = node("div", undefined, "memory-chip-list");
+    mem.strengths.slice(0, 6).forEach(s => {
+      chips.append(node("span", `✓ ${s.title.slice(0, 36)} (p. ${s.page} · ${s.pct}%)`, "memory-chip is-strength"));
+    });
+    strBox.append(chips);
+  } else {
+    strBox.append(node("p", t("Validez des questions au quiz pour faire apparaître vos forces.", "Score well on quizzes to build your mastered topics."), "hint"));
+  }
+
+  const wkBox = node("div", undefined, "debrief-section debrief-weaknesses");
+  wkBox.append(node("h4", t(`⚠️ Vos faiblesses à réviser (${mem.weaknesses.length})`, `⚠️ Weaknesses to Review (${mem.weaknesses.length})`)));
+  if (mem.weaknesses.length) {
+    const chips = node("div", undefined, "memory-chip-list");
+    mem.weaknesses.slice(0, 6).forEach(w => {
+      const btn = button(`🎓 ${w.title.slice(0, 34)} (p. ${w.page} · ${w.wrong} err.)`, () => void run(() => reteachWeakness(w)));
+      btn.className = "memory-chip is-weakness";
+      btn.title = t("Cliquer pour que le professeur refasse le cours sur cette faiblesse", "Click for the professor to re-teach this weakness");
+      chips.append(btn);
+    });
+    wkBox.append(chips);
+  } else {
+    wkBox.append(node("p", t("Aucune faiblesse en attente — bravo !", "No pending weaknesses — great job!"), "hint"));
+  }
+  grid.append(strBox, wkBox);
+  card.append(grid);
+
+  const actions = node("div", undefined, "actions debrief-actions");
+  if (mem.weaknesses.length) {
+    const reteachBtn = button(t("🎓 Refaire le cours sur ma 1re faiblesse", "🎓 Re-teach my #1 Weakness"), () => {
+      void run(() => reteachWeakness(mem.weaknesses[0]));
+    });
+    reteachBtn.classList.add("primary");
+    const targetExamBtn = button(t("📝 Examen ciblé sur mes faiblesses", "📝 Targeted Weakness Exam"), () => {
+      void run(() => newQuiz(true, {pages: mem.weakPages, showInReader: document.querySelector("main")?.classList.contains("right-collapsed")}));
+    });
+    actions.append(reteachBtn, targetExamBtn);
+  }
+  const speakBtn = button(t("🔊 Bilan global (Avatar)", "🔊 Full Assessment (Avatar)"), () => void speakCourseMemoryBriefing());
+  actions.append(speakBtn);
+  card.append(actions);
+  return card;
+}
+
+function refreshCourseMemoryDock() {
+  const dock = byId("courseMemoryDock");
+  if (!dock) return;
+  const card = renderCourseMemoryCard();
+  if (card) dock.replaceChildren(card);
+  else dock.replaceChildren();
 }
 
 function showReaderQuiz(quiz, {force = false} = {}) {
@@ -3566,9 +3887,15 @@ function showReaderQuiz(quiz, {force = false} = {}) {
   const body = byId("readerQuizBody");
   const titleEl = byId("readerQuizTitle");
   if (!dock || !body) return;
-  if (force) readerQuizForced = true;
+  if (force) {
+    readerQuizForced = true;
+    dismissedReaderQuizId = "";
+  }
   if (!quiz) {
-    readerQuizForced = false;
+    dismissReaderQuiz();
+    return;
+  }
+  if (!force && quiz.id && quiz.id === dismissedReaderQuizId) {
     dock.hidden = true;
     body.replaceChildren();
     return;
@@ -3797,6 +4124,7 @@ async function loadQuizChapters() {
 async function newChapterQuiz(index) {
   const chapter = quizChapters[index];
   if (!chapter) return;
+  dismissedReaderQuizId = "";
   const result = await api("/study/quizzes", {
     data: {...context(), count: 3, chapter}, sendRemote: remote()
   });
@@ -3804,12 +4132,37 @@ async function newChapterQuiz(index) {
   byId("quizChapter").value = String(index);
   state.quiz = result.id;
   await loadDashboard();
+  const created = state.data?.quizzes.find(q => q.id === result.id);
+  if (created && document.querySelector("main")?.classList.contains("right-collapsed")) {
+    showReaderQuiz(created, {force: true});
+    byId("readerQuizDock")?.scrollIntoView({behavior: "smooth", block: "start"});
+  }
 }
 
-async function newQuiz(exam) {
-  const result = await api("/study/quizzes", {data: {...context(), count: exam ? 8 : 4, exam}, sendRemote: remote()});
+async function newQuiz(exam, {pages = null, showInReader = false} = {}) {
+  dismissedReaderQuizId = "";
+  const payload = {...context(), count: exam ? 8 : 4, exam};
+  if (Array.isArray(pages) && pages.length) {
+    payload.pages = pages.map(Number).filter(n => Number.isFinite(n) && n >= 1);
+  }
+  const result = await api("/study/quizzes", {data: payload, sendRemote: remote()});
   state.quiz = result.id;
   await loadDashboard();
+  const created = state.data?.quizzes.find(q => q.id === result.id);
+  if (created) {
+    showQuiz(created);
+    const inFocus = document.querySelector("main")?.classList.contains("right-collapsed");
+    if (showInReader || inFocus) {
+      showReaderQuiz(created, {force: true});
+      byId("readerQuizDock")?.scrollIntoView({behavior: "smooth", block: "start"});
+    } else {
+      showPanel("quiz");
+      byId("quizQuestions")?.scrollIntoView({behavior: "smooth", block: "start"});
+    }
+    notice(exam
+      ? t(`🎓 Nouvel examen prêt (${created.questions.length} questions) !`, `🎓 New exam ready (${created.questions.length} questions)!`)
+      : t(`📝 Nouveau quiz prêt (${created.questions.length} questions) !`, `📝 New quiz ready (${created.questions.length} questions)!`));
+  }
 }
 
 function renderMaskReviewStage(card) {
@@ -3973,12 +4326,20 @@ function showProgress(progress) {
     byId("metrics").append(metric);
   });
   const plan = byId("studyPlan");
+  refreshCourseMemoryDock();
+  const memCard = renderCourseMemoryCard();
+  if (memCard) plan.append(memCard);
   plan.append(node("h2", t("Parcours de révision", "Review plan")));
   if (progress.review_pages.length) {
     plan.append(node("p", t("Pages à reprendre en priorité", "Priority pages to review") + " · " + progress.review_pages.join(", ")));
     plan.append(button(t("Réviser avec le professeur", "Review with the tutor"), () => run(async () => {
-      showPanel("tutor");
-      await sendTutor("lesson", t("Reprenons les notions des pages ", "Review the concepts on pages ") + progress.review_pages.join(", "), progress.review_pages.slice(0, 15));
+      const mem = buildCourseMemory();
+      if (mem.weaknesses.length) {
+        await reteachWeakness(mem.weaknesses[0]);
+      } else {
+        showPanel("tutor");
+        await sendTutor("lesson", t("Reprenons les notions des pages ", "Review the concepts on pages ") + progress.review_pages.join(", "), progress.review_pages.slice(0, 15));
+      }
     })));
   } else {
     plan.append(node("p", t("Faites un quiz pour cibler vos révisions.", "Take a quiz to identify what to review.")));
@@ -5694,9 +6055,12 @@ async function teachChapter() {
   const guide = guidedLesson;
   const current = guide.chapters[guide.index];
   if (!current) {
+    dismissReaderQuiz();
     renderCourseRoadmap(guide.chapters, guide.chapters.length);
-    showPanel("tutor");
-    notice(t("Leçon terminée. Les quiz sont dans l’historique.", "Lesson complete. Your quizzes are in the history."));
+    refreshCourseMemoryDock();
+    showPanel("progress");
+    notice(t("🎓 Cours terminé ! Voici le bilan complet de vos forces et faiblesses.", "🎓 Course complete! Here is your full strengths and weaknesses summary."));
+    if (!navigator.webdriver) void speakCourseMemoryBriefing();
     return;
   }
   renderCourseRoadmap(guide.chapters, guide.index);
@@ -5709,6 +6073,9 @@ async function teachChapter() {
   if (roadmapIntro) guide.roadmapAnnounced = true;
   const chapter = {...current, start: guide.firstPage ?? current.start};
   const title = chapter.title || t("Section " + (guide.index + 1), "Section " + (guide.index + 1));
+  const transitionBrief = !roadmapIntro
+    ? buildChapterTransitionBriefing(title, chapter.start, byId("language")?.value || "fr")
+    : "";
   guide.quiz = "";
   processingBar.stage(
     t(`🧠 Traitement de la leçon ${guide.index + 1} / ${guide.chapters.length} : ${title}…`, `🧠 Processing lesson ${guide.index + 1} / ${guide.chapters.length}: ${title}…`),
@@ -5716,7 +6083,7 @@ async function teachChapter() {
   );
   window.enterCourseFocusMode?.();
   showReaderVisual(null);
-  showReaderQuiz(null);
+  dismissReaderQuiz();
   closeFullscreenVisual({stopAudio: false});
   clearReaderHighlight();
   showPanel("tutor");
@@ -5729,11 +6096,13 @@ async function teachChapter() {
     "Explain only this chapter in plain language, with a concrete example: "
   ) + title, [], false, false, false, undefined, false,
   reply => {
-    const fullSpoken = roadmapIntro ? `${roadmapIntro}\n\n${reply.answer}` : reply.answer;
+    const prefix = roadmapIntro || transitionBrief;
+    const fullSpoken = prefix ? `${prefix}\n\n${reply.answer}` : reply.answer;
     audio = playTutorReply({text: fullSpoken, language: reply.language});
   }, chapter, true);
   const completedText = await audio;
   if (guide !== guidedLesson) return;
+  rememberExplainedChapter(title, chapter.start, lessonReply);
   if (lessonReply?.visual) {
     // Keep the contextual illustration pinned and prominently visible once the live reading finishes
     showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
@@ -5748,9 +6117,16 @@ async function teachChapter() {
       showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
     }
   }
+  const isTocIntro = preview && preview.pages > 2 && chapter.start === 1
+    && /^(?:\d+[.\s)-]+)?(?:introduction|sommaire|table\s+des\s+mati|avant-propos|overview)\b/i.test(title);
+  if (isTocIntro) {
+    notice(t("Introduction terminée. Cliquez sur « Continuer le cours ▶ » pour démarrer le premier chapitre.", "Introduction finished. Click \"Continue course ▶\" to begin the first chapter."));
+    return;
+  }
   notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
   processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
   try {
+    dismissedReaderQuizId = "";
     const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter}, sendRemote: remote()});
     state.quiz = guide.quiz = result.id;
     await loadDashboard();
@@ -5801,13 +6177,18 @@ byId("lesson").addEventListener("click", () => {
 
 async function continueFromCenterScreen() {
   window.enterCourseFocusMode?.();
+  dismissReaderQuiz();
   if (guidedLesson) {
     await nextChapter();
     return;
   }
   if (preview && selectedPage() < preview.pages) {
     const nextPage = selectedPage() + 1;
+    const matchedCh = courseOutlineChapters.find(ch => nextPage >= ch.start && nextPage <= ch.end);
+    const pageTitle = matchedCh?.title || preview.units?.[nextPage - 1]?.title || t("Page " + nextPage, "Page " + nextPage);
+    const transitionBrief = buildChapterTransitionBriefing(pageTitle, nextPage, byId("language")?.value || "fr");
     showReaderVisual(null);
+    dismissReaderQuiz();
     closeFullscreenVisual({stopAudio: false});
     clearReaderHighlight();
     await displayPage(nextPage);
@@ -5817,9 +6198,13 @@ async function continueFromCenterScreen() {
       "lesson",
       t("Explique clairement cette partie du cours en mots simples avec un exemple concret.", "Explain this section of the course clearly with a concrete example."),
       [nextPage], false, false, false, undefined, false,
-      reply => { audio = playTutorReply({text: reply.answer, language: reply.language}); }, undefined, true
+      reply => {
+        const fullSpoken = transitionBrief ? `${transitionBrief}\n\n${reply.answer}` : reply.answer;
+        audio = playTutorReply({text: fullSpoken, language: reply.language});
+      }, undefined, true
     );
     const completedText = await audio;
+    rememberExplainedChapter(pageTitle, nextPage, lessonReply);
     if (lessonReply?.visual) {
       showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
       if (completedText) {
@@ -5832,14 +6217,13 @@ async function continueFromCenterScreen() {
       }
     }
     // Automatically show end-of-chapter mini-quiz after explaining the chapter/page
-    const matchedCh = courseOutlineChapters.find(ch => nextPage >= ch.start && nextPage <= ch.end);
-    const pageTitle = matchedCh?.title || preview.units?.[nextPage - 1]?.title || t("Page " + nextPage, "Page " + nextPage);
     const pageChapter = matchedCh
       ? {start: matchedCh.start, end: matchedCh.end, title: pageTitle}
       : {start: nextPage, end: nextPage, title: pageTitle};
     notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
     processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
     try {
+      dismissedReaderQuizId = "";
       const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: pageChapter}, sendRemote: remote()});
       state.quiz = result.id;
       await loadDashboard();
@@ -5847,7 +6231,7 @@ async function continueFromCenterScreen() {
       showPanel("quiz");
       if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
       if (!byId("readerQuizDock")?.hidden) {
-        byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "nearest"});
+        byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
       }
       notice(t("Mini-quiz · ", "Mini quiz · ") + pageTitle);
     } catch (error) {

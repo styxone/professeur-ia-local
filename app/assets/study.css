@@ -5935,3 +5935,47 @@ body.avatar-dock-visible #pdfText {
   flex-wrap: wrap;
   gap: .5rem;
 }
+.course-memory-card {
+  margin: .85rem 0 1.2rem;
+  padding: 1.05rem 1.15rem;
+  border-radius: 1.1rem;
+  border: 1.5px solid rgba(99, 102, 241, 0.52);
+  background: linear-gradient(155deg, rgba(18, 25, 58, 0.94), rgba(9, 14, 32, 0.97));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34), 0 0 22px rgba(99, 102, 241, 0.16);
+}
+.course-memory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: .75rem;
+  margin-top: .5rem;
+}
+.memory-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+.memory-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: .3rem .62rem;
+  border-radius: 999px;
+  font-size: .78rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.memory-chip.is-strength {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.48);
+  color: #a7f3d0;
+}
+.memory-chip.is-weakness {
+  background: rgba(245, 158, 11, 0.18) !important;
+  border: 1px solid rgba(251, 191, 36, 0.55) !important;
+  color: #fde68a !important;
+  cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.memory-chip.is-weakness:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.35);
+}
