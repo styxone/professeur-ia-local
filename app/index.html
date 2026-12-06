@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=originkit-v29">
-  <script src="/assets/particle-drift.js?v=originkit-v29" defer></script>
-  <script src="/assets/anime-professor.js?v=originkit-v29" defer></script>
-  <script src="/assets/onboarding-tour.js?v=originkit-v29" defer></script>
-  <script src="/assets/study.js?v=originkit-v30" defer></script>
+  <link rel="stylesheet" href="/assets/study.css?v=originkit-v31">
+  <script src="/assets/particle-drift.js?v=originkit-v31" defer></script>
+  <script src="/assets/anime-professor.js?v=originkit-v31" defer></script>
+  <script src="/assets/onboarding-tour.js?v=originkit-v31" defer></script>
+  <script src="/assets/study.js?v=originkit-v31" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -224,6 +224,7 @@
         <button id="readerContinueBtn" type="button" class="primary" data-en="Continue course ▶">Continuer le cours ▶</button>
         <button id="readerNextStepBtn" type="button" data-en="Next step ⏭">Étape suivante</button>
         <button id="readerQuizBtn" type="button" data-en="Chapter quiz">Quiz du chapitre</button>
+        <button id="readerShowRoadmapBtn" type="button" data-en="🗺️ Outline">🗺️ Sommaire</button>
         <button id="readerIllustrateBtn" type="button" class="ai-image-btn" data-en="🎨 AI illustrate section">🎨 Illustrer avec l’IA</button>
       </div>
       <form id="readerFind" class="reader-toolbar">
@@ -246,6 +247,16 @@
         <div class="teaching-progress-track" aria-hidden="true"><span id="readerSpeechProgressBar"></span></div>
       </div>
       <p id="readerStatus" role="status"></p>
+      <section id="readerVisualDock" class="reader-visual-dock" hidden aria-label="Illustration de la section expliquée">
+        <div class="reader-visual-head">
+          <strong id="readerVisualTitle" data-en="Visual explanation of this section">Illustration de la section expliquée</strong>
+          <div class="actions">
+            <button id="expandReaderVisualBtn" type="button" data-en="Full screen">🔍 Plein écran</button>
+            <button id="hideReaderVisual" type="button" data-en="Hide">Masquer</button>
+          </div>
+        </div>
+        <div id="readerVisualBody"></div>
+      </section>
       <section id="readerRoadmapDock" class="reader-roadmap-dock" hidden aria-label="Plan complet des leçons du cours">
         <div class="reader-visual-head">
           <div class="roadmap-title-wrap">
@@ -279,16 +290,6 @@
           <button id="hideReaderQuiz" type="button" data-en="Close">Fermer</button>
         </div>
         <div id="readerQuizBody"></div>
-      </section>
-      <section id="readerVisualDock" class="reader-visual-dock" hidden aria-label="Illustration de la section expliquée">
-        <div class="reader-visual-head">
-          <strong id="readerVisualTitle" data-en="Visual explanation of this section">Illustration de la section expliquée</strong>
-          <div class="actions">
-            <button id="expandReaderVisualBtn" type="button" data-en="Full screen">🔍 Plein écran</button>
-            <button id="hideReaderVisual" type="button" data-en="Hide">Masquer</button>
-          </div>
-        </div>
-        <div id="readerVisualBody"></div>
       </section>
     </section>
     <section class="workspace classroom">

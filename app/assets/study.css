@@ -4566,6 +4566,15 @@ header.top {
   flex-direction: column;
   gap: .85rem;
 }
+.settings-dialog.is-tour-preview {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  z-index: 255;
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(56, 189, 248, 0.34);
+}
 .settings-dialog .dialog-head {
   display: flex;
   align-items: center;
@@ -5517,4 +5526,177 @@ header.top {
 .repair-gemini-btn:hover {
   border-color: rgba(45, 212, 191, 0.9) !important;
   box-shadow: 0 0 12px rgba(45, 212, 191, 0.28);
+}
+
+/* ───────────────────────── FRAMED LIVE READING POP-UP & ANIMATED COURSE VISUALS ───────────────────────── */
+.reader-teaching-banner.is-live-popup {
+  position: sticky;
+  top: .55rem;
+  z-index: 38;
+  margin: .6rem .95rem .85rem;
+  padding: 1rem 1.2rem 1.05rem;
+  border-radius: 1.15rem;
+  border: 2px solid rgba(56, 189, 248, 0.85) !important;
+  background: linear-gradient(150deg, rgba(10, 18, 34, 0.97), rgba(17, 29, 54, 0.96)) !important;
+  box-shadow:
+    0 22px 58px rgba(0, 0, 0, 0.65),
+    0 0 0 4px rgba(56, 189, 248, 0.16),
+    0 0 36px rgba(45, 212, 191, 0.28) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  animation: livePopupEntrance .34s cubic-bezier(.22, 1, .36, 1);
+}
+body.course-focus-mode .reader-teaching-banner.is-live-popup {
+  max-width: min(1040px, calc(100% - 2rem));
+  margin: .75rem auto 1rem;
+}
+.reader-teaching-banner.is-live-popup .teaching-live-text {
+  font-size: 1.08rem;
+  line-height: 1.72;
+  max-height: min(36vh, 300px);
+  overflow-y: auto;
+  padding: .65rem .85rem;
+  border-radius: .82rem;
+  background: rgba(6, 12, 24, 0.56);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  scroll-behavior: smooth;
+}
+html[data-theme="paper"] .reader-teaching-banner.is-live-popup {
+  background: linear-gradient(155deg, rgba(255, 252, 246, 0.98), rgba(244, 238, 226, 0.98)) !important;
+  border-color: rgba(14, 116, 144, 0.72) !important;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.22), 0 0 0 4px rgba(14, 116, 144, 0.12) !important;
+}
+html[data-theme="paper"] .reader-teaching-banner.is-live-popup .teaching-live-text {
+  background: rgba(14, 116, 144, 0.06);
+  border-color: rgba(14, 116, 144, 0.22);
+  color: #0f172a;
+}
+
+@keyframes livePopupEntrance {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Smooth course & illustration animations */
+.reader-visual-dock.is-animated-visual {
+  animation: visualRevealSlide .45s cubic-bezier(.22, 1, .36, 1);
+  border: 1.5px solid rgba(45, 212, 191, 0.55);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42), 0 0 24px rgba(45, 212, 191, 0.16);
+}
+.reader-visual-dock.is-animated-visual img,
+.reader-visual-dock.is-animated-visual canvas {
+  animation: visualGentleFloat 6.5s ease-in-out infinite;
+}
+.ms-learn-card,
+.reader-section.is-teaching {
+  transition: transform .24s cubic-bezier(.22, 1, .36, 1), box-shadow .24s ease, border-color .24s ease;
+}
+.ms-learn-card:hover {
+  transform: translateY(-3px);
+}
+@keyframes visualRevealSlide {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes visualGentleFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+
+/* Dynamic illuminated zone spotlight over AI illustrations during narration */
+.fs-canvas-spotlight-wrap {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: .9rem;
+}
+.fs-canvas-spotlight-wrap canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.visual-zone-spotlight {
+  position: absolute;
+  pointer-events: none;
+  border-radius: .85rem;
+  border: 2.5px solid #2dd4bf;
+  box-shadow:
+    0 0 0 9999px rgba(3, 8, 22, 0.54),
+    0 0 28px rgba(45, 212, 191, 0.68),
+    inset 0 0 18px rgba(56, 189, 248, 0.25);
+  transition:
+    left .48s cubic-bezier(.22, 1, .36, 1),
+    top .48s cubic-bezier(.22, 1, .36, 1),
+    width .48s cubic-bezier(.22, 1, .36, 1),
+    height .48s cubic-bezier(.22, 1, .36, 1),
+    box-shadow .35s ease,
+    opacity .4s ease;
+  z-index: 6;
+  animation: zoneSpotPulse 2s ease-in-out infinite;
+}
+.visual-zone-spotlight.is-complete {
+  opacity: 0;
+  box-shadow: none;
+}
+@keyframes zoneSpotPulse {
+  0%, 100% {
+    border-color: #2dd4bf;
+    box-shadow:
+      0 0 0 9999px rgba(3, 8, 22, 0.52),
+      0 0 24px rgba(45, 212, 191, 0.55),
+      inset 0 0 14px rgba(56, 189, 248, 0.2);
+  }
+  50% {
+    border-color: #38bdf8;
+    box-shadow:
+      0 0 0 9999px rgba(3, 8, 22, 0.52),
+      0 0 38px rgba(56, 189, 248, 0.85),
+      inset 0 0 24px rgba(45, 212, 191, 0.34);
+  }
+}
+.visual-zone-tag {
+  position: absolute;
+  top: -1.75rem;
+  left: .2rem;
+  padding: .18rem .58rem;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #06131f;
+  background: linear-gradient(135deg, #2dd4bf, #38bdf8);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.fs-visual-zone-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .35rem;
+  margin-top: .55rem;
+}
+.fs-zone-pill {
+  border-radius: 999px !important;
+  border: 1px solid rgba(56, 189, 248, 0.32) !important;
+  background: rgba(15, 23, 42, 0.65) !important;
+  color: #cbd5e1 !important;
+  cursor: pointer;
+}
+.fs-zone-pill.is-active {
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.32), rgba(56, 189, 248, 0.36)) !important;
+  border-color: #2dd4bf !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 14px rgba(45, 212, 191, 0.35);
 }

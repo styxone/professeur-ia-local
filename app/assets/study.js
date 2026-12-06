@@ -1194,10 +1194,11 @@ function applyReaderHighlightToDom() {
   if (!banner || !stage) return;
   if (!readerHighlightState.text && !readerHighlightState.caption) {
     banner.hidden = true;
+    banner.classList.remove("is-live-popup");
     stage.classList.remove("is-teaching-pdf");
     byId("pdfText")?.querySelectorAll(".reader-section.is-teaching").forEach(el => el.classList.remove("is-teaching"));
     byId("pdfText")?.querySelectorAll(".reader-sentence.is-matching-line").forEach(el => el.classList.remove("is-matching-line"));
-    karaokeState = {words: [], marks: [], renderedKey: ""};
+    karaokeState = {words: [], marks: [], wordTimes: null, exact: false, duration: 0, renderedKey: "", lastWordIdx: -1};
     return;
   }
   const current = selectedPage();
@@ -1210,6 +1211,13 @@ function applyReaderHighlightToDom() {
   }
   renderTeachingTeleprompter();
   if (byId("readerStopAudio")) byId("readerStopAudio").hidden = !readerHighlightState.speaking;
+  const isSpeakingNow = Boolean(readerHighlightState.speaking);
+  banner.classList.toggle("is-live-popup", isSpeakingNow);
+  if (isSpeakingNow) {
+    // When live reading starts, hide the Sommaire so the framed reading pop-up & active lesson text take focus
+    const roadmapDock = byId("readerRoadmapDock");
+    if (roadmapDock) roadmapDock.hidden = true;
+  }
   banner.hidden = false;
 
   if (!byId("pdfImage").hidden) {
@@ -1350,6 +1358,107 @@ function closeFullscreenVisual({stopAudio = false} = {}) {
   closer?.();
 }
 
+function computeFallbackVisualZones(count) {
+  const n = Math.max(1, Math.min(6, count || 1));
+  if (n === 1) return [{x: 8, y: 14, w: 84, h: 74}];
+  if (n === 2) return [
+    {x: 4, y: 16, w: 44, h: 70},
+    {x: 52, y: 16, w: 44, h: 70},
+  ];
+  if (n === 3) return [
+    {x: 3, y: 18, w: 30, h: 68},
+    {x: 35, y: 18, w: 30, h: 68},
+    {x: 67, y: 18, w: 30, h: 68},
+  ];
+  if (n === 4) return [
+    {x: 4, y: 15, w: 44, h: 38},
+    {x: 52, y: 15, w: 44, h: 38},
+    {x: 4, y: 55, w: 44, h: 36},
+    {x: 52, y: 55, w: 44, h: 36},
+  ];
+  const cols = 3;
+  const rows = Math.ceil(n / cols);
+  const zones = [];
+  for (let i = 0; i < n; i++) {
+    const r = Math.floor(i / cols);
+    const c = i % cols;
+    zones.push({
+      x: 3 + c * 32,
+      y: rows === 1 ? 18 : (r === 0 ? 15 : 54),
+      w: 30,
+      h: rows === 1 ? 68 : 37,
+    });
+  }
+  return zones;
+}
+
+async function detectSvgZonesForItems(imageUrl, items) {
+  const fallback = computeFallbackVisualZones(items.length);
+  if (!imageUrl || !/\.svg(?:$|\?)/i.test(imageUrl) || !items.length) return fallback;
+  try {
+    const res = await fetch(imageUrl, {credentials: "same-origin"});
+    if (!res.ok) return fallback;
+    const xmlText = await res.text();
+    const doc = new DOMParser().parseFromString(xmlText, "image/svg+xml");
+    const svg = doc.querySelector("svg");
+    if (!svg) return fallback;
+    const vb = (svg.getAttribute("viewBox") || "0 0 1280 720").trim().split(/[\s,]+/).map(Number);
+    const vbW = vb[2] > 0 ? vb[2] : 1280;
+    const vbH = vb[3] > 0 ? vb[3] : 720;
+    const textNodes = [...doc.querySelectorAll("text")].map(el => {
+      const txt = (el.textContent || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      let x = parseFloat(el.getAttribute("x") || "");
+      let y = parseFloat(el.getAttribute("y") || "");
+      // Account for ancestor translate(tx, ty)
+      let p = el.parentElement;
+      while (p && p.tagName.toLowerCase() !== "svg") {
+        const tf = p.getAttribute("transform") || "";
+        const m = tf.match(/translate\(\s*([+-]?[\d.]+)(?:[\s,]+([+-]?[\d.]+))?\s*\)/i);
+        if (m) {
+          x = (Number.isFinite(x) ? x : 0) + (parseFloat(m[1]) || 0);
+          y = (Number.isFinite(y) ? y : 0) + (parseFloat(m[2]) || 0);
+        }
+        p = p.parentElement;
+      }
+      return {txt, x, y};
+    }).filter(n => n.txt.length >= 2 && Number.isFinite(n.x) && Number.isFinite(n.y));
+
+    if (!textNodes.length) return fallback;
+    return items.map((item, idx) => {
+      const kws = ((item.label || "") + " " + (item.detail || ""))
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+        .match(/[a-z0-9]{4,}/g) || [];
+      let best = null;
+      let bestScore = 0;
+      for (const tn of textNodes) {
+        // Ignore top title band (y < 13%)
+        if (tn.y < vbH * 0.13) continue;
+        let score = 0;
+        for (const kw of kws) {
+          if (tn.txt.includes(kw)) score += 1;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          best = tn;
+        }
+      }
+      if (!best) return fallback[idx] || fallback[0];
+      const cxPct = Math.max(14, Math.min(86, (best.x / vbW) * 100));
+      const cyPct = Math.max(20, Math.min(82, (best.y / vbH) * 100));
+      const wPct = Math.min(42, Math.max(26, 94 / Math.min(3, Math.max(2, items.length))));
+      const hPct = 36;
+      return {
+        x: Math.max(2, Math.min(98 - wPct, cxPct - wPct / 2)),
+        y: Math.max(11, Math.min(96 - hPct, cyPct - hPct * 0.42)),
+        w: wPct,
+        h: hPct,
+      };
+    });
+  } catch {
+    return fallback;
+  }
+}
+
 async function presentFullscreenVisual(visual, {isIllustration = true, narration = "", language = byId("language")?.value || "fr", autoExplain = true} = {}) {
   if (!visual) return false;
   const stage = byId("fullscreenVisualStage");
@@ -1366,6 +1475,54 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
   const el = isIllustration ? renderIllustration(visual) : renderVisual(visual);
   el.classList.remove("lesson-visual", "lesson-illustration");
   el.classList.add("fs-rendered-visual");
+
+  // Wrap canvas/visual in a relative stage with an animated zone spotlight lens
+  const items = Array.isArray(visual.items) ? visual.items.slice(0, 6) : [];
+  const canvasEl = el.querySelector("canvas");
+  let spotlightEl = null;
+  let spotlightTagEl = null;
+  let pillBtns = [];
+  let zones = computeFallbackVisualZones(items.length);
+
+  if (canvasEl && items.length > 0) {
+    const stageWrap = node("div", undefined, "fs-canvas-spotlight-wrap");
+    canvasEl.parentNode.insertBefore(stageWrap, canvasEl);
+    stageWrap.append(canvasEl);
+    spotlightEl = node("div", undefined, "visual-zone-spotlight");
+    spotlightEl.hidden = true;
+    spotlightEl.setAttribute("aria-hidden", "true");
+    spotlightTagEl = node("span", "", "visual-zone-tag");
+    spotlightEl.append(spotlightTagEl);
+    stageWrap.append(spotlightEl);
+
+    const pillsRow = node("div", undefined, "fs-visual-zone-pills");
+    pillBtns = items.map((item, idx) => {
+      const b = button(`${idx + 1}. ${(item.label || t("Point " + (idx + 1), "Point " + (idx + 1))).slice(0, 34)}`, () => {
+        focusVisualZone(idx);
+      });
+      b.className = "fs-zone-pill";
+      return b;
+    });
+    pillsRow.append(...pillBtns);
+    el.append(pillsRow);
+  }
+
+  const focusVisualZone = idx => {
+    if (!spotlightEl || !zones.length) return;
+    const safeIdx = Math.max(0, Math.min(zones.length - 1, idx));
+    const z = zones[safeIdx];
+    spotlightEl.hidden = false;
+    spotlightEl.classList.remove("is-complete");
+    spotlightEl.style.left = z.x.toFixed(1) + "%";
+    spotlightEl.style.top = z.y.toFixed(1) + "%";
+    spotlightEl.style.width = z.w.toFixed(1) + "%";
+    spotlightEl.style.height = z.h.toFixed(1) + "%";
+    if (spotlightTagEl && items[safeIdx]) {
+      spotlightTagEl.textContent = `🎯 ${safeIdx + 1}/${items.length} · ${(items[safeIdx].label || "").slice(0, 42)}`;
+    }
+    pillBtns.forEach((btn, i) => btn.classList.toggle("is-active", i === safeIdx));
+  };
+
   body.replaceChildren(el);
   if (titleEl) titleEl.textContent = visual.title || t("Illustration du cours", "Course illustration");
   const speakText = (narration && narration.trim()) || buildVisualNarration(visual, language);
@@ -1373,6 +1530,9 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
   if (pauseBtn) pauseBtn.textContent = t("⏸ Pause", "⏸ Pause");
   stage.hidden = false;
   frame.classList.add("is-illuminated");
+
+  // Detect exact SVG text coordinates asynchronously (instant on loopback)
+  zones = await detectSvgZonesForItems(visual.image_url, items);
 
   const cards = [...body.querySelectorAll(".concept-card, .visual-items li")];
   let closedManually = false;
@@ -1383,19 +1543,39 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
   try {
     const audioStatus = byId("tutorAudioStatus");
     const completed = await play(
-      {text: speakText, language, continuous: false, mount: byId("tutorAudio"), audioStatus},
+      {text: speakText, language, continuous: false, oneSentenceClips: true, mount: byId("tutorAudio"), audioStatus},
       (clipText, clipIdx) => {
         if (closedManually || stage.hidden) return;
         frame.classList.add("is-illuminated");
         if (capEl && clipText) capEl.textContent = clipText;
+        if (items.length) {
+          // Match exact explained item by keywords in clipText, else progress sequentially after intro
+          const normClip = String(clipText || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+          let matchedIdx = -1;
+          let bestHits = 0;
+          items.forEach((it, idx) => {
+            const kws = (it.label || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().match(/[a-z0-9]{4,}/g) || [];
+            let hits = 0;
+            for (const kw of kws) if (normClip.includes(kw)) hits++;
+            if (hits > bestHits) {
+              bestHits = hits;
+              matchedIdx = idx;
+            }
+          });
+          if (matchedIdx < 0) {
+            matchedIdx = clipIdx > 0 ? Math.min(items.length - 1, clipIdx - 1) : 0;
+          }
+          focusVisualZone(matchedIdx);
+        }
         if (cards.length) {
           const cardIdx = Math.max(0, Math.min(cards.length - 1, clipIdx > 0 ? clipIdx - 1 : 0));
           cards.forEach((c, i) => c.classList.toggle("is-highlighted-item", i === cardIdx));
         }
       }
     );
+    if (spotlightEl) spotlightEl.classList.add("is-complete");
     if (!closedManually && !stage.hidden) {
-      await new Promise(resolve => setTimeout(resolve, completed ? 650 : 120));
+      await new Promise(resolve => setTimeout(resolve, completed ? 900 : 120));
       closeFullscreenVisual({stopAudio: false});
     }
     return completed;
@@ -1425,7 +1605,11 @@ function showReaderVisual(visual, isIllustration = false) {
   el.classList.add("reader-dock-visual");
   if (isIllustration) el.classList.add("reader-dock-illustration");
   body.replaceChildren(el);
+  dock.classList.add("is-animated-visual");
   dock.hidden = false;
+  if (!readerHighlightState.speaking) {
+    dock.scrollIntoView({behavior: "smooth", block: "nearest"});
+  }
 }
 
 async function displayPage(page) {
@@ -3734,7 +3918,7 @@ async function play(entry, onClip = null) {
   const controller = new AbortController();
   state.speech = controller;
   const {engine, sendRemote, remoteVoice} = readingOptions();
-  const clips = engine === "local"
+  const clips = (engine === "local" || entry.oneSentenceClips)
     ? speechClips(text, entry.language, 160)
     : speechClips(text, entry.language, 480);
   const allClips = [...clips];
@@ -4828,6 +5012,23 @@ byId("closeRoadmapDockBtn")?.addEventListener("click", () => {
   const dock = byId("readerRoadmapDock");
   if (dock) dock.hidden = true;
 });
+byId("readerShowRoadmapBtn")?.addEventListener("click", () => {
+  const dock = byId("readerRoadmapDock");
+  if (!dock) return;
+  if (dock.hidden) {
+    if (guidedLesson?.chapters?.length) {
+      renderCourseRoadmap(guidedLesson.chapters, guidedLesson.index);
+    } else if (courseOutlineChapters.length) {
+      const cur = selectedPage();
+      const idx = Math.max(0, courseOutlineChapters.findIndex(ch => cur >= ch.start && cur <= ch.end));
+      renderCourseRoadmap(courseOutlineChapters, idx);
+    }
+    dock.hidden = false;
+    dock.scrollIntoView({behavior: "smooth", block: "nearest"});
+  } else {
+    dock.hidden = true;
+  }
+});
 
 async function teachChapter() {
   const guide = guidedLesson;
@@ -4839,6 +5040,9 @@ async function teachChapter() {
     return;
   }
   renderCourseRoadmap(guide.chapters, guide.index);
+  // Hide Sommaire during active lesson teaching so the user sees the highlighted lesson & reading pop-up first
+  const roadmapDock = byId("readerRoadmapDock");
+  if (roadmapDock) roadmapDock.hidden = true;
   const roadmapIntro = !guide.roadmapAnnounced && guide.chapters.length > 0
     ? buildCourseRoadmapSpeech(guide.chapters, guide.index, byId("language")?.value || "fr")
     : "";
@@ -4857,6 +5061,7 @@ async function teachChapter() {
   clearReaderHighlight();
   showPanel("tutor");
   if (preview) await displayPage(chapter.start);
+  if (roadmapDock) roadmapDock.hidden = true;
   scrollReaderToTop();
   let audio;
   const lessonReply = await sendTutor("lesson", t(
@@ -4869,15 +5074,19 @@ async function teachChapter() {
   }, chapter, true);
   const completedText = await audio;
   if (guide !== guidedLesson) return;
-  if (completedText && lessonReply?.visual) {
-    await presentFullscreenVisual(lessonReply.visual, {
-      isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
-      language: lessonReply.language || byId("language").value,
-      autoExplain: true,
-    });
-    if (guide !== guidedLesson) return;
-  } else if (lessonReply?.visual) {
-    showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration));
+  if (lessonReply?.visual) {
+    // Keep the contextual illustration pinned and prominently visible once the live reading finishes
+    showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
+    if (completedText) {
+      await presentFullscreenVisual(lessonReply.visual, {
+        isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
+        language: lessonReply.language || byId("language").value,
+        autoExplain: true,
+      });
+      if (guide !== guidedLesson) return;
+      // Re-ensure illustration stays displayed in the reader dock after fullscreen narration finishes
+      showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
+    }
   }
   notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
   processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);

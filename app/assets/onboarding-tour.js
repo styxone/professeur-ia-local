@@ -60,12 +60,50 @@
       prefer: "right",
       badgeFr: "Configuration essentielle",
       badgeEn: "Essential Settings",
-      titleFr: "Paramètres IA, Voix et Clés API",
-      titleEn: "AI Engine, Voices & API Keys",
-      bodyFr: "Ce bouton ouvre les paramètres généraux : choisissez votre voix gratuite Microsoft Edge Neural (sans clé API) ou hors ligne Piper, et sélectionnez Ollama en local ou une clé gratuite Gemini / Groq en ligne.",
-      bodyEn: "Open Settings to choose your free Microsoft Edge Neural voice (no API key needed) or offline Piper voice, and switch between local Ollama or a free Gemini / Groq API key.",
-      tipFr: "Toutes vos clés API restent chiffrées localement sur votre ordinateur (Windows DPAPI) et ne sont jamais partagées.",
-      tipEn: "All API keys stay encrypted locally on your machine (Windows DPAPI) and are never shared.",
+      titleFr: "Ouvrir les paramètres IA, Voix et Clés API",
+      titleEn: "Open AI, Voice & API Key Settings",
+      bodyFr: "Ce bouton ouvre la fenêtre de configuration complète. À l’étape suivante, je vais l’ouvrir automatiquement pour vous montrer comment régler la voix, l’IA locale et les clés API.",
+      bodyEn: "This button opens the full Settings window. On the next step, I will open it automatically to show you how to configure voices, local AI, and API keys.",
+      tipFr: "Cliquez sur « Suivant → » pour explorer l’intérieur des Paramètres.",
+      tipEn: "Click “Next →” to walk inside Settings.",
+    },
+    {
+      id: "settingsVoice",
+      selector: "#readingEngineRow",
+      openSettings: true,
+      prefer: "right",
+      badgeFr: "Paramètres · Voix & Gemini",
+      badgeEn: "Settings · Voice & Gemini",
+      titleFr: "Configurer la voix et réparer Gemini en 1 clic",
+      titleEn: "Configure reading voice & 1-click Gemini repair",
+      bodyFr: "Choisissez ici la voix du professeur : Microsoft Edge Neural (Vivienne, Rémy…) est 100 % gratuit, sans clé API et avec synchronisation mot-à-mot exacte. Pour le mode hors ligne, choisissez Voix locale (Piper). Et si Gemini ne répond plus, cliquez simplement sur « 🔧 Réparer Gemini » juste en dessous !",
+      bodyEn: "Choose the professor’s voice here: Microsoft Edge Neural (Vivienne, Rémy, Emma…) is 100% free, requires no API key, and offers exact word-level sync. Use Local voice (Piper) offline, or click “🔧 Repair Gemini” right below if Gemini ever stops responding.",
+    },
+    {
+      id: "settingsLocalAi",
+      selector: "#localAiGroup",
+      openSettings: true,
+      prefer: "right",
+      badgeFr: "Paramètres · IA locale",
+      badgeEn: "Settings · Local AI",
+      titleFr: "IA locale (Ollama) — 100 % hors ligne et privé",
+      titleEn: "Local AI (Ollama) — 100% offline & private",
+      bodyFr: "Si vous utilisez Ollama sur votre PC, sélectionnez ici votre modèle local (llama3.2, qwen2.5, gemma3…) et votre voix locale de secours. Aucune donnée ne quitte votre ordinateur.",
+      bodyEn: "When running Ollama on your computer, pick your installed local model (llama3.2, qwen2.5, gemma3…) and offline backup voice here. Nothing leaves your PC.",
+    },
+    {
+      id: "settingsOnlineAi",
+      selector: "#onlineAiGroup",
+      openSettings: true,
+      prefer: "left",
+      badgeFr: "Paramètres · IA en ligne & Clés API",
+      badgeEn: "Settings · Online AI & API Keys",
+      titleFr: "Activer Gemini ou Groq (gratuit) et enregistrer",
+      titleEn: "Enable free Gemini or Groq & save settings",
+      bodyFr: "Cliquez sur « IA en ligne » juste au-dessus pour coller votre clé API gratuite Google Gemini (aistudio.google.com) ou Groq (console.groq.com) : cela débloque le tuteur rapide et les images contextuelles IA. Vos clés sont chiffrées localement (DPAPI). Cliquez ensuite sur « Appliquer » en bas à droite.",
+      bodyEn: "Switch to “Online AI” right above to paste your free Google Gemini (aistudio.google.com) or Groq (console.groq.com) API key, unlocking fast tutoring and contextual AI images. Keys are encrypted locally (DPAPI). Then click “Apply” at the bottom right.",
+      tipFr: "Astuce : cochez « Toujours autoriser Gemini… » pour éviter les confirmations répétées pendant un cours.",
+      tipEn: "Tip: check “Always allow Gemini…” to avoid repeated prompts during lessons.",
     },
     {
       id: "studyNav",
@@ -192,8 +230,37 @@
   let closeBtn = null;
   let highlightedEl = null;
   let sidebarWasCollapsed = false;
+  let settingsOpenedByTour = false;
   let speaking = false;
   let rafId = 0;
+
+  function syncSettingsPreview(shouldOpen) {
+    const dlg = document.getElementById("settingsDialog");
+    if (!dlg) return;
+    if (shouldOpen) {
+      if (!dlg.open) {
+        try {
+          dlg.classList.add("is-tour-preview");
+          dlg.show();
+          settingsOpenedByTour = true;
+        } catch (_) {}
+      } else if (!dlg.classList.contains("is-tour-preview")) {
+        // Already open via showModal(): reopen non-modal for spotlight stacking
+        try {
+          dlg.close();
+          dlg.classList.add("is-tour-preview");
+          dlg.show();
+          settingsOpenedByTour = true;
+        } catch (_) {}
+      }
+    } else if (settingsOpenedByTour) {
+      try {
+        dlg.classList.remove("is-tour-preview");
+        if (dlg.open) dlg.close();
+      } catch (_) {}
+      settingsOpenedByTour = false;
+    }
+  }
 
   function isEnglish() {
     const sel = document.getElementById("language");
@@ -576,6 +643,7 @@
 
     stopSpeech();
     clearHighlight();
+    syncSettingsPreview(Boolean(step.openSettings));
 
     badgeEl.textContent = en ? step.badgeEn : step.badgeFr;
     counterEl.textContent = `${currentIndex + 1} / ${visibleSteps.length}`;
@@ -647,6 +715,7 @@
     visibleSteps = STEPS.filter((step) => {
       if (!step.selector) return true;
       const el = document.querySelector(step.selector);
+      if (step.openSettings) return Boolean(el);
       return forceAll ? Boolean(el && isElementVisible(el)) : Boolean(el && isElementVisible(el));
     });
     if (!visibleSteps.length) return;
@@ -663,6 +732,7 @@
     if (!active) return;
     stopSpeech();
     clearHighlight();
+    syncSettingsPreview(false);
     active = false;
     if (rootEl) rootEl.hidden = true;
     document.body.classList.remove("tour-open");
