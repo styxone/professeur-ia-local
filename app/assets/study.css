@@ -4289,11 +4289,11 @@ html[data-theme="originkit"] .reader-course-bar {
   display: none;
 }
 .fs-visual-shell {
-  width: min(1180px, 95vw);
-  max-height: 92vh;
+  width: min(1440px, 96vw);
+  max-height: 95vh;
   display: flex;
   flex-direction: column;
-  gap: .95rem;
+  gap: .85rem;
 }
 .fs-visual-head {
   display: flex;
@@ -4335,8 +4335,8 @@ html[data-theme="originkit"] .reader-course-bar {
 .fs-visual-frame {
   position: relative;
   overflow: auto;
-  max-height: calc(92vh - 180px);
-  padding: 1.15rem 1.25rem;
+  max-height: calc(95vh - 155px);
+  padding: 1rem 1.15rem;
   border-radius: 1.35rem;
   border: 2px solid rgba(148, 163, 184, 0.28);
   background: linear-gradient(160deg, rgba(14, 22, 39, 0.94), rgba(7, 12, 24, 0.97));
@@ -5655,7 +5655,7 @@ html[data-theme="paper"] .reader-teaching-banner.is-live-popup .teaching-live-te
   width: auto !important;
   height: auto !important;
   max-width: 100% !important;
-  max-height: 56vh !important;
+  max-height: 70vh !important;
   object-fit: fill !important;
   margin: 0 auto;
 }
@@ -6106,4 +6106,62 @@ canvas.is-interactive-canvas {
   font-size: .8rem;
   color: #7dd3fc;
   opacity: .92;
+}
+
+/* Center reader toolbar icon-only mode (mirrors left nav #toggleNavIcons) */
+#reader .reader-toolbar button,
+#reader .reader-toolbar a,
+#reader .reader-course-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: .38rem;
+}
+#reader .rm-ico {
+  font-size: .98em;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+#reader .reader-icons-toggle {
+  flex: 0 0 auto;
+  padding: .34rem .62rem;
+  font-size: .78rem;
+  font-weight: 700;
+  border-radius: .6rem;
+  border: 1px solid rgba(114, 152, 235, 0.34);
+  background: rgba(18, 28, 52, 0.72);
+  color: var(--ink, #e8f1ff);
+}
+#reader.is-icons-only .rm-lbl,
+#reader.is-icons-only .rm-field-lbl {
+  display: none;
+}
+#reader.is-icons-only .reader-toolbar button:not(.reader-icons-toggle),
+#reader.is-icons-only .reader-toolbar a,
+#reader.is-icons-only .reader-course-bar button,
+#reader.is-icons-only #readerFind button {
+  min-width: 2.35rem;
+  height: 2.2rem;
+  padding: 0 .56rem;
+  justify-content: center;
+  gap: 0;
+  border-radius: .68rem;
+}
+#reader.is-icons-only .rm-ico {
+  font-size: 1.08rem;
+}
+#reader.is-icons-only .reader-icons-toggle {
+  min-width: 2.35rem;
+  height: 2.2rem;
+  padding: 0 .5rem;
+  justify-content: center;
+  border-color: rgba(56, 217, 255, 0.55);
+  background: rgba(20, 74, 108, 0.52);
+  color: #7eeeff;
+}
+#reader.is-icons-only .reader-course-bar {
+  gap: .42rem;
+  padding: .38rem .55rem;
+}
+#reader.is-icons-only .reader-toolbar {
+  gap: .38rem;
 }

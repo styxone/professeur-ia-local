@@ -1139,7 +1139,7 @@ function hideReaderSelectionPop() {
 
 let passageExplainSeq = 0;
 
-async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl = null, customPrompt = "", customNotice = ""} = {}) {
+async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl = null, customPrompt = "", customNotice = "", fullscreenVisual = null, fullscreenZoneIdx = -1} = {}) {
   const clean = String(excerpt || "").replace(/\s+/g, " ").trim().slice(0, 1200);
   if (!clean || !state.doc) return;
   const mySeq = ++passageExplainSeq;
@@ -1170,6 +1170,18 @@ async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl =
   notice(label);
   processingBar.start(label, "lesson", 8);
 
+  const openedFsForExplain = Boolean(fullscreenVisual && byId("fullscreenVisualStage")?.hidden);
+  if (openedFsForExplain) {
+    await presentFullscreenVisual(fullscreenVisual, {
+      isIllustration: Boolean(fullscreenVisual.image_url || fullscreenVisual.kind !== "bars"),
+      language: isEn ? "en" : "fr",
+      autoExplain: false,
+      keepOpen: true,
+      initialZoneIdx: fullscreenZoneIdx,
+      initialCaption: label,
+    });
+  }
+
   let audio;
   let reply = null;
   const speakAnswer = r => {
@@ -1197,11 +1209,18 @@ async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl =
       processingBar.done(t("Explication prête", "Explanation ready"));
     }
     await audio;
+    if (mySeq === passageExplainSeq && openedFsForExplain && !byId("fullscreenVisualStage")?.hidden) {
+      await new Promise(resolve => setTimeout(resolve, 650));
+      if (mySeq === passageExplainSeq) closeFullscreenVisual({stopAudio: false});
+    }
     if (mySeq === passageExplainSeq && reply?.visual && byId("fullscreenVisualStage")?.hidden) {
       showReaderVisual(reply.visual, Boolean(reply.illustration || reply.visual.kind !== "bars"));
     }
   } catch (error) {
     processingBar.stop();
+    if (mySeq === passageExplainSeq && openedFsForExplain) {
+      closeFullscreenVisual({stopAudio: false});
+    }
     notice(error?.message || t("Impossible de contacter le professeur.", "Could not reach the professor."));
   }
 }
@@ -2000,10 +2019,12 @@ function explainDiagramZone(visual, item, idx) {
     exampleOnly: false,
     customPrompt,
     customNotice,
+    fullscreenVisual: visual,
+    fullscreenZoneIdx: idx,
   });
 }
 
-async function presentFullscreenVisual(visual, {isIllustration = true, narration = "", language = byId("language")?.value || "fr", autoExplain = true} = {}) {
+async function presentFullscreenVisual(visual, {isIllustration = true, narration = "", language = byId("language")?.value || "fr", autoExplain = true, keepOpen = false, initialZoneIdx = -1, initialCaption = ""} = {}) {
   if (!visual) return false;
   const stage = byId("fullscreenVisualStage");
   const frame = byId("fsVisualFrame");
@@ -2141,8 +2162,11 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
   body.replaceChildren(el);
   if (titleEl) titleEl.textContent = visual.title || t("Illustration du cours", "Course illustration");
   const speakText = (narration && narration.trim()) || buildVisualNarration(visual, language);
-  if (capEl) capEl.textContent = speakText;
+  if (capEl) capEl.textContent = initialCaption || speakText;
   if (pauseBtn) pauseBtn.textContent = t("⏸ Pause", "⏸ Pause");
+  if (!autoExplain && !keepOpen) {
+    return false;
+  }
   stage.hidden = false;
   frame.classList.add("is-illuminated");
 
@@ -2150,12 +2174,18 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
   if (visual.image_url && /\.svg(?:$|\?)/i.test(visual.image_url)) {
     svgZones = await detectSvgZonesForItems(visual.image_url, items);
   }
+  if (initialZoneIdx >= 0 && items.length) {
+    focusVisualZone(initialZoneIdx);
+  }
 
   const cards = [...body.querySelectorAll(".concept-card, .visual-items li")];
   let closedManually = false;
   fullscreenVisualCloser = () => { closedManually = true; };
 
-  if (!autoExplain || !speakText) return true;
+  if (!autoExplain || !speakText) {
+    if (!keepOpen) closeFullscreenVisual({stopAudio: false});
+    return true;
+  }
 
   try {
     const audioStatus = byId("tutorAudioStatus");
@@ -2257,9 +2287,13 @@ async function displayPage(page) {
   if (unit) {
     unitSelector.value = current;
     unitSource.href = unit.url;
-    unitSource.textContent = (unit.url || "").includes("learn.microsoft.com")
+    const srcText = (unit.url || "").includes("learn.microsoft.com")
       ? t("Ouvrir dans Microsoft Learn", "Open in Microsoft Learn")
       : t("Ouvrir la source officielle", "Open official source");
+    const srcLbl = unitSource.querySelector(".rm-lbl");
+    if (srcLbl) srcLbl.textContent = srcText;
+    else unitSource.textContent = srcText;
+    unitSource.title = srcText;
   }
   byId("pagePrev").disabled = current === 1;
   byId("pageNext").disabled = current === preview.pages;
@@ -2416,6 +2450,7 @@ async function teachPageNow(targetPage, myLessonSeq) {
       }
       processingBar.done(t("Mini-quiz prêt", "Mini quiz ready"));
       notice(t("Mini-quiz · ", "Mini quiz · ") + pageTitle);
+      if (createdQuiz) announceQuizStart(createdQuiz);
     } catch (error) {
       processingBar.stop();
       if (myLessonSeq === activeLessonSeq) {
@@ -2475,11 +2510,14 @@ let timerStarted = null;
 let timerInterval;
 byId("studyTimer").addEventListener("click", () => {
   const timer = byId("studyTimer");
+  const timerLbl = timer.querySelector(".rm-lbl");
   const elapsed = byId("studyElapsed");
   if (timerStarted !== null) {
     clearInterval(timerInterval);
     timerStarted = null;
-    timer.textContent = t("Démarrer le minuteur", "Start timer");
+    const label = t("Démarrer le minuteur", "Start timer");
+    if (timerLbl) timerLbl.textContent = label; else timer.textContent = label;
+    timer.title = label;
     return;
   }
   timerStarted = performance.now();
@@ -2489,7 +2527,9 @@ byId("studyTimer").addEventListener("click", () => {
   };
   updateTimer();
   elapsed.hidden = false;
-  timer.textContent = t("Arrêter le minuteur", "Stop timer");
+  const stopLabel = t("Arrêter le minuteur", "Stop timer");
+  if (timerLbl) timerLbl.textContent = stopLabel; else timer.textContent = stopLabel;
+  timer.title = stopLabel;
   timerInterval = setInterval(updateTimer, 250);
 });
 bind("readerFind", async () => {
@@ -3823,11 +3863,24 @@ async function sendTutor(mode, question, pages = [], visual = false, automatic =
   byId("question").value = "";
   if (!signal?.aborted) onReply?.(result);
   await loadDashboard();
+  let explainedVisualFullscreen = false;
   if (!deferVisual) {
     if (visual && result.visual && !document.querySelector("main")?.classList.contains("right-collapsed")) {
       byId("conversation").lastElementChild?.querySelector(".lesson-visual")?.scrollIntoView({block: "nearest"});
     }
-    if (result.visual) showReaderVisual(result.visual, Boolean(result.illustration));
+    if (result.visual) {
+      const isIllus = Boolean(result.illustration || result.visual.kind !== "bars");
+      showReaderVisual(result.visual, isIllus);
+      if ((visual || result.illustration) && !voiceSession && !conversational && !onReply && (!navigator.webdriver || window.__testAllowFullscreenVisual)) {
+        explainedVisualFullscreen = true;
+        await presentFullscreenVisual(result.visual, {
+          isIllustration: isIllus,
+          narration: spokenText(result.answer || "") || buildVisualNarration(result.visual, result.language || byId("language")?.value || "fr"),
+          language: result.language || byId("language")?.value || "fr",
+          autoExplain: true,
+        });
+      }
+    }
   }
   if (result.answer && preview && !onReply) {
     const citedPage = result.sources?.[0] || selectedPage();
@@ -3839,7 +3892,7 @@ async function sendTutor(mode, question, pages = [], visual = false, automatic =
       activeClip: 0,
     });
   }
-  if (byId("autoRead").checked && !voiceSession && !conversational && !onReply && !deferVisual) playTutorReply(state.lastSpeech);
+  if (byId("autoRead").checked && !voiceSession && !conversational && !onReply && !deferVisual && !explainedVisualFullscreen) playTutorReply(state.lastSpeech);
   return result;
 }
 
@@ -3986,6 +4039,44 @@ function buildQuizDebrief(quiz) {
     correct, total, pct, isExam, tier, verdict, strengths, weaknesses, weakPages, planSteps,
     spokenScript: parts.join(" "),
   };
+}
+
+let lastAnnouncedQuizId = "";
+
+function announceQuizStart(quiz) {
+  if (!quiz || quiz.result) return;
+  if (quiz.id && quiz.id === lastAnnouncedQuizId) return;
+  lastAnnouncedQuizId = quiz.id || "";
+  if (navigator.webdriver && !window.__testAllowAutoQuizVoice) return;
+  const lang = byId("language")?.value || "fr";
+  const qCount = Array.isArray(quiz.questions) ? quiz.questions.length : 0;
+  const isExam = Boolean(quiz.exam);
+  const isOfficial = Boolean(quiz.official_knowledge_check);
+  let script;
+  if (lang === "en") {
+    script = isExam
+      ? `Here is your exam with ${qCount} questions. Answer every question on screen, then click "Submit answers" at the bottom. As soon as I receive your answers, I will automatically debrief your results and explain any mistakes.`
+      : isOfficial
+      ? `Here is the official interactive knowledge check with ${qCount} questions. Answer each question carefully, then click "Submit answers" at the end so I can immediately debrief your answers.`
+      : `Here is your quiz with ${qCount} questions. Answer the questions on screen, then click "Submit answers" at the end so I can automatically review and debrief your results.`;
+  } else {
+    script = isExam
+      ? `Voici votre examen de ${qCount} questions. Prenez le temps de répondre à toutes les questions à l’écran, puis cliquez sur « Remettre mes réponses » en bas pour envoyer vos réponses. Dès réception, je vous ferai automatiquement le débriefing complet.`
+      : isOfficial
+      ? `Voici la vérification des connaissances officielle avec ${qCount} questions interactives. Répondez calmement à chaque question, puis cliquez sur « Remettre mes réponses » à la fin pour envoyer vos réponses : je lancerai immédiatement votre débriefing.`
+      : `Voici le quiz de ${qCount} questions ! Répondez aux questions affichées à l’écran, puis cliquez sur « Remettre mes réponses » à la fin pour envoyer vos réponses. Dès que je les reçois, je vous ferai automatiquement le débriefing.`;
+  }
+  notice(t(
+    "🎙️ Le professeur présente le quiz — répondez puis cliquez sur « Remettre mes réponses ».",
+    "🎙️ Professor is presenting the quiz — answer and click \"Submit answers\"."
+  ));
+  void play({
+    text: script,
+    language: lang,
+    continuous: false,
+    mount: byId("tutorAudio"),
+    audioStatus: byId("tutorAudioStatus"),
+  });
 }
 
 async function speakQuizDebrief(quiz) {
@@ -4475,12 +4566,8 @@ async function launchInteractiveKnowledgeCheck(pageNum, title = "", {announce = 
     notice(result.official
       ? t(`✅ Vérification des connaissances officielle prête (${qCount} questions interactives) !`, `✅ Official knowledge check ready (${qCount} interactive questions)!`)
       : t(`📝 Quiz de vérification des connaissances prêt (${qCount} questions) !`, `📝 Knowledge check quiz ready (${qCount} questions)!`));
-    if (announce && !navigator.webdriver) {
-      const lang = byId("language")?.value || "fr";
-      const intro = lang === "en"
-        ? `We have reached the interactive knowledge check! I have loaded ${qCount} official questions for you right on screen. Answer them and submit, and I will review every mistake with you.`
-        : `Nous arrivons à la vérification des connaissances ! J’ai chargé les ${qCount} vraies questions interactives directement sous vos yeux. Répondez puis validez, et je vous expliquerai chaque erreur en détail.`;
-      void play({text: intro, language: lang, continuous: false, mount: byId("tutorAudio"), audioStatus: byId("tutorAudioStatus")});
+    if (announce && createdQuiz) {
+      announceQuizStart(createdQuiz);
     }
     return createdQuiz;
   } catch (error) {
@@ -4586,7 +4673,7 @@ function showReaderQuiz(quiz, {force = false} = {}) {
         await api("/study/" + requireDoc() + "/quizzes/" + quiz.id + "/submit", {data: {answers}});
         await loadDashboard();
         const graded = state.data?.quizzes.find(q => q.id === quiz.id);
-        if (graded?.result && !navigator.webdriver && (graded.exam || byId("autoRead")?.checked)) {
+        if (graded?.result && (!navigator.webdriver || window.__testAllowAutoQuizVoice)) {
           void speakQuizDebrief(graded);
         }
       });
@@ -4746,6 +4833,7 @@ async function newChapterQuiz(index) {
     showReaderQuiz(created, {force: true});
     byId("readerQuizDock")?.scrollIntoView({behavior: "smooth", block: "start"});
   }
+  if (created) announceQuizStart(created);
 }
 
 async function newQuiz(exam, {pages = null, showInReader = false} = {}) {
@@ -4771,6 +4859,7 @@ async function newQuiz(exam, {pages = null, showInReader = false} = {}) {
     notice(exam
       ? t(`🎓 Nouvel examen prêt (${created.questions.length} questions) !`, `🎓 New exam ready (${created.questions.length} questions)!`)
       : t(`📝 Nouveau quiz prêt (${created.questions.length} questions) !`, `📝 New quiz ready (${created.questions.length} questions)!`));
+    announceQuizStart(created);
   }
 }
 
@@ -5777,12 +5866,20 @@ async function followConversationLesson(question, parentSignal, mic = null) {
       const progress = t("Page ", "Page ") + page + " / " + stop;
       voiceState.textContent = progress;
       let playback;
+      let pageVisual = null;
+      let pageVisualIsIllus = false;
+      let pageReplyLang = byId("language")?.value || "fr";
       await sendTutor("question", (page === first && question ? question + " " : "") + t(
         "Explique uniquement la page " + page + " en mots simples, comme à l’oral, en deux à trois phrases fluides. Commence directement par l’idée principale.",
         "Explain only page " + page + " in plain spoken language, in two to three smooth sentences. Start directly with the main point."
       ), [page], false, true, false, controller.signal, true, reply => {
         voiceState.textContent = progress;
-        if (reply.visual) showReaderVisual(reply.visual, Boolean(reply.illustration));
+        if (reply.visual) {
+          pageVisual = reply.visual;
+          pageVisualIsIllus = Boolean(reply.illustration || reply.visual.kind !== "bars");
+          pageReplyLang = reply.language || pageReplyLang;
+          showReaderVisual(reply.visual, pageVisualIsIllus);
+        }
         highlightReaderSection(reply.answer, page, {caption: spokenText(reply.answer), speaking: false});
         playback = play({text: reply.answer, language: reply.language, continuous: false,
           mount: byId("voicePlayer"), audioStatus: voiceState}, (clipText, clipIdx, totalClips, allClips, timing) => {
@@ -5795,6 +5892,14 @@ async function followConversationLesson(question, parentSignal, mic = null) {
           });
       });
       if (!await playback) break;
+      if (pageVisual && !controller.signal.aborted) {
+        await presentFullscreenVisual(pageVisual, {
+          isIllustration: pageVisualIsIllus,
+          language: pageReplyLang,
+          autoExplain: true,
+        });
+        if (controller.signal.aborted) break;
+      }
       // When live mic is active, briefly listen (2.2 s) for a question; silence or "non/continue" auto-advances!
       if (mic && !controller.signal.aborted && page < stop) {
         mic.stream.getAudioTracks().forEach(track => { track.enabled = true; });
@@ -6550,7 +6655,7 @@ async function generateContextualAiImage({prompt = "", page = null, forceRefresh
       isIllustration: true,
       narration: res.caption || buildVisualNarration(res.visual, byId("language")?.value || "fr"),
       language: byId("language")?.value || "fr",
-      autoExplain: Boolean(autoExplain && byId("autoRead")?.checked),
+      autoExplain: Boolean(autoExplain),
     });
   }
   return res;
@@ -6788,6 +6893,7 @@ async function teachChapter() {
       byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
     }
     notice(t("Mini-quiz · ", "Mini quiz · ") + title);
+    if (createdQuiz) announceQuizStart(createdQuiz);
   } catch (error) {
     if (myLessonSeq === activeLessonSeq) {
       notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
@@ -6906,6 +7012,7 @@ async function continueFromCenterScreen() {
         byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
       }
       notice(t("Mini-quiz · ", "Mini quiz · ") + pageTitle);
+      if (createdQuiz) announceQuizStart(createdQuiz);
     } catch (error) {
       if (myLessonSeq === activeLessonSeq) {
         notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
@@ -6953,7 +7060,7 @@ bind("quizForm", async () => {
   await api("/study/" + requireDoc() + "/quizzes/" + submittedId + "/submit", {data: {answers}});
   await loadDashboard();
   const graded = state.data?.quizzes.find(q => q.id === submittedId);
-  if (graded?.result && !navigator.webdriver && (graded.exam || byId("autoRead")?.checked)) {
+  if (graded?.result && (!navigator.webdriver || window.__testAllowAutoQuizVoice)) {
     void speakQuizDebrief(graded);
   }
 }, "submit");
@@ -8716,9 +8823,13 @@ byId("settingsDialog")?.addEventListener("click", event => {
     if (!focusBtn || !mainEl) return;
     const focused = mainEl.classList.contains("sidebar-collapsed") && mainEl.classList.contains("right-collapsed");
     focusBtn.setAttribute("aria-pressed", String(focused));
-    focusBtn.textContent = focused
+    const focusLabel = focused
       ? t("Quitter le grand écran", "Exit course focus")
       : t("Mode grand écran", "Course focus");
+    const lbl = focusBtn.querySelector(".rm-lbl");
+    if (lbl) lbl.textContent = focusLabel;
+    else focusBtn.textContent = focusLabel;
+    focusBtn.title = focusLabel;
   };
 
   const applySidebar = collapsed => {
@@ -8821,6 +8932,7 @@ byId("settingsDialog")?.addEventListener("click", event => {
       if (activeQuiz) {
         showReaderQuiz(activeQuiz, {force: true});
         byId("readerQuizDock")?.scrollIntoView({behavior: "smooth", block: "nearest"});
+        announceQuizStart(activeQuiz);
       }
     });
   });
@@ -8933,6 +9045,22 @@ byId("settingsDialog")?.addEventListener("click", event => {
   };
   applyNavIcons(localStorage.getItem("studyNavIconsOnly") === "1");
   navIconsBtn?.addEventListener("click", () => applyNavIcons(!studyNavEl?.classList.contains("is-icons-only")));
+
+  const readerIconsBtn = byId("toggleReaderIcons");
+  const readerSectionEl = byId("reader");
+  const applyReaderIcons = iconsOnly => {
+    readerSectionEl?.classList.toggle("is-icons-only", iconsOnly);
+    readerIconsBtn?.setAttribute("aria-pressed", String(iconsOnly));
+    if (readerIconsBtn) {
+      readerIconsBtn.textContent = iconsOnly ? "⊞" : t("⊟ Icônes", "⊟ Icons");
+      readerIconsBtn.title = iconsOnly
+        ? t("Afficher les boutons texte du menu du milieu", "Show text buttons on center toolbar")
+        : t("Basculer le menu du milieu en icônes seules", "Switch center toolbar to icons-only mode");
+    }
+    localStorage.setItem("studyReaderIconsOnly", iconsOnly ? "1" : "");
+  };
+  applyReaderIcons(localStorage.getItem("studyReaderIconsOnly") === "1");
+  readerIconsBtn?.addEventListener("click", () => applyReaderIcons(!readerSectionEl?.classList.contains("is-icons-only")));
 
   if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
     document.querySelectorAll("aside, .workspace, .study-nav").forEach(surface => {

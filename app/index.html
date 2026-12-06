@@ -206,32 +206,33 @@
     </nav>
     <section id="reader" class="workspace pdf-reader" hidden aria-label="Lecteur de document">
       <div class="reader-toolbar">
-        <button id="pagePrev" data-en="Previous page">Page précédente</button>
-        <label for="pageNumber" data-en="Page">Page</label>
+        <button id="toggleReaderIcons" type="button" class="nav-compact-toggle reader-icons-toggle" aria-pressed="false" title="Basculer le menu du milieu entre icônes seules et boutons texte" data-en="⊟ Icons">⊟ Icônes</button>
+        <button id="pagePrev" type="button" title="Page précédente" aria-label="Page précédente"><span class="rm-ico" aria-hidden="true">◀</span><span class="rm-lbl" data-en="Previous page">Page précédente</span></button>
+        <label for="pageNumber" class="rm-field-lbl" data-en="Page">Page</label>
         <input id="pageNumber" type="number" min="1" value="1">
         <span id="pageTotal"></span>
         <select id="learnUnits" aria-label="Unités du cours" hidden></select>
-        <a id="learnSource" target="_blank" rel="noopener noreferrer" data-en="Open in Microsoft Learn" hidden>Ouvrir dans Microsoft Learn</a>
-        <button id="pageNext" data-en="Next page">Page suivante</button>
-        <label for="pdfZoom" data-en="Zoom">Zoom</label>
-        <select id="pdfZoom"><option value="fit" data-en="Fit width">Ajuster</option><option>125 %</option><option>150 %</option><option>200 %</option></select>
-        <button id="studyTimer" type="button" data-en="Start timer">Démarrer le minuteur</button>
+        <a id="learnSource" target="_blank" rel="noopener noreferrer" title="Ouvrir dans Microsoft Learn" hidden><span class="rm-ico" aria-hidden="true">🔗</span><span class="rm-lbl" data-en="Open in Microsoft Learn">Ouvrir dans Microsoft Learn</span></a>
+        <button id="pageNext" type="button" title="Page suivante" aria-label="Page suivante"><span class="rm-ico" aria-hidden="true">▶</span><span class="rm-lbl" data-en="Next page">Page suivante</span></button>
+        <label for="pdfZoom" class="rm-field-lbl" data-en="Zoom">Zoom</label>
+        <select id="pdfZoom" title="Zoom"><option value="fit" data-en="Fit width">Ajuster</option><option>125 %</option><option>150 %</option><option>200 %</option></select>
+        <button id="studyTimer" type="button" title="Démarrer le minuteur" aria-label="Démarrer le minuteur"><span class="rm-ico" aria-hidden="true">⏱️</span><span class="rm-lbl" data-en="Start timer">Démarrer le minuteur</span></button>
         <output id="studyElapsed" hidden></output>
-        <button id="focusCourseBtn" type="button" class="focus-course-btn" aria-pressed="false" data-en="Course focus">Mode grand écran</button>
-        <button id="pdfDownload" data-en="Download PDF">Télécharger le PDF</button>
+        <button id="focusCourseBtn" type="button" class="focus-course-btn" aria-pressed="false" title="Mode grand écran" aria-label="Mode grand écran"><span class="rm-ico" aria-hidden="true">⛶</span><span class="rm-lbl" data-en="Course focus">Mode grand écran</span></button>
+        <button id="pdfDownload" type="button" title="Télécharger le PDF" aria-label="Télécharger le PDF"><span class="rm-ico" aria-hidden="true">⬇️</span><span class="rm-lbl" data-en="Download PDF">Télécharger le PDF</span></button>
       </div>
       <div id="readerCourseBar" class="reader-course-bar">
-        <button id="readerStartLesson" type="button" data-en="Start lesson">Commencer la leçon</button>
-        <button id="readerContinueBtn" type="button" class="primary" data-en="Continue course ▶">Continuer le cours ▶</button>
-        <button id="readerNextStepBtn" type="button" data-en="Next step ⏭">Étape suivante</button>
-        <button id="readerQuizBtn" type="button" data-en="Chapter quiz">Quiz du chapitre</button>
-        <button id="readerShowRoadmapBtn" type="button" data-en="🗺️ Outline">🗺️ Sommaire</button>
-        <button id="readerIllustrateBtn" type="button" class="ai-image-btn" data-en="🎨 AI illustrate section">🎨 Illustrer avec l’IA</button>
+        <button id="readerStartLesson" type="button" title="Commencer la leçon" aria-label="Commencer la leçon"><span class="rm-ico" aria-hidden="true">🎓</span><span class="rm-lbl" data-en="Start lesson">Commencer la leçon</span></button>
+        <button id="readerContinueBtn" type="button" class="primary" title="Continuer le cours" aria-label="Continuer le cours"><span class="rm-ico" aria-hidden="true">▶️</span><span class="rm-lbl" data-en="Continue course ▶">Continuer le cours ▶</span></button>
+        <button id="readerNextStepBtn" type="button" title="Étape suivante" aria-label="Étape suivante"><span class="rm-ico" aria-hidden="true">⏭️</span><span class="rm-lbl" data-en="Next step ⏭">Étape suivante</span></button>
+        <button id="readerQuizBtn" type="button" title="Quiz du chapitre" aria-label="Quiz du chapitre"><span class="rm-ico" aria-hidden="true">📝</span><span class="rm-lbl" data-en="Chapter quiz">Quiz du chapitre</span></button>
+        <button id="readerShowRoadmapBtn" type="button" title="Sommaire du cours" aria-label="Sommaire du cours"><span class="rm-ico" aria-hidden="true">🗺️</span><span class="rm-lbl" data-en="Outline">Sommaire</span></button>
+        <button id="readerIllustrateBtn" type="button" class="ai-image-btn" title="Illustrer avec l’IA" aria-label="Illustrer avec l’IA"><span class="rm-ico" aria-hidden="true">🎨</span><span class="rm-lbl" data-en="AI illustrate section">Illustrer avec l’IA</span></button>
       </div>
       <form id="readerFind" class="reader-toolbar">
-        <label for="readerQuery" data-en="Search document">Rechercher dans le document</label>
-        <input id="readerQuery" type="search" required minlength="2" maxlength="100">
-        <button data-en="Search">Rechercher</button>
+        <label for="readerQuery" class="rm-field-lbl" data-en="Search document">Rechercher dans le document</label>
+        <input id="readerQuery" type="search" required minlength="2" maxlength="100" placeholder="Rechercher…">
+        <button title="Rechercher" aria-label="Rechercher"><span class="rm-ico" aria-hidden="true">🔍</span><span class="rm-lbl" data-en="Search">Rechercher</span></button>
         <select id="readerMatches" aria-label="Pages trouvées / Matching pages" hidden></select>
       </form>
       <div id="readerTeachingBanner" class="reader-teaching-banner" hidden aria-live="polite">
