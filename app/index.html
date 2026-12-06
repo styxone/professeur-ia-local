@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=originkit-v32">
-  <script src="/assets/particle-drift.js?v=originkit-v32" defer></script>
-  <script src="/assets/anime-professor.js?v=originkit-v32" defer></script>
-  <script src="/assets/onboarding-tour.js?v=originkit-v32" defer></script>
-  <script src="/assets/study.js?v=originkit-v32" defer></script>
+  <link rel="stylesheet" href="/assets/study.css?v=originkit-v33">
+  <script src="/assets/particle-drift.js?v=originkit-v33" defer></script>
+  <script src="/assets/anime-professor.js?v=originkit-v33" defer></script>
+  <script src="/assets/onboarding-tour.js?v=originkit-v33" defer></script>
+  <script src="/assets/study.js?v=originkit-v33" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -53,6 +53,7 @@
         <span class="hud-voice-dot" aria-hidden="true"></span>
         <span id="activeVoiceText">Voix · Locale</span>
       </div>
+      <button id="appUpdateBtn" type="button" class="hud-btn app-update-btn" title="Vérifier et installer automatiquement la dernière mise à jour depuis GitHub" data-en="🔄 Update">🔄 Mise à jour</button>
       <button id="startOnboardingTourBtn" type="button" class="hud-btn guide-tour-btn" title="Lancer la visite guidée interactive des boutons" data-en="🧭 Guide">🧭 Guide</button>
       <button id="quickNightToggle" type="button" class="hud-btn night-toggle-btn" aria-pressed="false" title="Activer / désactiver le mode lecture de nuit" data-en="🌙 Night">🌙 Nuit</button>
       <button id="openAvatarPicker" type="button" class="hud-btn avatar-picker-btn" title="Choisir ou personnaliser l’avatar du professeur" data-en="🎭 Avatar">🎭 Avatar</button>
@@ -396,7 +397,7 @@
         </div>
         <div class="actions">
           <button id="createQuiz" class="primary" data-en="New quiz">Nouveau quiz</button>
-          <button id="createExam" data-en="New exam">Nouvel examen</button>
+          <button id="createExam" class="exam-launch-btn" data-en="🎓 Exam Mode (Avatar debrief)">🎓 Mode Examen (débriefing Avatar)</button>
           <select id="quizHistory" aria-label="Historique des quiz / Quiz history"></select>
         </div>
         <div class="actions">
@@ -1126,6 +1127,8 @@
     <div class="avatar-meta">
       <span id="avatarStateBadge" class="avatar-state-badge" data-en="Temi explains…">Temi explique…</span>
       <div class="avatar-controls">
+        <button id="avatarFlipCornerBtn" type="button" title="Déplacer l’avatar à gauche ou à droite">⇄</button>
+        <button id="avatarCompactBtn" type="button" title="Réduire / agrandir l’avatar">−</button>
         <button id="avatarStyleBtn" type="button" title="Changer d’avatar">🎭</button>
         <button id="avatarUploadBtn" type="button" title="Importer une vidéo (.mp4) ou photo d’avatar">🎬</button>
         <button id="avatarPlayPauseBtn" type="button" title="Pause / Reprendre">⏸</button>
@@ -1325,7 +1328,10 @@
       </div>
     </div>
     <div class="settings-modal-foot">
-      <button id="exportData" type="button" data-en="Export this profile">Exporter ce profil</button>
+      <div class="settings-foot-left">
+        <button id="exportData" type="button" data-en="Export this profile">Exporter ce profil</button>
+        <button id="settingsUpdateBtn" type="button" class="app-update-btn" data-en="🔄 Check &amp; Install Update">🔄 Mettre à jour (GitHub)</button>
+      </div>
       <p id="applyStatus" class="settings-apply-status" role="status"></p>
       <div class="actions">
         <button id="closeSettingsFooterBtn" type="button" data-en="Close">Fermer</button>

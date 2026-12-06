@@ -3900,32 +3900,57 @@ html[data-theme="originkit"] .reader-course-bar {
 /* ───────────────────────── ANIMATED SPEAKING PROFESSOR AVATAR (TEMI + CARTOON) ───────────────────────── */
 .professor-avatar-dock {
   position: fixed;
-  right: 1.1rem;
-  bottom: 1.1rem;
+  right: .85rem;
+  bottom: .85rem;
   z-index: 60;
-  width: 224px;
-  padding: .62rem .7rem .58rem;
-  border-radius: 1.2rem;
+  width: 176px;
+  padding: .46rem .52rem .44rem;
+  border-radius: 1.05rem;
   border: 1.5px solid var(--accent);
-  background: linear-gradient(160deg, rgba(16, 20, 34, 0.88), rgba(8, 10, 18, 0.92));
+  background: linear-gradient(160deg, rgba(16, 20, 34, 0.90), rgba(8, 10, 18, 0.94));
   backdrop-filter: blur(18px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65), 0 0 calc(18px + var(--voice-lvl, 0) * 24px) var(--accent-glow);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.62), 0 0 calc(14px + var(--voice-lvl, 0) * 20px) var(--accent-glow);
   display: grid;
-  gap: .42rem;
+  gap: .32rem;
   animation: avatarPopIn .26s cubic-bezier(.22, 1, .36, 1);
+  transition: width .22s ease, left .22s ease, right .22s ease;
+}
+.professor-avatar-dock.is-left-corner {
+  right: auto;
+  left: .85rem;
+}
+.professor-avatar-dock.is-compact-bubble {
+  width: 96px;
+  padding: .3rem .34rem;
+  gap: .22rem;
+}
+.professor-avatar-dock.is-compact-bubble .avatar-stage {
+  height: 76px;
+}
+.professor-avatar-dock.is-compact-bubble .prof-anime-canvas,
+.professor-avatar-dock.is-compact-bubble .avatar-portrait-frame {
+  width: 74px;
+  height: 74px;
+}
+.professor-avatar-dock.is-compact-bubble .avatar-state-badge,
+.professor-avatar-dock.is-compact-bubble #avatarStyleBtn,
+.professor-avatar-dock.is-compact-bubble #avatarUploadBtn {
+  display: none;
 }
 .professor-avatar-dock[hidden] { display: none; }
 .avatar-stage {
   position: relative;
   display: grid;
   place-items: center;
-  height: 158px;
+  height: 138px;
   overflow: visible;
+  cursor: grab;
 }
+.avatar-stage:active { cursor: grabbing; }
 .avatar-portrait-frame {
   position: relative;
-  width: 154px;
-  height: 154px;
+  width: 136px;
+  height: 136px;
   border-radius: 1rem;
   overflow: hidden;
   border: 2px solid rgba(129, 140, 248, 0.62);
@@ -5171,11 +5196,11 @@ header.top {
 
 /* Studio Live2D-style Anime Professor Canvas */
 .prof-anime-canvas {
-  width: 158px;
-  height: 158px;
+  width: 138px;
+  height: 138px;
   display: block;
-  border-radius: 1.15rem;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), 0 0 22px rgba(45, 212, 191, 0.24);
+  border-radius: 1rem;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45), 0 0 18px rgba(45, 212, 191, 0.24);
 }
 .prof-anime-canvas[hidden] {
   display: none;
@@ -5618,15 +5643,21 @@ html[data-theme="paper"] .reader-teaching-banner.is-live-popup .teaching-live-te
 /* Dynamic illuminated zone spotlight over AI illustrations during narration */
 .fs-canvas-spotlight-wrap {
   position: relative;
-  display: inline-block;
-  width: 100%;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
   overflow: hidden;
-  border-radius: .9rem;
+  border-radius: .95rem;
 }
 .fs-canvas-spotlight-wrap canvas {
   display: block;
-  width: 100%;
-  height: auto;
+  width: auto !important;
+  height: auto !important;
+  max-width: 100% !important;
+  max-height: 56vh !important;
+  object-fit: fill !important;
+  margin: 0 auto;
 }
 .visual-zone-spotlight {
   position: absolute;
@@ -5669,8 +5700,11 @@ html[data-theme="paper"] .reader-teaching-banner.is-live-popup .teaching-live-te
 }
 .visual-zone-tag {
   position: absolute;
-  top: -1.75rem;
+  top: -1.7rem;
   left: .2rem;
+  max-width: calc(100% - .4rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: .18rem .58rem;
   border-radius: 999px;
   font-size: .72rem;
@@ -5679,6 +5713,10 @@ html[data-theme="paper"] .reader-teaching-banner.is-live-popup .teaching-live-te
   color: #06131f;
   background: linear-gradient(135deg, #2dd4bf, #38bdf8);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.visual-zone-tag.tag-inside {
+  top: .35rem;
+  left: .4rem;
 }
 .fs-visual-zone-pills {
   display: flex;
@@ -5699,4 +5737,201 @@ html[data-theme="paper"] .reader-teaching-banner.is-live-popup .teaching-live-te
   border-color: #2dd4bf !important;
   color: #ffffff !important;
   box-shadow: 0 0 14px rgba(45, 212, 191, 0.35);
+}
+
+/* ───────────────────────── NON-OVERLAPPING AVATAR LAYOUT & GITHUB AUTO-UPDATE ───────────────────────── */
+body.avatar-dock-visible .classroom {
+  padding-bottom: 12.5rem;
+}
+body.avatar-dock-visible #readerPageStage,
+body.avatar-dock-visible #pdfText {
+  padding-bottom: 6.5rem;
+}
+@media (min-width: 960px) {
+  body.avatar-dock-visible main.sidebar-collapsed.right-collapsed {
+    padding-right: 204px !important;
+  }
+  body.avatar-dock-visible.avatar-dock-left main.sidebar-collapsed.right-collapsed {
+    padding-right: 1.4rem !important;
+    padding-left: 204px !important;
+  }
+  body.avatar-dock-visible.avatar-dock-compact main.sidebar-collapsed.right-collapsed {
+    padding-right: 118px !important;
+    padding-left: 1.4rem !important;
+  }
+  body.avatar-dock-visible.avatar-dock-left.avatar-dock-compact main.sidebar-collapsed.right-collapsed {
+    padding-right: 1.4rem !important;
+    padding-left: 118px !important;
+  }
+}
+
+.settings-foot-left {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  flex-wrap: wrap;
+}
+.app-update-btn {
+  border-color: rgba(45, 212, 191, 0.42);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(14, 165, 233, 0.14));
+}
+.app-update-btn.has-update {
+  border-color: #34d399 !important;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.32), rgba(45, 212, 191, 0.28)) !important;
+  color: #ecfdf5 !important;
+  box-shadow: 0 0 16px rgba(52, 211, 153, 0.42);
+  animation: updatePulseGlow 2.2s ease-in-out infinite;
+}
+@keyframes updatePulseGlow {
+  0%, 100% { box-shadow: 0 0 12px rgba(52, 211, 153, 0.32); }
+  50% { box-shadow: 0 0 24px rgba(52, 211, 153, 0.68); }
+}
+
+/* ───────────────────────── EXAM MODE & AVATAR QUIZ DEBRIEFING ───────────────────────── */
+.exam-launch-btn {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.28), rgba(45, 212, 191, 0.22)) !important;
+  border: 1.5px solid rgba(99, 102, 241, 0.65) !important;
+  color: #e0f2fe !important;
+  font-weight: 700 !important;
+}
+.exam-launch-btn:hover {
+  border-color: #2dd4bf !important;
+  box-shadow: 0 0 18px rgba(45, 212, 191, 0.3);
+}
+.exam-mode-banner {
+  margin: .75rem 0 1rem;
+  padding: .85rem 1.05rem;
+  border-radius: .95rem;
+  border: 1.5px solid rgba(56, 189, 248, 0.55);
+  background: linear-gradient(135deg, rgba(30, 58, 138, 0.36), rgba(13, 148, 136, 0.24));
+  color: #e2e8f0;
+  font-weight: 600;
+  line-height: 1.45;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.24);
+}
+.quiz-debrief-card {
+  margin: .85rem 0 1.25rem;
+  padding: 1.15rem 1.25rem;
+  border-radius: 1.15rem;
+  border: 1.5px solid rgba(45, 212, 191, 0.52);
+  background: linear-gradient(155deg, rgba(15, 27, 56, 0.94), rgba(8, 15, 34, 0.97));
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36), 0 0 24px rgba(45, 212, 191, 0.14);
+}
+.quiz-debrief-card.is-low {
+  border-color: rgba(251, 191, 36, 0.65);
+}
+.quiz-debrief-card.is-mid {
+  border-color: rgba(56, 189, 248, 0.65);
+}
+.debrief-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .85rem;
+  flex-wrap: wrap;
+  margin-bottom: .65rem;
+}
+.debrief-title-wrap h3 {
+  margin: .3rem 0 0;
+  font-size: 1.08rem;
+  color: #f8fafc;
+}
+.debrief-badge {
+  display: inline-block;
+  padding: .2rem .65rem;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 800;
+  letter-spacing: .02em;
+  color: #06131f;
+  background: linear-gradient(135deg, #2dd4bf, #38bdf8);
+}
+.debrief-score-pill {
+  padding: .35rem .8rem;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: .9rem;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+}
+.debrief-score-pill.is-high {
+  border-color: #34d399;
+  color: #6ee7b7;
+}
+.debrief-score-pill.is-mid {
+  border-color: #38bdf8;
+  color: #7dd3fc;
+}
+.debrief-score-pill.is-low {
+  border-color: #fbbf24;
+  color: #fde68a;
+}
+.debrief-verdict {
+  margin: .2rem 0 .9rem;
+  color: #e2e8f0;
+  line-height: 1.5;
+}
+.debrief-section {
+  margin-top: .8rem;
+  padding: .75rem .9rem;
+  border-radius: .85rem;
+  background: rgba(15, 23, 42, 0.58);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.debrief-section h4 {
+  margin: 0 0 .45rem;
+  font-size: .92rem;
+  color: #f8fafc;
+}
+.debrief-strengths {
+  border-color: rgba(52, 211, 153, 0.35);
+}
+.debrief-weaknesses {
+  border-color: rgba(251, 191, 36, 0.42);
+}
+.debrief-mistake-list {
+  display: grid;
+  gap: .6rem;
+}
+.debrief-mistake-item {
+  padding: .65rem .75rem;
+  border-radius: .7rem;
+  background: rgba(10, 16, 34, 0.72);
+  border-left: 3px solid #fbbf24;
+}
+.debrief-mistake-item strong {
+  display: block;
+  margin-bottom: .3rem;
+  color: #f8fafc;
+}
+.debrief-diff {
+  margin: .25rem 0;
+  font-size: .86rem;
+  color: #fde68a;
+}
+.debrief-why {
+  margin: .25rem 0 .4rem;
+  font-size: .86rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+.debrief-weak-pages {
+  margin: 0 0 .45rem;
+  font-size: .86rem;
+  font-weight: 600;
+  color: #7dd3fc;
+}
+.debrief-plan-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: #cbd5e1;
+  font-size: .87rem;
+  line-height: 1.5;
+}
+.debrief-actions {
+  margin-top: .95rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
 }

@@ -15,7 +15,7 @@ from urllib.parse import urljoin, urlsplit
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, SecretStr
 
-from . import comptia, credentials, core, diagnostics, gemini_live, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, web_study
+from . import comptia, credentials, core, diagnostics, gemini_live, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, updater, web_study
 
 router = APIRouter()
 
@@ -679,6 +679,16 @@ def repair_gemini(language: str = Query(default="fr", pattern="^(fr|en)$")):
         "recommended_voice_engine": recommended_voice_engine,
         "summary": summary,
     }
+
+
+@router.get("/updates/check")
+def check_updates():
+    return updater.check_for_updates()
+
+
+@router.post("/updates/apply")
+def apply_updates():
+    return updater.apply_update()
 
 
 @router.post("/speech")

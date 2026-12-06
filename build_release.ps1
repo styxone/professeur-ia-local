@@ -36,8 +36,8 @@ $zipPath = Join-Path $outDir "professeur-ia-local-$Version.zip"
 
 $include = @(
     'app', 'tests',
-    'setup-professeur-ia.ps1', 'INSTALLER_PROFESSEUR_IA.bat', 'LANCER_PROFESSEUR_IA.bat',
-    'setup-professeur-ia-mac.sh', 'INSTALLER_PROFESSEUR_IA_MAC.command', 'LANCER_PROFESSEUR_IA_MAC.command',
+    'setup-professeur-ia.ps1', 'INSTALLER_PROFESSEUR_IA.bat', 'LANCER_PROFESSEUR_IA.bat', 'METTRE_A_JOUR_PROFESSEUR_IA.bat',
+    'setup-professeur-ia-mac.sh', 'INSTALLER_PROFESSEUR_IA_MAC.command', 'LANCER_PROFESSEUR_IA_MAC.command', 'METTRE_A_JOUR_PROFESSEUR_IA_MAC.command',
     'install.ps1', 'start.ps1', 'install.sh', 'start.sh', 'build_release.ps1',
     'requirements.txt', 'requirements-voice.txt', 'requirements-ocr.txt',
     'README.md', 'INSTALL.md', 'GUIDE_INSTALLATION_ET_COMPILATION.md', 'VALIDATION.md',
@@ -47,6 +47,22 @@ try {
     foreach ($item in $include) {
         if (Test-Path -LiteralPath $item) {
             Copy-Item -Recurse -Force -LiteralPath $item -Destination (Join-Path $stage $item)
+        }
+    }
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        $sha = (git rev-parse HEAD 2>$null | Out-String).Trim()
+        $msg = (git log -1 --pretty=%s 2>$null | Out-String).Trim()
+        $dt  = (git log -1 --pretty=%cI 2>$null | Out-String).Trim()
+        if ($sha) {
+            $verObj = [ordered]@{
+                repo = 'styxone/professeur-ia-local'
+                branch = 'main'
+                commit = $sha
+                short_commit = $sha.Substring(0, [Math]::Min(7, $sha.Length))
+                message = $msg
+                date = $dt
+            }
+            $verObj | ConvertTo-Json -Depth 2 | Set-Content -Encoding UTF8 -Path (Join-Path $stage 'VERSION.json')
         }
     }
     Get-ChildItem -Path $stage -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force

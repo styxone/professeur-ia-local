@@ -1392,6 +1392,96 @@ function computeFallbackVisualZones(count) {
   return zones;
 }
 
+function svgCumulativeTransform(el) {
+  let tx = 0, ty = 0, sx = 1, sy = 1;
+  const chain = [];
+  let cur = el;
+  while (cur && cur.tagName && cur.tagName.toLowerCase() !== "svg") {
+    chain.push(cur);
+    cur = cur.parentElement;
+  }
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const tf = chain[i].getAttribute("transform") || "";
+    if (!tf) continue;
+    const ops = tf.match(/(?:translate|scale)\([^)]*\)/gi) || [];
+    for (const op of ops) {
+      const mT = op.match(/^translate\(\s*([+-]?[\d.]+)(?:[\s,]+([+-]?[\d.]+))?\s*\)$/i);
+      if (mT) {
+        tx += (parseFloat(mT[1]) || 0) * sx;
+        ty += (parseFloat(mT[2]) || 0) * sy;
+        continue;
+      }
+      const mS = op.match(/^scale\(\s*([+-]?[\d.]+)(?:[\s,]+([+-]?[\d.]+))?\s*\)$/i);
+      if (mS) {
+        const nsx = parseFloat(mS[1]);
+        const nsy = mS[2] !== undefined ? parseFloat(mS[2]) : nsx;
+        if (Number.isFinite(nsx) && nsx > 0) sx *= nsx;
+        if (Number.isFinite(nsy) && nsy > 0) sy *= nsy;
+      }
+    }
+  }
+  return {tx, ty, sx, sy};
+}
+
+function isInsideSvgDefs(el) {
+  let p = el.parentElement;
+  while (p && p.tagName) {
+    const tag = p.tagName.toLowerCase();
+    if (tag === "defs" || tag === "clippath" || tag === "mask" || tag === "pattern" || tag === "marker") return true;
+    if (tag === "svg") break;
+    p = p.parentElement;
+  }
+  return false;
+}
+
+const ZONE_STOPWORDS = new Set([
+  "les", "des", "une", "pour", "avec", "dans", "par", "sur", "sous", "entre", "vers", "chez",
+  "est", "sont", "plus", "tout", "tous", "cette", "cet", "qui", "que", "aux", "son", "ses",
+  "the", "and", "for", "with", "from", "into", "that", "this", "are", "was", "were", "your",
+]);
+
+function extractZoneKeywords(text) {
+  return (String(text || "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .match(/[a-z0-9]{3,}/g) || [])
+    .filter(w => !ZONE_STOPWORDS.has(w));
+}
+
+function scoreZoneText(haystack, labelKws, detailKws) {
+  if (!haystack) return 0;
+  let score = 0;
+  let labelHits = 0;
+  for (const kw of labelKws) {
+    if (haystack.includes(kw)) {
+      score += 3;
+      labelHits += 1;
+    } else if (kw.length >= 5 && haystack.includes(kw.slice(0, 5))) {
+      score += 1.6;
+      labelHits += 0.5;
+    }
+  }
+  for (const kw of detailKws) {
+    if (haystack.includes(kw)) {
+      score += 1;
+    } else if (kw.length >= 6 && haystack.includes(kw.slice(0, 5))) {
+      score += 0.5;
+    }
+  }
+  return {score, labelHits};
+}
+
+function rectToZonePct(r, vbX, vbY, vbW, vbH) {
+  const padX = vbW * 0.0035;
+  const padY = vbH * 0.004;
+  const x = Math.max(0.4, Math.min(96, ((r.x - vbX - padX) / vbW) * 100));
+  const y = Math.max(0.4, Math.min(96, ((r.y - vbY - padY) / vbH) * 100));
+  const maxW = 99.6 - x;
+  const maxH = 99.6 - y;
+  const w = Math.max(8, Math.min(maxW, ((r.w + padX * 2) / vbW) * 100));
+  const h = Math.max(7, Math.min(maxH, ((r.h + padY * 2) / vbH) * 100));
+  return {x, y, w, h};
+}
+
 async function detectSvgZonesForItems(imageUrl, items) {
   const fallback = computeFallbackVisualZones(items.length);
   if (!imageUrl || !/\.svg(?:$|\?)/i.test(imageUrl) || !items.length) return fallback;
@@ -1402,61 +1492,185 @@ async function detectSvgZonesForItems(imageUrl, items) {
     const doc = new DOMParser().parseFromString(xmlText, "image/svg+xml");
     const svg = doc.querySelector("svg");
     if (!svg) return fallback;
-    const vb = (svg.getAttribute("viewBox") || "0 0 1280 720").trim().split(/[\s,]+/).map(Number);
-    const vbW = vb[2] > 0 ? vb[2] : 1280;
-    const vbH = vb[3] > 0 ? vb[3] : 720;
-    const textNodes = [...doc.querySelectorAll("text")].map(el => {
-      const txt = (el.textContent || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-      let x = parseFloat(el.getAttribute("x") || "");
-      let y = parseFloat(el.getAttribute("y") || "");
-      // Account for ancestor translate(tx, ty)
-      let p = el.parentElement;
-      while (p && p.tagName.toLowerCase() !== "svg") {
-        const tf = p.getAttribute("transform") || "";
-        const m = tf.match(/translate\(\s*([+-]?[\d.]+)(?:[\s,]+([+-]?[\d.]+))?\s*\)/i);
-        if (m) {
-          x = (Number.isFinite(x) ? x : 0) + (parseFloat(m[1]) || 0);
-          y = (Number.isFinite(y) ? y : 0) + (parseFloat(m[2]) || 0);
-        }
-        p = p.parentElement;
-      }
-      return {txt, x, y};
+    const vbParts = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+    const vbX = Number.isFinite(vbParts[0]) ? vbParts[0] : 0;
+    const vbY = Number.isFinite(vbParts[1]) ? vbParts[1] : 0;
+    const vbW = vbParts[2] > 0 ? vbParts[2] : (parseFloat(svg.getAttribute("width") || "1280") || 1280);
+    const vbH = vbParts[3] > 0 ? vbParts[3] : (parseFloat(svg.getAttribute("height") || "720") || 720);
+
+    const textNodes = [...doc.querySelectorAll("text")].filter(el => !isInsideSvgDefs(el)).map(el => {
+      const txt = (el.textContent || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+      const rawX = parseFloat(el.getAttribute("x") || "0") || 0;
+      const rawY = parseFloat(el.getAttribute("y") || "0") || 0;
+      const tf = svgCumulativeTransform(el);
+      return {txt, x: tf.tx + rawX * tf.sx, y: tf.ty + rawY * tf.sy};
     }).filter(n => n.txt.length >= 2 && Number.isFinite(n.x) && Number.isFinite(n.y));
 
-    if (!textNodes.length) return fallback;
+    // Extract all structural card <rect> boxes (works for any course SVG layout: 2-col, 3-col, grid, rows, nested)
+    const rawRects = [...doc.querySelectorAll("rect")].filter(el => !isInsideSvgDefs(el)).map(el => {
+      const rx = parseFloat(el.getAttribute("x") || "0") || 0;
+      const ry = parseFloat(el.getAttribute("y") || "0") || 0;
+      const rw = parseFloat(el.getAttribute("width") || "0") || 0;
+      const rh = parseFloat(el.getAttribute("height") || "0") || 0;
+      if (rw <= 0 || rh <= 0) return null;
+      const tf = svgCumulativeTransform(el);
+      const x = tf.tx + rx * tf.sx;
+      const y = tf.ty + ry * tf.sy;
+      const w = rw * tf.sx;
+      const h = rh * tf.sy;
+      // Exclude full-canvas background, tiny pills/icons, and top header title pill
+      if (w >= vbW * 0.94 && h >= vbH * 0.88) return null;
+      if (w < vbW * 0.08 || h < vbH * 0.075) return null;
+      if (y + h <= vbY + vbH * 0.145) return null;
+      return {x, y, w, h, area: w * h, fullText: ""};
+    }).filter(Boolean);
+
+    // Deduplicate nearly identical overlapping rects (e.g. shadow/border duplicates)
+    const rects = [];
+    for (const r of rawRects) {
+      const dup = rects.find(o =>
+        Math.abs(o.x - r.x) < 8 && Math.abs(o.y - r.y) < 8 &&
+        Math.abs(o.w - r.w) < 12 && Math.abs(o.h - r.h) < 12
+      );
+      if (!dup) rects.push(r);
+    }
+
+    // Attach contained <text> strings to each candidate rect
+    for (const r of rects) {
+      const inside = textNodes.filter(tn =>
+        tn.x >= r.x - 10 && tn.x <= r.x + r.w + 10 &&
+        tn.y >= r.y - 10 && tn.y <= r.y + r.h + 12
+      );
+      r.fullText = inside.map(tn => tn.txt).join(" ");
+    }
+
+    const textRects = rects.filter(r => r.fullText.length >= 3);
+    const activeRects = textRects.length ? textRects : rects;
+
+    // Classify primary top-level section cards vs nested sub-cards
+    const primaryCards = [];
+    const subCards = [];
+    for (const r of activeRects) {
+      const parent = activeRects.find(other =>
+        other !== r &&
+        other.area > r.area * 1.18 &&
+        r.x >= other.x - 8 && r.y >= other.y - 8 &&
+        r.x + r.w <= other.x + other.w + 8 &&
+        r.y + r.h <= other.y + other.h + 8
+      );
+      if (parent) {
+        if (r.fullText.length >= 6 && r.w >= vbW * 0.085 && r.h >= vbH * 0.085) {
+          r.parentCard = parent;
+          subCards.push(r);
+        }
+      } else {
+        primaryCards.push(r);
+      }
+    }
+
+    // Sort primary cards in natural reading order (vertical row band, then left-to-right)
+    const sortReading = list => list.sort((a, b) => {
+      const bandA = Math.round((a.y - vbY) / (vbH * 0.24));
+      const bandB = Math.round((b.y - vbY) / (vbH * 0.24));
+      return bandA !== bandB ? bandA - bandB : a.x - b.x;
+    });
+    sortReading(primaryCards);
+    sortReading(subCards);
+
+    if (primaryCards.length > 0) {
+      const usedRects = new Set();
+      return items.map((item, idx) => {
+        const labelKws = extractZoneKeywords(item.label);
+        const detailKws = extractZoneKeywords(item.detail);
+
+        let bestPrimary = null;
+        let bestPrimaryEff = -1;
+        let bestPrimaryRaw = 0;
+        for (const card of primaryCards) {
+          const {score} = scoreZoneText(card.fullText, labelKws, detailKws);
+          if (score <= 0) continue;
+          const eff = score - (usedRects.has(card) ? 1.8 : 0);
+          if (eff > bestPrimaryEff) {
+            bestPrimaryEff = eff;
+            bestPrimaryRaw = score;
+            bestPrimary = card;
+          }
+        }
+
+        let bestSub = null;
+        let bestSubEff = -1;
+        let bestSubLabelHits = 0;
+        let bestSubRaw = 0;
+        for (const sub of subCards) {
+          const {score, labelHits} = scoreZoneText(sub.fullText, labelKws, detailKws);
+          if (score <= 0) continue;
+          const eff = score - (usedRects.has(sub) ? 1.8 : 0);
+          if (eff > bestSubEff) {
+            bestSubEff = eff;
+            bestSubRaw = score;
+            bestSubLabelHits = labelHits;
+            bestSub = sub;
+          }
+        }
+
+        let chosen = null;
+        // Prefer a crisp sub-card when the item directly names that sub-component (or parent was already highlighted)
+        if (bestSub && bestSubLabelHits >= 1 && (
+          bestSubRaw >= bestPrimaryRaw ||
+          (bestPrimary && usedRects.has(bestPrimary) && bestSubRaw >= 3)
+        )) {
+          chosen = bestSub;
+        } else if (bestPrimary && bestPrimaryRaw > 0) {
+          chosen = bestPrimary;
+        } else {
+          // No keyword overlap: snap cleanly to the next unused real SVG card in reading order!
+          const unused = primaryCards.find(c => !usedRects.has(c));
+          chosen = unused || primaryCards[idx % primaryCards.length];
+        }
+        usedRects.add(chosen);
+        return rectToZonePct(chosen, vbX, vbY, vbW, vbH);
+      });
+    }
+
+    // Rare SVG with zero <rect> cards (e.g. circles/paths only): fit tight cluster around matched <text>
+    const bodyTexts = textNodes.filter(tn => tn.y >= vbY + vbH * 0.13);
+    if (!bodyTexts.length) return fallback;
     return items.map((item, idx) => {
-      const kws = ((item.label || "") + " " + (item.detail || ""))
-        .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-        .match(/[a-z0-9]{4,}/g) || [];
+      const labelKws = extractZoneKeywords(item.label);
+      const detailKws = extractZoneKeywords(item.detail);
       let best = null;
       let bestScore = 0;
-      for (const tn of textNodes) {
-        // Ignore top title band (y < 13%)
-        if (tn.y < vbH * 0.13) continue;
-        let score = 0;
-        for (const kw of kws) {
-          if (tn.txt.includes(kw)) score += 1;
-        }
+      for (const tn of bodyTexts) {
+        const {score} = scoreZoneText(tn.txt, labelKws, detailKws);
         if (score > bestScore) {
           bestScore = score;
           best = tn;
         }
       }
       if (!best) return fallback[idx] || fallback[0];
-      const cxPct = Math.max(14, Math.min(86, (best.x / vbW) * 100));
-      const cyPct = Math.max(20, Math.min(82, (best.y / vbH) * 100));
-      const wPct = Math.min(42, Math.max(26, 94 / Math.min(3, Math.max(2, items.length))));
-      const hPct = 36;
-      return {
-        x: Math.max(2, Math.min(98 - wPct, cxPct - wPct / 2)),
-        y: Math.max(11, Math.min(96 - hPct, cyPct - hPct * 0.42)),
-        w: wPct,
-        h: hPct,
-      };
+      const cluster = bodyTexts.filter(tn =>
+        Math.abs(tn.x - best.x) <= vbW * 0.16 && Math.abs(tn.y - best.y) <= vbH * 0.14
+      );
+      const xs = cluster.map(c => c.x);
+      const ys = cluster.map(c => c.y);
+      const minX = Math.max(vbX + vbW * 0.02, Math.min(...xs) - vbW * 0.10);
+      const maxX = Math.min(vbX + vbW * 0.98, Math.max(...xs) + vbW * 0.14);
+      const minY = Math.max(vbY + vbH * 0.12, Math.min(...ys) - vbH * 0.08);
+      const maxY = Math.min(vbY + vbH * 0.96, Math.max(...ys) + vbH * 0.08);
+      return rectToZonePct({x: minX, y: minY, w: Math.max(vbW * 0.22, maxX - minX), h: Math.max(vbH * 0.22, maxY - minY)}, vbX, vbY, vbW, vbH);
     });
   } catch {
     return fallback;
   }
+}
+
+function mapZoneToCanvasContent(zone, contentRect) {
+  const cr = contentRect || {x: 0, y: 0, w: 1, h: 1};
+  const x = Math.max(0.2, Math.min(98, (cr.x + (zone.x / 100) * cr.w) * 100));
+  const y = Math.max(0.2, Math.min(98, (cr.y + (zone.y / 100) * cr.h) * 100));
+  const w = Math.max(4, Math.min(99.8 - x, (zone.w / 100) * cr.w * 100));
+  const h = Math.max(4, Math.min(99.8 - y, (zone.h / 100) * cr.h * 100));
+  return {x, y, w, h};
 }
 
 async function presentFullscreenVisual(visual, {isIllustration = true, narration = "", language = byId("language")?.value || "fr", autoExplain = true} = {}) {
@@ -1476,13 +1690,25 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
   el.classList.remove("lesson-visual", "lesson-illustration");
   el.classList.add("fs-rendered-visual");
 
-  // Wrap canvas/visual in a relative stage with an animated zone spotlight lens
+  // Wrap canvas/visual in a relative stage that tightly hugs the rendered canvas pixels
   const items = Array.isArray(visual.items) ? visual.items.slice(0, 6) : [];
   const canvasEl = el.querySelector("canvas");
   let spotlightEl = null;
   let spotlightTagEl = null;
   let pillBtns = [];
-  let zones = computeFallbackVisualZones(items.length);
+  let svgZones = null;
+  let currentZoneIdx = -1;
+
+  const getActiveZones = () => {
+    if (canvasEl && canvasEl._showingAiImage === false && Array.isArray(canvasEl._zoneBoxes) && canvasEl._zoneBoxes.length) {
+      return canvasEl._zoneBoxes;
+    }
+    if (Array.isArray(svgZones) && svgZones.length) return svgZones;
+    if (canvasEl && Array.isArray(canvasEl._zoneBoxes) && canvasEl._zoneBoxes.length) {
+      return canvasEl._zoneBoxes;
+    }
+    return computeFallbackVisualZones(items.length);
+  };
 
   if (canvasEl && items.length > 0) {
     const stageWrap = node("div", undefined, "fs-canvas-spotlight-wrap");
@@ -1508,20 +1734,33 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
   }
 
   const focusVisualZone = idx => {
+    const zones = getActiveZones();
     if (!spotlightEl || !zones.length) return;
     const safeIdx = Math.max(0, Math.min(zones.length - 1, idx));
-    const z = zones[safeIdx];
+    currentZoneIdx = safeIdx;
+    const rawZone = zones[safeIdx];
+    const z = mapZoneToCanvasContent(rawZone, canvasEl?._contentRect);
     spotlightEl.hidden = false;
     spotlightEl.classList.remove("is-complete");
-    spotlightEl.style.left = z.x.toFixed(1) + "%";
-    spotlightEl.style.top = z.y.toFixed(1) + "%";
-    spotlightEl.style.width = z.w.toFixed(1) + "%";
-    spotlightEl.style.height = z.h.toFixed(1) + "%";
+    spotlightEl.style.left = z.x.toFixed(2) + "%";
+    spotlightEl.style.top = z.y.toFixed(2) + "%";
+    spotlightEl.style.width = z.w.toFixed(2) + "%";
+    spotlightEl.style.height = z.h.toFixed(2) + "%";
     if (spotlightTagEl && items[safeIdx]) {
       spotlightTagEl.textContent = `🎯 ${safeIdx + 1}/${items.length} · ${(items[safeIdx].label || "").slice(0, 42)}`;
+      spotlightTagEl.classList.toggle("tag-inside", z.y < 8.5);
     }
     pillBtns.forEach((btn, i) => btn.classList.toggle("is-active", i === safeIdx));
   };
+
+  if (canvasEl) {
+    canvasEl.addEventListener("canvascontentready", () => {
+      if (currentZoneIdx >= 0) focusVisualZone(currentZoneIdx);
+    });
+    canvasEl.addEventListener("visualmodechange", () => {
+      if (currentZoneIdx >= 0) focusVisualZone(currentZoneIdx);
+    });
+  }
 
   body.replaceChildren(el);
   if (titleEl) titleEl.textContent = visual.title || t("Illustration du cours", "Course illustration");
@@ -1531,8 +1770,10 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
   stage.hidden = false;
   frame.classList.add("is-illuminated");
 
-  // Detect exact SVG text coordinates asynchronously (instant on loopback)
-  zones = await detectSvgZonesForItems(visual.image_url, items);
+  // Detect exact SVG card bounding boxes asynchronously (instant on loopback)
+  if (visual.image_url && /\.svg(?:$|\?)/i.test(visual.image_url)) {
+    svgZones = await detectSvgZonesForItems(visual.image_url, items);
+  }
 
   const cards = [...body.querySelectorAll(".concept-card, .visual-items li")];
   let closedManually = false;
@@ -1554,7 +1795,7 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
           let matchedIdx = -1;
           let bestHits = 0;
           items.forEach((it, idx) => {
-            const kws = (it.label || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().match(/[a-z0-9]{4,}/g) || [];
+            const kws = extractZoneKeywords(it.label);
             let hits = 0;
             for (const kw of kws) if (normClip.includes(kw)) hits++;
             if (hits > bestHits) {
@@ -2405,6 +2646,13 @@ function drawArchitecture(canvas, visual) {
     const y = 178 + Math.floor(index / 2) * 245;
     return {x, y, w: cardW, h: cardH, palette: VISUAL_PALETTES[index % VISUAL_PALETTES.length]};
   });
+  canvas._contentRect = {x: 0, y: 0, w: 1, h: 1};
+  canvas._zoneBoxes = cards.map(c => ({
+    x: (c.x / w) * 100,
+    y: (c.y / h) * 100,
+    w: (c.w / w) * 100,
+    h: (c.h / h) * 100,
+  }));
 
   // Draw glowing curved connectors (explicit links OR gentle narrative flow between concepts!)
   const rawLinks = (visual.links && visual.links.length)
@@ -2486,6 +2734,8 @@ function drawArchitecture(canvas, visual) {
 function drawAiImageOnCanvas(canvas, visual, onDone) {
   canvas.width = 1400;
   canvas.height = 788;
+  canvas._contentRect = {x: 0, y: 0, w: 1, h: 1};
+  canvas._zoneBoxes = null;
   const ctx = canvas.getContext("2d");
   drawSpaceCanvasBg(ctx, canvas.width, canvas.height);
   wrapCanvasText(ctx, visual.title || t("Image contextuelle IA", "Contextual AI image"), 60, 78, canvas.width - 120, "800 32px system-ui", "#f8fafc", 38, 2);
@@ -2493,19 +2743,34 @@ function drawAiImageOnCanvas(canvas, visual, onDone) {
 
   const img = new Image();
   img.onload = () => {
+    const nw = img.naturalWidth || 1280;
+    const nh = img.naturalHeight || 720;
+    const targetH = Math.max(520, Math.min(1100, Math.round(1400 * (nh / nw))));
+    if (Math.abs(canvas.height - targetH) > 2) {
+      canvas.height = targetH;
+    }
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     drawSpaceCanvasBg(ctx, canvas.width, canvas.height);
-    const scale = Math.min(canvas.width / (img.naturalWidth || 1280), canvas.height / (img.naturalHeight || 720));
-    const dw = Math.round((img.naturalWidth || 1280) * scale);
-    const dh = Math.round((img.naturalHeight || 720) * scale);
+    const scale = Math.min(canvas.width / nw, canvas.height / nh);
+    const dw = Math.round(nw * scale);
+    const dh = Math.round(nh * scale);
     const dx = Math.round((canvas.width - dw) / 2);
     const dy = Math.round((canvas.height - dh) / 2);
     ctx.drawImage(img, dx, dy, dw, dh);
+    canvas._contentRect = {
+      x: dx / canvas.width,
+      y: dy / canvas.height,
+      w: dw / canvas.width,
+      h: dh / canvas.height,
+    };
+    canvas.dispatchEvent(new CustomEvent("canvascontentready"));
     onDone?.(true);
   };
   img.onerror = () => {
+    canvas._showingAiImage = false;
     if (visual.kind === "diagram") drawArchitecture(canvas, visual);
     else drawChartIllustration(canvas, visual);
+    canvas.dispatchEvent(new CustomEvent("visualmodechange"));
     onDone?.(false);
   };
   img.src = visual.image_url;
@@ -2524,6 +2789,7 @@ function renderIllustration(visual) {
 
   let showingAiImage = Boolean(safeVisual.image_url);
   const drawCurrent = () => {
+    canvas._showingAiImage = Boolean(showingAiImage && safeVisual.image_url);
     if (showingAiImage && safeVisual.image_url) {
       drawAiImageOnCanvas(canvas, safeVisual);
     } else if (safeVisual.kind === "diagram") {
@@ -2531,6 +2797,7 @@ function renderIllustration(visual) {
     } else {
       drawChartIllustration(canvas, safeVisual);
     }
+    canvas.dispatchEvent(new CustomEvent("visualmodechange"));
   };
   drawCurrent();
 
@@ -2593,6 +2860,17 @@ function drawChartIllustration(canvas, visual) {
   wrapCanvasText(ctx, visual.title, 60, 74, w - 120, "800 34px system-ui", "#ffffff", 40, 2);
   const isBar = visual.kind === "bars";
   const max = isBar ? Math.max(1, ...visual.items.map(item => Number(item.detail.replace(",", ".")))) : 1;
+  canvas._contentRect = {x: 0, y: 0, w: 1, h: 1};
+  canvas._zoneBoxes = visual.items.map((_, index) => {
+    const bx = isBar ? 58 : 148;
+    const bw = isBar ? w - 116 : w - 206;
+    return {
+      x: (bx / w) * 100,
+      y: ((128 + index * 142) / h) * 100,
+      w: (bw / w) * 100,
+      h: (122 / h) * 100,
+    };
+  });
 
   if (!isBar) {
     // Visual timeline vertical glowing spine
@@ -2945,6 +3223,253 @@ async function sendTutor(mode, question, pages = [], visual = false, automatic =
 
 let readerQuizForced = false;
 
+function buildQuizDebrief(quiz) {
+  const res = quiz?.result;
+  if (!res || !Array.isArray(res.details)) return null;
+  const isEn = byId("language")?.value === "en";
+  const isExam = Boolean(quiz.exam);
+  const total = Math.max(1, Number(res.total) || res.details.length);
+  const correct = Number(res.correct) || 0;
+  const pct = Math.round((correct / total) * 100);
+  const answers = Array.isArray(res.answers) ? res.answers : [];
+
+  const unitTitleForPage = page => {
+    const p = Number(page) || 1;
+    const ch = courseOutlineChapters.find(c => p >= c.start && p <= c.end);
+    return ch?.title ? String(ch.title).trim() : "";
+  };
+
+  const strengths = [];
+  const weaknesses = [];
+  const weakPageMap = new Map();
+
+  res.details.forEach((row, index) => {
+    const userIdx = answers[index];
+    const ok = userIdx === row.answer;
+    const page = Number(row.page) || 1;
+    const unitTitle = unitTitleForPage(page);
+    const entry = {
+      index: index + 1,
+      question: String(row.question || "").replace(/\s+/g, " ").trim(),
+      chosen: row.options?.[userIdx] ?? t("Aucune réponse", "No answer"),
+      expected: row.options?.[row.answer] ?? "",
+      explanation: String(row.explanation || "").replace(/\s+/g, " ").trim(),
+      page,
+      unitTitle,
+    };
+    if (ok) {
+      strengths.push(entry);
+    } else {
+      weaknesses.push(entry);
+      if (!weakPageMap.has(page)) weakPageMap.set(page, unitTitle);
+    }
+  });
+
+  const weakPages = [...weakPageMap.entries()].sort((a, b) => a[0] - b[0]);
+  const tier = pct >= 80 ? "is-high" : pct >= 50 ? "is-mid" : "is-low";
+
+  let verdict = "";
+  let planSteps = [];
+  if (weaknesses.length === 0) {
+    verdict = isEn
+      ? `Excellent work! You scored ${correct}/${total} (${pct}%) with zero errors — you have mastered this material.`
+      : `Excellent travail ! Vous obtenez ${correct} sur ${total} (${pct} %) sans aucune erreur : les notions testées sont bien maîtrisées.`;
+    planSteps = [
+      isEn ? "Move on to the next chapter or try a more advanced difficulty level."
+           : "Vous pouvez passer au chapitre suivant ou augmenter le niveau de difficulté.",
+    ];
+  } else if (pct >= 75) {
+    verdict = isEn
+      ? `Solid score (${correct}/${total}, ${pct}%). Only ${weaknesses.length} point(s) need quick clarification.`
+      : `Bon résultat (${correct}/${total}, ${pct} %). Il reste seulement ${weaknesses.length} point(s) précis à consolider.`;
+    planSteps = [
+      isEn ? "Review the missed explanation(s) below and open the cited page(s) to lock in the distinction."
+           : "Relisez les explications ciblées ci-dessous et vérifiez les pages citées pour ancrer la différence.",
+      isEn ? "Retake a quick exam once reviewed to hit 100%."
+           : "Refaites un examen rapide juste après pour viser les 100 %.",
+    ];
+  } else if (pct >= 50) {
+    verdict = isEn
+      ? `Encouraging progress (${correct}/${total}, ${pct}%), but ${weaknesses.length} concept(s) were misunderstood and need reinforcement.`
+      : `Progression encourageante (${correct}/${total}, ${pct} %), mais ${weaknesses.length} notion(s) restent fragiles et méritent d’être reprises.`;
+    planSteps = [
+      isEn ? "Re-read the weak sections listed below with your AI professor."
+           : "Reprenez les sections faibles listées ci-dessous avec votre professeur IA.",
+      isEn ? "Pay close attention to why your chosen answer differed from the expected one."
+           : "Comparez bien votre choix avec la bonne réponse pour éviter de reproduire la confusion.",
+      isEn ? "Launch a fresh Exam Mode run to validate your improvement."
+           : "Relancez ensuite un Mode Examen pour valider vos progrès.",
+    ];
+  } else {
+    verdict = isEn
+      ? `You scored ${correct}/${total} (${pct}%). Several core concepts are not yet solid — let’s review each mistake together step by step.`
+      : `Vous obtenez ${correct}/${total} (${pct} %). Plusieurs notions clés ne sont pas encore acquises : reprenons chaque erreur ensemble étape par étape.`;
+    planSteps = [
+      isEn ? "Start by revisiting the first weak page below using the guided course narration."
+           : "Commencez par revoir la première page faible ci-dessous avec la lecture guidée du cours.",
+      isEn ? "Ask the professor in Live Voice or Tutor mode to re-explain any concept that still feels unclear."
+           : "Demandez au professeur (en mode Tuteur ou Voix) de réexpliquer avec un exemple concret les points flous.",
+      isEn ? "Redo the exam after reviewing to measure your progress."
+           : "Refaites l’examen après cette révision pour mesurer votre progression.",
+    ];
+  }
+
+  // Natural conversational script spoken by the AI Avatar (Nova / Atlas)
+  const parts = [];
+  if (isEn) {
+    parts.push(`${isExam ? "Your exam is complete" : "Your quiz is complete"}! You scored ${correct} out of ${total}, which is ${pct} percent.`);
+    if (weaknesses.length === 0) {
+      parts.push("Congratulations! You answered every single question correctly. You have a strong grasp of this topic and are ready to move on to the next lesson.");
+    } else {
+      if (strengths.length > 0) {
+        parts.push(`You already have a good handle on ${strengths.length} question${strengths.length > 1 ? "s" : ""}. Now let us look closely at what you missed so you understand it completely.`);
+      } else {
+        parts.push("Do not worry, mistakes are the fastest way to learn. Let us walk through each missed question together.");
+      }
+      weaknesses.slice(0, 6).forEach(w => {
+        const cleanQ = w.question.replace(/____/g, "the blank").slice(0, 140);
+        const why = w.explanation ? ` Here is why: ${w.explanation.slice(0, 220)}` : "";
+        parts.push(`On question ${w.index}, about ${cleanQ}, you selected ${w.chosen}, whereas the correct answer is ${w.expected}.${why}`);
+      });
+      if (weaknesses.length > 6) {
+        parts.push(`There are ${weaknesses.length - 6} additional missed questions listed on screen for your review.`);
+      }
+      const pageList = weakPages.slice(0, 5).map(([p, title]) => title ? `page ${p} (${title})` : `page ${p}`).join(", ");
+      parts.push(`Your main areas to strengthen are on ${pageList}. I recommend reviewing those pages carefully, then retaking the exam to confirm your mastery.`);
+    }
+  } else {
+    parts.push(`${isExam ? "Votre examen est terminé" : "Votre quiz est terminé"} ! Vous obtenez ${correct} sur ${total}, soit ${pct} pour cent.`);
+    if (weaknesses.length === 0) {
+      parts.push("Félicitations ! Vous avez répondu juste à toutes les questions. Ces notions sont parfaitement maîtrisées, vous pouvez avancer vers la suite du cours.");
+    } else {
+      if (strengths.length > 0) {
+        parts.push(`Vous maîtrisez déjà ${strengths.length} point${strengths.length > 1 ? "s" : ""}. Analysons maintenant vos erreurs pour comprendre exactement ce qui a bloqué.`);
+      } else {
+        parts.push("Ne vous découragez pas : chaque erreur est l’occasion de progresser rapidement. Reprenons ensemble ce que vous n’avez pas encore assimilé.");
+      }
+      weaknesses.slice(0, 6).forEach(w => {
+        const cleanQ = w.question.replace(/____/g, "le passage manquant").slice(0, 140);
+        const why = w.explanation ? ` Voici pourquoi : ${w.explanation.slice(0, 220)}` : "";
+        parts.push(`À la question ${w.index}, concernant ${cleanQ}, vous avez répondu « ${w.chosen} », alors que la bonne réponse était « ${w.expected} ».${why}`);
+      });
+      if (weaknesses.length > 6) {
+        parts.push(`Vous retrouverez également les ${weaknesses.length - 6} autres erreurs détaillées juste sous vos yeux.`);
+      }
+      const pageList = weakPages.slice(0, 5).map(([p, title]) => title ? `page ${p} (${title})` : `page ${p}`).join(", ");
+      parts.push(`Vos principales faiblesses à retravailler se trouvent à la ${pageList}. Je vous conseille de revoir ces passages, puis de refaire un examen pour valider vos acquis !`);
+    }
+  }
+
+  return {
+    correct, total, pct, isExam, tier, verdict, strengths, weaknesses, weakPages, planSteps,
+    spokenScript: parts.join(" "),
+  };
+}
+
+async function speakQuizDebrief(quiz) {
+  const debrief = buildQuizDebrief(quiz);
+  if (!debrief?.spokenScript) return false;
+  const language = byId("language")?.value || "fr";
+  notice(t(
+    "🎓 Votre professeur Avatar analyse vos réponses et explique vos erreurs…",
+    "🎓 Your Avatar professor is reviewing your answers and explaining each mistake…"
+  ));
+  return play({
+    text: debrief.spokenScript,
+    language,
+    continuous: false,
+    mount: byId("tutorAudio"),
+    audioStatus: byId("tutorAudioStatus"),
+  });
+}
+
+function renderQuizDebriefCard(quiz) {
+  const debrief = buildQuizDebrief(quiz);
+  if (!debrief) return null;
+  const card = node("section", undefined, "quiz-debrief-card " + debrief.tier);
+  const head = node("div", undefined, "debrief-head");
+  const titleWrap = node("div", undefined, "debrief-title-wrap");
+  titleWrap.append(
+    node("span", debrief.isExam
+      ? t("🎓 Débriefing d’examen · Professeur Avatar", "🎓 Exam Debrief · Avatar Professor")
+      : t("💡 Analyse des réponses · Professeur Avatar", "💡 Answer Analysis · Avatar Professor"),
+      "debrief-badge"),
+    node("h3", debrief.weaknesses.length === 0
+      ? t("Maîtrise confirmée !", "Mastery Confirmed!")
+      : t("Bilan personnalisé, erreurs et faiblesses", "Personalized Review, Mistakes & Weaknesses"))
+  );
+  const scorePill = node("span", `${debrief.correct} / ${debrief.total} · ${debrief.pct} %`, "debrief-score-pill " + debrief.tier);
+  head.append(titleWrap, scorePill);
+  card.append(head, node("p", debrief.verdict, "debrief-verdict"));
+
+  // Strengths summary
+  const strengthsBox = node("div", undefined, "debrief-section debrief-strengths");
+  strengthsBox.append(
+    node("h4", t(`✅ Points maîtrisés (${debrief.strengths.length}/${debrief.total})`, `✅ Mastered Concepts (${debrief.strengths.length}/${debrief.total})`)),
+    node("p", debrief.strengths.length
+      ? debrief.strengths.slice(0, 4).map(s => `Q${s.index} (p. ${s.page})`).join(" · ") + (debrief.strengths.length > 4 ? " …" : "")
+      : t("Aucune notion encore validée sur cette série — reprenons les bases ensemble.", "No concepts validated yet on this run — let’s rebuild the foundations together."))
+  );
+  card.append(strengthsBox);
+
+  // Weaknesses & per-mistake breakdown
+  if (debrief.weaknesses.length > 0) {
+    const weakBox = node("div", undefined, "debrief-section debrief-weaknesses");
+    weakBox.append(node("h4", t(
+      `⚠️ Ce qui n’a pas été compris (${debrief.weaknesses.length} erreur${debrief.weaknesses.length > 1 ? "s" : ""})`,
+      `⚠️ What Needs Work (${debrief.weaknesses.length} mistake${debrief.weaknesses.length > 1 ? "s" : ""})`
+    )));
+    const list = node("div", undefined, "debrief-mistake-list");
+    debrief.weaknesses.forEach(w => {
+      const item = node("div", undefined, "debrief-mistake-item");
+      const qHead = node("strong", `Q${w.index}. ${w.question}`);
+      const diff = node("p",
+        t(`❌ Votre réponse : ${w.chosen}  →  ✅ Bonne réponse : ${w.expected}`,
+          `❌ Your answer: ${w.chosen}  →  ✅ Right answer: ${w.expected}`),
+        "debrief-diff");
+      const exp = node("p", w.explanation || t("Revoyez ce passage dans le support.", "Review this passage in the course."), "debrief-why");
+      item.append(qHead, diff, exp, sourceButtons([w.page]));
+      list.append(item);
+    });
+    weakBox.append(list);
+    card.append(weakBox);
+  }
+
+  // Action plan & weak pages
+  const planBox = node("div", undefined, "debrief-section debrief-plan");
+  planBox.append(node("h4", t("🎯 Plan de révision & ce qu’il faut refaire", "🎯 Revision Plan & What to Redo")));
+  if (debrief.weakPages.length > 0) {
+    const pagesSummary = debrief.weakPages.map(([p, title]) => title ? `p. ${p} (${title})` : `p. ${p}`).join(" · ");
+    planBox.append(node("p", t("Passages faibles détectés : ", "Detected weak sections: ") + pagesSummary, "debrief-weak-pages"));
+  }
+  const ul = node("ul", undefined, "debrief-plan-list");
+  debrief.planSteps.forEach(step => ul.append(node("li", step)));
+  planBox.append(ul);
+  card.append(planBox);
+
+  // Avatar speech & retry controls
+  const actions = node("div", undefined, "actions debrief-actions");
+  const listenBtn = button(t("🔊 Écouter le débriefing (Avatar)", "🔊 Listen to Avatar Debrief"), () => {
+    void speakQuizDebrief(quiz);
+  });
+  listenBtn.classList.add("primary");
+  const stopBtn = button(t("⏹ Stop", "⏹ Stop"), () => stopSpeaking());
+  const retryExamBtn = button(t("🔄 Refaire un examen", "🔄 Retake Exam"), () => void run(() => newQuiz(true)));
+  actions.append(listenBtn, stopBtn);
+  if (debrief.weakPages.length > 0) {
+    const firstWeakPage = debrief.weakPages[0][0];
+    const reviewBtn = button(t(`📖 Réviser la 1re faiblesse (p. ${firstWeakPage})`, `📖 Review 1st Weakness (p. ${firstWeakPage})`), () => {
+      showReaderQuiz(null);
+      void displayPage(firstWeakPage);
+      notice(t(`Page ${firstWeakPage} ouverte pour réviser votre notion faible.`, `Opened page ${firstWeakPage} to review your weak topic.`));
+    });
+    actions.append(reviewBtn);
+  }
+  actions.append(retryExamBtn);
+  card.append(actions);
+  return card;
+}
+
 function showReaderQuiz(quiz, {force = false} = {}) {
   const dock = byId("readerQuizDock");
   const body = byId("readerQuizBody");
@@ -2965,13 +3490,17 @@ function showReaderQuiz(quiz, {force = false} = {}) {
   }
   const chapterIndex = chapterQuizIds.get(quiz.id);
   if (titleEl) {
-    titleEl.textContent = chapterIndex !== undefined && quizChapters[chapterIndex]
-      ? t("Quiz · ", "Quiz · ") + chapterQuizLabel(quizChapters[chapterIndex], chapterIndex)
-      : t("Quiz du cours", "Course quiz");
+    titleEl.textContent = quiz.exam
+      ? t("🎓 Mode Examen · Débriefing Avatar", "🎓 Exam Mode · Avatar Debrief")
+      : (chapterIndex !== undefined && quizChapters[chapterIndex]
+        ? t("Quiz · ", "Quiz · ") + chapterQuizLabel(quizChapters[chapterIndex], chapterIndex)
+        : t("Quiz du cours", "Course quiz"));
   }
   body.replaceChildren();
   if (quiz.result) {
     const {details, correct, total} = quiz.result;
+    const debriefCard = renderQuizDebriefCard(quiz);
+    if (debriefCard) body.append(debriefCard);
     body.append(node("h3", t("Résultat : ", "Score: ") + correct + " / " + total));
     details.forEach((row, index) => {
       const card = node("article", undefined, "study-item");
@@ -2995,6 +3524,12 @@ function showReaderQuiz(quiz, {force = false} = {}) {
     footer.append(contBtn);
     body.append(footer);
   } else {
+    if (quiz.exam) {
+      body.append(node("div", t(
+        `🎓 Mode Examen actif · ${quiz.questions.length} questions — À la fin, votre professeur Avatar vous expliquera en détail chaque erreur, vos faiblesses et ce qu’il faut refaire.`,
+        `🎓 Exam Mode active · ${quiz.questions.length} questions — At the end, your Avatar professor will walk through every mistake, your weak areas, and what to redo.`
+      ), "exam-mode-banner"));
+    }
     const form = node("form");
     quiz.questions.forEach((row, index) => {
       const entry = node("fieldset");
@@ -3023,6 +3558,10 @@ function showReaderQuiz(quiz, {force = false} = {}) {
         state.quiz = quiz.id;
         await api("/study/" + requireDoc() + "/quizzes/" + quiz.id + "/submit", {data: {answers}});
         await loadDashboard();
+        const graded = state.data?.quizzes.find(q => q.id === quiz.id);
+        if (graded?.result && !navigator.webdriver && (graded.exam || byId("autoRead")?.checked)) {
+          void speakQuizDebrief(graded);
+        }
       });
     });
     body.append(form);
@@ -3036,12 +3575,16 @@ function showQuiz(quiz) {
   byId("submitQuiz").hidden = !quiz || Boolean(quiz.result);
   byId("continueLesson").hidden = !(quiz?.result && guidedLesson?.quiz === state.quiz);
   const chapterIndex = chapterQuizIds.get(quiz?.id);
-  byId("chapterQuizTitle").textContent = chapterIndex === undefined ? "" : chapterQuizLabel(quizChapters[chapterIndex], chapterIndex);
+  byId("chapterQuizTitle").textContent = quiz?.exam
+    ? t("🎓 Mode Examen · Évaluation complète avec débriefing Avatar", "🎓 Exam Mode · Full Assessment with Avatar Debrief")
+    : (chapterIndex === undefined ? "" : chapterQuizLabel(quizChapters[chapterIndex], chapterIndex));
   byId("nextChapterQuiz").hidden = !(quiz?.result && chapterIndex !== undefined && quizChapters[chapterIndex + 1]);
   showReaderQuiz(quiz);
   if (!quiz) return;
   if (quiz.result) {
     const {details, correct, total} = quiz.result;
+    const debriefCard = renderQuizDebriefCard(quiz);
+    if (debriefCard) byId("quizResults").append(debriefCard);
     const grading = quiz.result.key === "mixed_sources"
       ? t("Le score compare vos choix au corrigé. Certaines questions complètent des phrases du support.",
         "The score compares your choices with the key. Some questions complete sentences from the source.")
@@ -3060,6 +3603,12 @@ function showQuiz(quiz) {
       byId("quizResults").append(block);
     });
     return;
+  }
+  if (quiz.exam) {
+    byId("quizQuestions").append(node("div", t(
+      `🎓 Mode Examen actif · ${quiz.questions.length} questions — Répondez à toutes les questions puis cliquez sur « Remettre mes réponses ». Votre professeur Avatar vous expliquera ensuite chaque erreur, vos faiblesses et ce qu’il faut refaire.`,
+      `🎓 Exam Mode active · ${quiz.questions.length} questions — Answer all questions and submit. Your Avatar professor will then explain every mistake, your weak areas, and what to redo.`
+    ), "exam-mode-banner"));
   }
   quiz.questions.forEach((row, index) => {
     const entry = node("fieldset");
@@ -3618,15 +4167,17 @@ function setProfessorAvatar(mode) {
   if (!dock) return;
   if (mode !== "hidden" && avatarStyle === "off") {
     dock.hidden = true;
+    document.body.classList.remove("avatar-dock-visible");
     return;
   }
-  if (mode === "speaking" && (avatarStyle === "auto" || avatarStyle === "cartoon" || avatarStyle === "anime")) applyAvatarStyle(avatarStyle);
+  if (mode === "speaking" && (avatarStyle === "auto" || avatarStyle === "cartoon" || avatarStyle === "anime" || avatarStyle === "duo")) applyAvatarStyle(avatarStyle);
   if (avatarRaf) {
     cancelAnimationFrame(avatarRaf);
     avatarRaf = 0;
   }
   if (mode === "hidden") {
     dock.hidden = true;
+    document.body.classList.remove("avatar-dock-visible");
     dock.classList.remove("is-speaking", "is-paused");
     dock.style.setProperty("--voice-lvl", "0");
     setAvatarPoseLayer(0);
@@ -3636,6 +4187,7 @@ function setProfessorAvatar(mode) {
     return;
   }
   dock.hidden = false;
+  document.body.classList.add("avatar-dock-visible");
   if (mode === "paused") {
     dock.classList.remove("is-speaking");
     dock.classList.add("is-paused");
@@ -5214,9 +5766,14 @@ bind("nextChapterQuiz", async () => {
 });
 bind("createExam", () => newQuiz(true));
 bind("quizForm", async () => {
+  const submittedId = state.quiz;
   const answers = [...new FormData(byId("quizForm")).values()].map(Number);
-  await api("/study/" + requireDoc() + "/quizzes/" + state.quiz + "/submit", {data: {answers}});
+  await api("/study/" + requireDoc() + "/quizzes/" + submittedId + "/submit", {data: {answers}});
   await loadDashboard();
+  const graded = state.data?.quizzes.find(q => q.id === submittedId);
+  if (graded?.result && !navigator.webdriver && (graded.exam || byId("autoRead")?.checked)) {
+    void speakQuizDebrief(graded);
+  }
 }, "submit");
 bind("createCards", async () => {
   await api("/study/cards", {data: {...context(), count: 4}, sendRemote: remote()});
@@ -7256,6 +7813,141 @@ byId("settingsDialog")?.addEventListener("click", event => {
       repairBtn.disabled = false;
     }
   });
+
+  // Non-overlapping Avatar Dock controls (Flip corner, Compact bubble, Drag-to-move)
+  const avatarDockEl = byId("professorAvatarDock");
+  const avatarFlipBtn = byId("avatarFlipCornerBtn");
+  const avatarCompactBtn = byId("avatarCompactBtn");
+  const syncAvatarDockPrefs = () => {
+    const isLeft = localStorage.getItem("studyAvatarCorner") === "left";
+    const isCompact = localStorage.getItem("studyAvatarCompact") === "1";
+    avatarDockEl?.classList.toggle("is-left-corner", isLeft);
+    avatarDockEl?.classList.toggle("is-compact-bubble", isCompact);
+    document.body.classList.toggle("avatar-dock-left", isLeft);
+    document.body.classList.toggle("avatar-dock-compact", isCompact);
+    if (avatarCompactBtn) avatarCompactBtn.textContent = isCompact ? "+" : "−";
+  };
+  syncAvatarDockPrefs();
+  avatarFlipBtn?.addEventListener("click", () => {
+    const nextLeft = localStorage.getItem("studyAvatarCorner") !== "left";
+    localStorage.setItem("studyAvatarCorner", nextLeft ? "left" : "right");
+    if (avatarDockEl) {
+      avatarDockEl.style.left = "";
+      avatarDockEl.style.right = "";
+      avatarDockEl.style.top = "";
+      avatarDockEl.style.bottom = "";
+    }
+    syncAvatarDockPrefs();
+  });
+  avatarCompactBtn?.addEventListener("click", () => {
+    const nextCompact = localStorage.getItem("studyAvatarCompact") !== "1";
+    localStorage.setItem("studyAvatarCompact", nextCompact ? "1" : "0");
+    syncAvatarDockPrefs();
+  });
+  const avatarStageDrag = avatarDockEl?.querySelector(".avatar-stage");
+  if (avatarDockEl && avatarStageDrag) {
+    let dragging = false, offX = 0, offY = 0;
+    avatarStageDrag.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      const r = avatarDockEl.getBoundingClientRect();
+      dragging = true;
+      offX = e.clientX - r.left;
+      offY = e.clientY - r.top;
+      avatarStageDrag.setPointerCapture?.(e.pointerId);
+    });
+    avatarStageDrag.addEventListener("pointermove", e => {
+      if (!dragging) return;
+      const maxX = Math.max(8, window.innerWidth - avatarDockEl.offsetWidth - 8);
+      const maxY = Math.max(8, window.innerHeight - avatarDockEl.offsetHeight - 8);
+      const nx = Math.max(8, Math.min(maxX, e.clientX - offX));
+      const ny = Math.max(8, Math.min(maxY, e.clientY - offY));
+      avatarDockEl.style.left = Math.round(nx) + "px";
+      avatarDockEl.style.top = Math.round(ny) + "px";
+      avatarDockEl.style.right = "auto";
+      avatarDockEl.style.bottom = "auto";
+    });
+    const endDrag = () => { dragging = false; };
+    avatarStageDrag.addEventListener("pointerup", endDrag);
+    avatarStageDrag.addEventListener("pointercancel", endDrag);
+  }
+
+  // 1-Click GitHub Auto-Updater (auto-checks on startup + applies in 1 click)
+  const topUpdateBtn = byId("appUpdateBtn");
+  const settingsUpdateBtn = byId("settingsUpdateBtn");
+  const setUpdateBadge = info => {
+    const avail = Boolean(info?.update_available);
+    const shortSha = info?.remote?.short_commit || "";
+    const msg = info?.remote?.message || "";
+    [topUpdateBtn, settingsUpdateBtn].forEach(btn => {
+      if (!btn) return;
+      btn.classList.toggle("has-update", avail);
+      if (avail) {
+        btn.title = t(
+          `Nouvelle mise à jour disponible (${shortSha}) : ${msg} — cliquez pour installer`,
+          `New update available (${shortSha}): ${msg} — click to install`
+        );
+      }
+    });
+    if (topUpdateBtn) {
+      topUpdateBtn.textContent = avail
+        ? t("🔄 Mise à jour ●", "🔄 Update ●")
+        : t("🔄 Mise à jour", "🔄 Update");
+    }
+  };
+  const runAppUpdateFlow = async () => {
+    const btns = [topUpdateBtn, settingsUpdateBtn].filter(Boolean);
+    btns.forEach(b => { b.disabled = true; });
+    processingBar.start(t("🔄 Vérification des mises à jour GitHub…", "🔄 Checking GitHub updates…"), "general", 4);
+    try {
+      const check = await api("/updates/check");
+      setUpdateBadge(check);
+      if (!check.update_available) {
+        processingBar.done(t("✓ Professeur IA est à jour", "✓ Up to date"));
+        const upMsg = t(
+          `Professeur IA est déjà à jour (${check.local?.short_commit || check.remote?.short_commit || "latest"}).`,
+          `Professeur IA is already up to date (${check.local?.short_commit || check.remote?.short_commit || "latest"}).`
+        );
+        notice(upMsg);
+        if (byId("applyStatus")) byId("applyStatus").textContent = upMsg;
+        return;
+      }
+      processingBar.stage(
+        t(`⬇️ Installation de la mise à jour ${check.remote?.short_commit || ""}…`, `⬇️ Installing update ${check.remote?.short_commit || ""}…`),
+        55, "general", 8
+      );
+      const applied = await api("/updates/apply", {method: "POST"});
+      setUpdateBadge({...check, update_available: false, local: check.remote});
+      processingBar.done(t("✓ Mise à jour installée !", "✓ Update installed!"));
+      const doneMsg = applied.summary || t("Mise à jour installée ! Rechargement…", "Update installed! Reloading…");
+      notice(doneMsg);
+      if (byId("applyStatus")) byId("applyStatus").textContent = doneMsg;
+      if (applied.updated) {
+        setTimeout(() => window.location.reload(), 1600);
+      }
+    } catch (err) {
+      processingBar.stop();
+      const errMsg = err?.message || t("Impossible de vérifier ou d’installer la mise à jour.", "Could not check or install update.");
+      notice(errMsg);
+      if (byId("applyStatus")) byId("applyStatus").textContent = errMsg;
+    } finally {
+      btns.forEach(b => { b.disabled = false; });
+    }
+  };
+  topUpdateBtn?.addEventListener("click", () => { void runAppUpdateFlow(); });
+  settingsUpdateBtn?.addEventListener("click", () => { void runAppUpdateFlow(); });
+  if (!navigator.webdriver) {
+    setTimeout(() => {
+      api("/updates/check").then(info => {
+        setUpdateBadge(info);
+        if (info?.update_available) {
+          notice(t(
+            `✨ Nouvelle mise à jour disponible (${info.remote?.short_commit}) — cliquez sur « 🔄 Mise à jour » pour l’installer.`,
+            `✨ New update available (${info.remote?.short_commit}) — click “🔄 Update” to install.`
+          ));
+        }
+      }).catch(() => {});
+    }, 2400);
+  }
 })();
 
 byId("language").value = localStorage.getItem("studyLanguage") === "en" ? "en" : "fr";
