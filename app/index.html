@@ -1237,6 +1237,7 @@
               <label for="readingEngine" data-en="Read-aloud engine">Moteur de lecture (voix)</label>
               <select id="readingEngine">
                 <option value="edge">Microsoft Edge Neural (100 % gratuit · Vivienne / Rémy)</option>
+                <option value="kokoro">Kokoro Neural (100 % local hors-ligne · zéro quota · Siwis)</option>
                 <option value="local" data-en="Local voice (Piper / Windows)">Voix locale (Piper / Windows)</option>
                 <option value="gemini">Gemini TTS (Google)</option>
                 <option value="openai">OpenAI TTS (gpt-4o-mini-tts · payant)</option>
@@ -1251,6 +1252,11 @@
                 <label for="edgeTtsVoice" data-en="Free Microsoft Edge Neural voice">Voix neuronale Edge gratuite (sans clé API)</label>
                 <select id="edgeTtsVoice"></select>
                 <p id="edgeTtsStatus" class="hint" role="status"></p>
+              </div>
+              <div id="kokoroTtsBox" hidden>
+                <label for="kokoroTtsVoice" data-en="Offline Kokoro Neural voice (zero quota)">Voix neuronale Kokoro hors-ligne (zéro quota)</label>
+                <select id="kokoroTtsVoice"></select>
+                <p id="kokoroTtsStatus" class="hint" role="status"></p>
               </div>
               <div id="openaiTtsBox" hidden>
                 <label for="openaiTtsVoice" data-en="OpenAI voice">Voix OpenAI</label>

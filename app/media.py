@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 from fastapi import HTTPException
 from pypdf import PdfReader
 
-from . import pocket_voice, supertonic_voice
+from . import pocket_voice, pronunciation, supertonic_voice
 
 AUDIO = {".wav", ".mp3", ".ogg", ".webm", ".m4a", ".mp4", ".mov", ".mkv", ".flac"}
 TEXT_DOCS = {".md", ".srt", ".vtt"}
@@ -420,6 +420,7 @@ def synthesize(action, language="fr", text="", voice="", rate=1.0):
             return voices + windows_speech(action)
         except HTTPException:
             return voices
+    text = pronunciation.prepare_speech_text(text, language, "local")
     if voice in supertonic_voice.VOICES:
         return supertonic_voice.speak(language, text, voice, rate)
     if voice == pocket_voice.ESTELLE:

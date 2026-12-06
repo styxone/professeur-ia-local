@@ -49,7 +49,7 @@ def _read_version_file(root: Path = ROOT_DIR) -> dict:
     if not vfile.is_file():
         return {}
     try:
-        data = json.loads(vfile.read_text(encoding="utf-8"))
+        data = json.loads(vfile.read_text(encoding="utf-8-sig"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}

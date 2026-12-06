@@ -12,7 +12,7 @@ import wave
 
 from fastapi import HTTPException
 
-from . import diagnostics
+from . import diagnostics, pronunciation
 
 EDGE_VOICES = [
     ("fr-FR-VivienneMultilingualNeural", "Edge · Vivienne (FR Multilingue · Gratuit)"),
@@ -235,9 +235,10 @@ def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: 
     pct = max(-30, min(40, int(round((float(rate or 1.0) - 1.0) * 100))))
     rate_str = f"{pct:+d}%"
     clipped_text = text[:3800]
+    spoken_text = pronunciation.prepare_speech_text(clipped_text, language, "edge")
 
     async def _fetch() -> tuple[bytes, list[dict]]:
-        comm = edge_tts.Communicate(clipped_text, chosen, rate=rate_str, boundary="WordBoundary")
+        comm = edge_tts.Communicate(spoken_text, chosen, rate=rate_str, boundary="WordBoundary")
         buf = bytearray()
         boundaries: list[dict] = []
         async for chunk in comm.stream():
@@ -261,7 +262,7 @@ def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: 
         diagnostics.log_event("SPEECH", "Edge MP3->WAV decode error", level="WARNING", error=str(exc))
         raise HTTPException(502, "Décodage audio Edge Neural TTS impossible.") from None
     wav_duration = max(0.0, (len(wav_data) - 44) / (24000.0 * 2.0))
-    word_timings = align_edge_word_boundaries(clipped_text, boundaries, wav_duration)
+    word_timings = align_edge_word_boundaries(spoken_text, boundaries, wav_duration)
     label = edge_voice_label(chosen)
     diagnostics.log_event(
         "SPEECH", "Edge Neural TTS succeeded",

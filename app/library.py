@@ -15,7 +15,7 @@ from urllib.parse import urljoin, urlsplit
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, SecretStr
 
-from . import comptia, credentials, core, diagnostics, gemini_live, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, updater, web_study
+from . import comptia, credentials, core, diagnostics, gemini_live, kokoro_tts, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, updater, web_study
 
 router = APIRouter()
 
@@ -25,7 +25,7 @@ class Speech(BaseModel):
     language: Literal["fr", "en"] = "fr"
     voice: str = Field(default="", max_length=150)
     rate: float = Field(default=1.0, ge=0.8, le=1.2)
-    engine: Literal["local", "edge", "gemini", "openai", "elevenlabs"] = "local"
+    engine: Literal["local", "kokoro", "edge", "gemini", "openai", "elevenlabs"] = "local"
 
 
 class Podcast(learning.StudyRequest):
@@ -560,6 +560,8 @@ def settings():
             "voices": voices, "online": online, "google_search": web_study.google_enabled(), "gemini_read_aloud": online["gemini"],
             "edge_tts": remote_tts.edge_available(),
             "edge_voices": [{"id": vid, "label": lbl} for vid, lbl in remote_tts.EDGE_VOICES],
+            "kokoro_tts": kokoro_tts.kokoro_available(),
+            "kokoro_voices": [{"id": vid, "label": lbl} for vid, lbl in kokoro_tts.KOKORO_VOICES],
             "openai_tts": bool(credentials.openai_key()),
             "elevenlabs_tts": bool(credentials.elevenlabs_key()),
             "openai_voices": [{"id": vid, "label": lbl} for vid, lbl in remote_tts.OPENAI_VOICES],
@@ -694,7 +696,14 @@ def apply_updates():
 @router.post("/speech")
 def speech(q: Speech):
     exact_timings = None
-    if q.engine == "edge":
+    if q.engine == "kokoro":
+        try:
+            audio, active_voice = kokoro_tts.kokoro_read_aloud(q.text, q.voice, q.rate, q.language)
+            active_engine = "kokoro"
+        except HTTPException as exc:
+            diagnostics.log_event("SPEECH", "Kokoro local TTS failed", level="WARNING", status=exc.status_code, detail=exc.detail)
+            raise
+    elif q.engine == "edge":
         try:
             audio, active_voice, exact_timings = remote_tts.edge_read_aloud(q.text, q.voice, q.rate, q.language)
         except HTTPException as exc:

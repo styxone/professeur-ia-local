@@ -332,14 +332,19 @@ function refreshSettings() {
     ...(remoteEnabled ? [["ollama", t("Ollama distant", "Remote Ollama")]] : [])
   ], localStorage.getItem(preference("onlineProvider")) || "");
   byId("readingEngineRow").hidden = false;
-  const defaultReading = state.settings.edge_tts ? "edge" : "local";
+  const defaultReading = state.settings.edge_tts ? "edge" : (state.settings.kokoro_tts ? "kokoro" : "local");
   const savedReading = localStorage.getItem(preference("readingEngine")) || defaultReading;
-  byId("readingEngine").value = ["edge", "local", "gemini", "openai", "elevenlabs"].includes(savedReading) ? savedReading : defaultReading;
+  byId("readingEngine").value = ["edge", "kokoro", "local", "gemini", "openai", "elevenlabs"].includes(savedReading) ? savedReading : defaultReading;
   if (byId("edgeTtsVoice") && state.settings.edge_voices?.length) {
     const langPrefix = byId("language")?.value === "en" ? "en-" : "fr-";
     const defaultEdge = state.settings.edge_voices.find(v => v.id.startsWith(langPrefix))?.id || state.settings.edge_voices[0].id;
     optionList(byId("edgeTtsVoice"), state.settings.edge_voices.map(v => [v.id, v.label]),
       localStorage.getItem(preference("edgeVoice")) || defaultEdge);
+  }
+  if (byId("kokoroTtsVoice") && state.settings.kokoro_voices?.length) {
+    const defaultKokoro = byId("language")?.value === "en" ? "af_heart" : "ff_siwis";
+    optionList(byId("kokoroTtsVoice"), state.settings.kokoro_voices.map(v => [v.id, v.label]),
+      localStorage.getItem(preference("kokoroVoice")) || defaultKokoro);
   }
   if (byId("openaiTtsVoice") && state.settings.openai_voices?.length) {
     optionList(byId("openaiTtsVoice"), state.settings.openai_voices.map(v => [v.id, v.label]),
@@ -445,6 +450,7 @@ byId("model").addEventListener("change", () => {
 function syncRemoteTtsBoxes() {
   const eng = byId("readingEngine")?.value || "local";
   const edgeBox = byId("edgeTtsBox");
+  const kokoroBox = byId("kokoroTtsBox");
   const oaBox = byId("openaiTtsBox");
   const elBox = byId("elevenlabsTtsBox");
   if (edgeBox) {
@@ -454,6 +460,16 @@ function syncRemoteTtsBoxes() {
         ? t("✓ 100 % gratuit, sans clé API et qualité studio (Vivienne, Rémy, Denise, Henri…).",
             "✓ 100% free, no API key required, studio neural voices.")
         : t("Module edge-tts indisponible — bascule sur voix locale.", "edge-tts unavailable — using local voice.");
+    }
+  }
+  if (kokoroBox) {
+    kokoroBox.hidden = eng !== "kokoro";
+    if (byId("kokoroTtsStatus")) {
+      byId("kokoroTtsStatus").textContent = state.settings.kokoro_tts
+        ? t("✓ Kokoro-82M ONNX prêt en local : 100 % hors-ligne, zéro quota, zéro coupure (Siwis FR + voix EN).",
+            "✓ Kokoro-82M ONNX ready locally: 100% offline, zero quota, zero interruptions.")
+        : t("Modèle Kokoro absent dans .models/kokoro — bascule automatique sur voix locale.",
+            "Kokoro model not installed in .models/kokoro — falling back to local voice.");
     }
   }
   if (oaBox) {
@@ -478,8 +494,8 @@ byId("readingEngine")?.addEventListener("change", syncRemoteTtsBoxes);
 bind("applySettings", async () => {
   const provider = byId("modeLocal").checked ? "" : byId("onlineProvider").value;
   const rawReading = byId("readingEngine").value || "local";
-  const reading = rawReading === "edge"
-    ? "edge"
+  const reading = (rawReading === "edge" || rawReading === "kokoro")
+    ? rawReading
     : (byId("modeLocal").checked ? "local" : (rawReading === "gemini" && !provider ? "local" : rawReading));
   const field = byId("geminiKey");
   const key = provider === "gemini" ? field.value.trim() : "";
@@ -517,6 +533,7 @@ bind("applySettings", async () => {
     ["onlineProvider", provider],
     ["readingEngine", reading],
     ["edgeVoice", byId("edgeTtsVoice")?.value || "fr-FR-VivienneMultilingualNeural"],
+    ["kokoroVoice", byId("kokoroTtsVoice")?.value || "ff_siwis"],
     ["openaiVoice", byId("openaiTtsVoice")?.value || "coral"],
     ["elevenlabsVoice", byId("elevenlabsTtsVoice")?.value || ""],
     ["rememberGeminiStudy", byId("rememberGeminiStudy").checked ? "yes" : ""],
@@ -551,7 +568,11 @@ byId("groqKey")?.addEventListener("keydown", event => {
 
 function readingOptions() {
   const onlineMode = Boolean(applied("onlineProvider"));
-  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : "local");
+  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : (state.settings.kokoro_tts ? "kokoro" : "local"));
+  if (chosen === "kokoro" && state.settings.kokoro_tts) {
+    const defK = byId("language")?.value === "en" ? "af_heart" : "ff_siwis";
+    return {engine: "kokoro", sendRemote: false, remoteVoice: applied("kokoroVoice") || defK};
+  }
   if (chosen === "edge" && state.settings.edge_tts) {
     const langPrefix = byId("language")?.value === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural";
     return {engine: "edge", sendRemote: false, remoteVoice: applied("edgeVoice") || langPrefix};
@@ -616,15 +637,16 @@ function showVoiceNotification({engine = "local", voice = "", fallback = false, 
   const toast = byId("voiceNoticeToast");
   const label = formatVoiceLabel(engine, voice);
   const isRemoteEngine = engine === "edge" || engine === "gemini" || engine === "openai" || engine === "elevenlabs";
-  const isGemini = isRemoteEngine && !fallback;
+  const isKokoro = engine === "kokoro";
+  const isGemini = (isRemoteEngine || isKokoro) && !fallback;
   const reqLabel = requestedEngine === "gemini" ? "Gemini"
     : requestedEngine === "openai" ? "OpenAI"
     : requestedEngine === "elevenlabs" ? "ElevenLabs"
     : t("distante", "remote");
 
   if (pill && pillText) {
-    pill.classList.toggle("is-gemini", isGemini || (fallback && engine === "edge"));
-    pill.classList.toggle("is-fallback", Boolean(fallback && engine !== "edge"));
+    pill.classList.toggle("is-gemini", isGemini || (fallback && (engine === "edge" || isKokoro)));
+    pill.classList.toggle("is-fallback", Boolean(fallback && engine !== "edge" && !isKokoro));
     pill.classList.toggle("is-speaking", Boolean(speaking));
     pillText.textContent = fallback
       ? t("🎙️ " + label + " (auto)", "🎙️ " + label + " (auto)")
@@ -632,7 +654,9 @@ function showVoiceNotification({engine = "local", voice = "", fallback = false, 
     pill.title = fallback
       ? t("Voix " + reqLabel + " saturée — lecture automatique avec " + label + (fallbackReason ? " (" + fallbackReason + ")" : ""),
           reqLabel + " voice busy — automatically using " + label)
-      : isGemini
+      : isKokoro
+      ? t("Voix active : " + label + " (neurale hors-ligne · zéro quota)", "Active voice: " + label + " (offline neural · zero quota)")
+      : isRemoteEngine
       ? t("Voix active : " + label + " (lecture en ligne)", "Active voice: " + label + " (online)")
       : t("Voix active : " + label + " (voix locale)", "Active voice: " + label + " (local)");
   }
@@ -640,12 +664,14 @@ function showVoiceNotification({engine = "local", voice = "", fallback = false, 
   const key = `${engine}|${label}|${fallback ? "fb:" + requestedEngine : "ok"}`;
   if (toast && (forceToast || key !== lastNotifiedVoiceKey)) {
     lastNotifiedVoiceKey = key;
-    toast.classList.toggle("is-gemini", isGemini || (fallback && engine === "edge"));
-    toast.classList.toggle("is-fallback", Boolean(fallback && engine !== "edge"));
+    toast.classList.toggle("is-gemini", isGemini || (fallback && (engine === "edge" || isKokoro)));
+    toast.classList.toggle("is-fallback", Boolean(fallback && engine !== "edge" && !isKokoro));
     toast.textContent = fallback
       ? t("ℹ️ Voix " + reqLabel + " saturée (quota) — lecture fluide avec " + label,
           "ℹ️ " + reqLabel + " voice busy (quota) — smoothly using " + label)
-      : isGemini
+      : isKokoro
+      ? t("🎙️ Voix active : " + label + " (100 % hors-ligne)", "🎙️ Active voice: " + label + " (100% offline)")
+      : isRemoteEngine
       ? t("🎙️ Voix active : " + label + " (en ligne)", "🎙️ Active voice: " + label + " (online)")
       : t("🎙️ Voix active : " + label + " (locale)", "🎙️ Active voice: " + label + " (local)");
     toast.hidden = false;
@@ -657,10 +683,15 @@ function showVoiceNotification({engine = "local", voice = "", fallback = false, 
 function syncConfiguredVoicePill({notify = false} = {}) {
   const lang = byId("language")?.value || "fr";
   const onlineMode = Boolean(applied("onlineProvider"));
-  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : "local");
+  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : (state.settings.kokoro_tts ? "kokoro" : "local"));
   let engine = "local";
   let voice = selectedVoice(lang);
-  if (chosen === "edge" && state.settings.edge_tts) {
+  if (chosen === "kokoro" && state.settings.kokoro_tts) {
+    engine = "kokoro";
+    const vid = applied("kokoroVoice") || (lang === "en" ? "af_heart" : "ff_siwis");
+    const found = state.settings.kokoro_voices?.find(v => v.id === vid);
+    voice = found ? found.label.split("(")[0].trim() : "Kokoro · Siwis";
+  } else if (chosen === "edge" && state.settings.edge_tts) {
     engine = "edge";
     const vid = applied("edgeVoice") || (lang === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural");
     const found = state.settings.edge_voices?.find(v => v.id === vid);
@@ -742,6 +773,28 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
           };
         } catch (edgeErr) {
           if (signal?.aborted) throw edgeErr;
+        }
+      }
+      if (engine !== "kokoro" && state.settings?.kokoro_tts) {
+        try {
+          const kVoice = applied("kokoroVoice") || (language === "en" ? "af_heart" : "ff_siwis");
+          clientLog("SPEECH_FALLBACK", `requested=${engine} -> kokoro (${error.message || "error"})`, "warn");
+          const res = await api("/speech", {
+            data: {text, language, voice: kVoice, rate, engine: "kokoro"},
+            sendRemote: false,
+            output: "speech",
+            signal,
+          });
+          return {
+            ...res,
+            speechEngine: res.speechEngine || "kokoro",
+            speechVoice: res.speechVoice || kVoice,
+            fallback: true,
+            requestedEngine: engine,
+            fallbackReason: error.message || "",
+          };
+        } catch (kErr) {
+          if (signal?.aborted) throw kErr;
         }
       }
       clientLog("SPEECH_FALLBACK", `requested=${engine} -> local (${error.message || "error"})`, "warn");
@@ -4021,10 +4074,12 @@ function isMaleVoiceActive() {
   const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : "local");
   const activeV = chosen === "edge"
     ? (applied("edgeVoice") || "")
+    : chosen === "kokoro"
+    ? (applied("kokoroVoice") || "")
     : chosen === "openai"
     ? (applied("openaiVoice") || "")
     : (selectedVoice(lang) || byId("voice")?.value || "");
-  return /(gilles|pierre|tom|paul|henri|claude|remy|antoine|andrew|onyx|echo|adam|antoni|david|mark|george|guy|christopher|ryan|daniel|thomas|eric|charon|fenrir|puck|orus|alnilam|male|homme)/i.test(activeV);
+  return /(gilles|pierre|tom|paul|henri|claude|remy|antoine|andrew|onyx|echo|adam|antoni|david|mark|george|guy|christopher|ryan|daniel|thomas|eric|charon|fenrir|puck|orus|alnilam|michael|am_|bm_|male|homme)/i.test(activeV);
 }
 
 function resolvedAvatarKind() {
