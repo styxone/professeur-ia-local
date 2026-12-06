@@ -8,7 +8,7 @@
   <script src="/assets/particle-drift.js?v=originkit-v29" defer></script>
   <script src="/assets/anime-professor.js?v=originkit-v29" defer></script>
   <script src="/assets/onboarding-tour.js?v=originkit-v29" defer></script>
-  <script src="/assets/study.js?v=originkit-v29" defer></script>
+  <script src="/assets/study.js?v=originkit-v30" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -1220,6 +1220,11 @@
                 <option value="openai">OpenAI TTS (gpt-4o-mini-tts · payant)</option>
                 <option value="elevenlabs">ElevenLabs TTS (Multilingual v2 · clé API)</option>
               </select>
+              <div id="geminiRepairBox" class="gemini-repair-box">
+                <span class="hint" data-en="If Gemini is unavailable, click here to repair Gemini:">Si Gemini n’est pas disponible, cliquez ici pour réparer Gemini :</span>
+                <button id="repairGeminiBtn" type="button" class="repair-gemini-btn" data-en="🔧 Repair Gemini">🔧 Réparer Gemini</button>
+                <p id="repairGeminiStatus" class="hint" role="status" aria-live="polite"></p>
+              </div>
               <div id="edgeTtsBox" hidden>
                 <label for="edgeTtsVoice" data-en="Free Microsoft Edge Neural voice">Voix neuronale Edge gratuite (sans clé API)</label>
                 <select id="edgeTtsVoice"></select>

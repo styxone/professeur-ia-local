@@ -155,7 +155,7 @@ def _call_interactions_tts(key: str, model_name: str, text: str, style: str) -> 
         "store": False,
     }
     result = model.call("https://generativelanguage.googleapis.com/v1beta/interactions", payload,
-                        timeout=60, google_key=key)
+                        timeout=25, google_key=key)
     outputs = [part for step in result["steps"] if step.get("type") == "model_output"
                for part in step.get("content", []) if part.get("type") == "audio"]
     output = outputs[-1]
@@ -172,10 +172,29 @@ def _call_classic_tts(key: str, model_name: str, text: str, style: str) -> bytes
         },
     }
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-    result = model.call(url, payload, timeout=60, google_key=key)
+    result = model.call(url, payload, timeout=25, google_key=key)
     parts = result["candidates"][0]["content"]["parts"]
     inline = next(p["inlineData"] for p in parts if "inlineData" in p and p["inlineData"].get("data"))
     return _decode_audio_part(inline["data"], inline.get("mimeType", "audio/L16;rate=24000"))
+
+
+def reset_tts_cooldowns():
+    _TTS_COOLDOWN.clear()
+
+
+def probe_and_repair_tts(key: str, language: str = "fr") -> dict:
+    """Clear Gemini TTS cooldowns and quickly test whether Google's TTS endpoint is reachable."""
+    if not key:
+        return {"ok": False, "voice": "", "reason": "Aucune clé API Gemini enregistrée."}
+    reset_tts_cooldowns()
+    sample = "Bonjour." if language == "fr" else "Hello."
+    try:
+        audio = read_aloud(key, sample, 1.0, language)
+        if audio and len(audio) > 44:
+            return {"ok": True, "voice": last_tts_voice_label() or "Gemini", "reason": ""}
+    except HTTPException as exc:
+        return {"ok": False, "voice": "", "reason": exc.detail}
+    return {"ok": False, "voice": "", "reason": "Service vocal Gemini temporairement indisponible."}
 
 
 def read_aloud(key, text, rate, language="fr"):
@@ -205,7 +224,9 @@ def read_aloud(key, text, rate, language="fr"):
             ordered.append(item)
 
     now = time.monotonic()
-    active_candidates = [c for c in ordered if _TTS_COOLDOWN.get(c[0], 0) <= now] or ordered
+    active_candidates = [c for c in ordered if _TTS_COOLDOWN.get(c[0], 0) <= now]
+    if not active_candidates:
+        raise HTTPException(503, "Gemini TTS est temporairement indisponible (bascule automatique vers Edge Neural).")
     last_exc = None
     for model_name, api_kind, label in active_candidates:
         try:

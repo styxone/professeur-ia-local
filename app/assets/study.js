@@ -86,7 +86,8 @@ async function api(path, {data, method = data === undefined ? "GET" : "POST", ou
     const blob = await response.blob();
     const speechEngine = response.headers.get("X-Speech-Engine") || "";
     const speechVoice = response.headers.get("X-Speech-Voice") || "";
-    return {blob, wordTimes, speechEngine, speechVoice};
+    const wordTimesExact = response.headers.get("X-Word-Timings-Exact") === "1";
+    return {blob, wordTimes, wordTimesExact, speechEngine, speechVoice};
   }
   return output === "blob" ? response.blob() : response.json();
 }
@@ -682,6 +683,30 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
     };
   } catch (error) {
     if (engine !== "local" && !signal?.aborted) {
+      // If Gemini / OpenAI / ElevenLabs TTS fails (e.g. 503/429), try free Microsoft Edge Neural TTS first
+      // (fast studio voice with millisecond WordBoundary sync) before falling back to local Piper/Windows.
+      if (engine !== "edge" && state.settings?.edge_tts?.available !== false) {
+        try {
+          const edgeVoice = byId("edgeTtsVoice")?.value
+            || (language === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural");
+          clientLog("SPEECH_FALLBACK", `requested=${engine} -> edge (${error.message || "error"})`, "warn");
+          const res = await api("/speech", {
+            data: {text, language, voice: edgeVoice, rate, engine: "edge"},
+            sendRemote: false,
+            output: "speech",
+            signal,
+          });
+          return {
+            ...res,
+            speechEngine: res.speechEngine || "edge",
+            speechVoice: res.speechVoice || edgeVoice,
+            fallback: true,
+            fallbackReason: error.message || "",
+          };
+        } catch (edgeErr) {
+          if (signal?.aborted) throw edgeErr;
+        }
+      }
       clientLog("SPEECH_FALLBACK", `requested=${engine} -> local (${error.message || "error"})`, "warn");
       const localVoice = selectedVoice(language);
       const res = await api("/speech", {data: {text, language, voice: localVoice, rate, engine: "local"}, sendRemote: false, output: "speech", signal});
@@ -721,12 +746,16 @@ function readerLayout(open) {
 }
 
 let readerHighlightState = {page: 0, text: "", caption: "", speaking: false, clips: [], activeClip: 0, activeSectionIdx: -1, timing: null};
-let karaokeState = {words: [], marks: [], wordTimes: null, duration: 0, renderedKey: "", lastWordIdx: -1};
+let karaokeState = {words: [], marks: [], wordTimes: null, exact: false, duration: 0, renderedKey: "", lastWordIdx: -1};
 let karaokeRaf = 0;
 
 function spokenWordWeight(tok) {
   const clean = String(tok || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
   if (!clean) return 0.6;
+  const parts = clean.split(/[-/’']/).filter(Boolean);
+  if (parts.length > 1 && !/^\d+([.,/-]\d+)*$/.test(clean)) {
+    return parts.reduce((sum, part) => sum + spokenWordWeight(part), 0);
+  }
   // Numbers spoken aloud take more syllables than raw digit count (e.g. "365" -> ~4 syllables)
   if (/^\d+([.,/-]\d+)*$/.test(clean)) {
     const digits = clean.replace(/\D/g, "").length;
@@ -736,7 +765,7 @@ function spokenWordWeight(tok) {
   if (/^[A-Z]{2,6}\d*$/.test(clean)) {
     const letters = (clean.match(/[A-Z]/g) || []).length;
     const nums = (clean.match(/\d/g) || []).length;
-    return Math.max(1.8, letters * 1.12 + nums * 1.1);
+    return Math.max(1.8, letters * 1.15 + nums * 1.1);
   }
   const lower = clean.toLowerCase();
   const vowelGroups = lower.match(/[aeiouyàâäéèêëîïôöùûüœæ]+/g) || [];
@@ -1024,7 +1053,7 @@ function renderTeachingTeleprompter() {
     }
   }
   if (karaokeState.renderedKey === renderKey) return;
-  karaokeState = {words: [], marks: [], wordTimes: null, duration: timing?.duration || 0, renderedKey: renderKey, lastWordIdx: -1};
+  karaokeState = {words: [], marks: [], wordTimes: null, exact: Boolean(timing?.exact), duration: timing?.duration || 0, renderedKey: renderKey, lastWordIdx: -1};
 
   const frag = document.createDocumentFragment();
   let activeClipEl = null;
@@ -1104,25 +1133,30 @@ function updateKaraokeProgress() {
   const current = Number(player?.currentTime) || 0;
   const ratio = duration > 0 && Number.isFinite(duration) ? Math.min(1, Math.max(0, current / duration)) : 0;
 
-  let currentWordIdx = 0;
+  let currentWordIdx = -1;
   const wordTimes = karaokeState.wordTimes;
   if (wordTimes && wordTimes.length === karaokeState.words.length) {
-    // Subtle +35 ms perceptual offset compensates browser audio-output buffer latency
-    const tNow = current + 0.035;
-    let lo = 0;
-    let hi = wordTimes.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (wordTimes[mid].start <= tNow) {
-        currentWordIdx = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
+    // Compensate browser audio-output buffer latency (~45 ms) so highlight lands right on the heard word instead of racing ahead
+    const latencyComp = karaokeState.exact ? 0.045 : 0.06;
+    const tNow = Math.max(0, current - latencyComp);
+    if (tNow >= (wordTimes[0]?.start ?? 0)) {
+      currentWordIdx = 0;
+      let lo = 0;
+      let hi = wordTimes.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (wordTimes[mid].start <= tNow) {
+          currentWordIdx = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
       }
     }
   } else {
     // Fallback when waveform analysis is unavailable: trim typical 4% leading / 6% trailing TTS padding
     const adjRatio = Math.min(1, Math.max(0, (ratio - 0.04) / 0.90));
+    currentWordIdx = 0;
     for (let i = 0; i < karaokeState.marks.length; i++) {
       if (karaokeState.marks[i] <= adjRatio) currentWordIdx = i;
       else break;
@@ -1132,10 +1166,10 @@ function updateKaraokeProgress() {
   if (currentWordIdx !== karaokeState.lastWordIdx) {
     karaokeState.lastWordIdx = currentWordIdx;
     karaokeState.words.forEach((el, idx) => {
-      el.classList.toggle("is-word-spoken", idx <= currentWordIdx);
+      el.classList.toggle("is-word-spoken", currentWordIdx >= 0 && idx <= currentWordIdx);
       el.classList.toggle("is-word-current", idx === currentWordIdx);
     });
-    const activeWord = karaokeState.words[currentWordIdx];
+    const activeWord = currentWordIdx >= 0 ? karaokeState.words[currentWordIdx] : null;
     const container = byId("readerTeachingCaption");
     if (activeWord && container) {
       const wordTop = activeWord.offsetTop;
@@ -3668,16 +3702,17 @@ function spokenText(text) {
     .replace(/\s{2,}/g, " ")
     .trim();
 }
-function speechClips(text, language) {
+function speechClips(text, language, maxChunkChars = 160) {
   const clips = [];
   let current = "";
   const sentences = new Intl.Segmenter(language, {granularity: "sentence"}).segment(text);
+  const minFlush = maxChunkChars > 220 ? Math.round(maxChunkChars * 0.55) : 28;
   for (const {segment} of sentences) {
     const sentence = segment.trim();
     if (!sentence) continue;
-    // One sentence per clip (merging only tiny <28-char fragments) so every sentence re-syncs cleanly to 0.00s
-    // while the next sentence pre-fetches in parallel without audible gaps.
-    if (current && (current.length >= 28 || current.length + sentence.length + 1 > 160)) {
+    // Short sentence-group clips re-anchor timing cleanly to 0.00s and start speaking in ~1-2 s
+    // while the next clip pre-fetches in parallel without audible gaps.
+    if (current && (current.length >= minFlush || current.length + sentence.length + 1 > maxChunkChars)) {
       clips.push(current);
       current = "";
     }
@@ -3699,15 +3734,17 @@ async function play(entry, onClip = null) {
   const controller = new AbortController();
   state.speech = controller;
   const {engine, sendRemote, remoteVoice} = readingOptions();
-  const clips = (entry.continuous || engine !== "local") && text.length <= 3500 ? [text] : speechClips(text, entry.language);
+  const clips = engine === "local"
+    ? speechClips(text, entry.language, 160)
+    : speechClips(text, entry.language, 480);
   const allClips = [...clips];
   let clipIndex = 0;
   const voice = remoteVoice !== undefined ? remoteVoice : selectedVoice(entry.language);
   const rate = entry.rate ?? (entry.continuous ? 1 : 0.9);
   const fetchClip = text => fetchSpeechBlob({text, language: entry.language, voice, rate, engine,
     sendRemote, signal: controller.signal}).then(
-      ({blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason}) =>
-        ({blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason, text}),
+      ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason}) =>
+        ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, text}),
       error => ({error})
     );
   const startedAudioBar = !processingBar.isActive();
@@ -3716,7 +3753,7 @@ async function play(entry, onClip = null) {
   let pending = fetchClip(clips.shift());
   try {
     while (!controller.signal.aborted && pending) {
-      const {blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason, error, text: clipText} = await pending;
+      const {blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, error, text: clipText} = await pending;
       if (error) {
         if (startedAudioBar) processingBar.stop();
         throw error;
@@ -3738,7 +3775,7 @@ async function play(entry, onClip = null) {
       }
       pending = clips.length ? fetchClip(clips.shift()) : null;
       const timing = wordTimes?.length
-        ? {wordTimes, duration: wordTimes[wordTimes.length - 1]?.end || 0}
+        ? {wordTimes, exact: Boolean(wordTimesExact), duration: wordTimes[wordTimes.length - 1]?.end || 0}
         : await analyzeSpeechTiming(blob, clipText);
       if (controller.signal.aborted) break;
       if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -4222,8 +4259,8 @@ function createVoiceStreamPlayer(language, mount, audioStatus, onClip) {
     const promise = fetchSpeechBlob({
       text, language, voice, rate: 0.9, engine, sendRemote, signal: controller.signal
     }).then(
-      ({blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason}) =>
-        ({blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason, text}),
+      ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason}) =>
+        ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, text}),
       error => ({error})
     );
     queue.push(promise);
@@ -4246,7 +4283,7 @@ function createVoiceStreamPlayer(language, mount, audioStatus, onClip) {
           });
           continue;
         }
-        const {blob, wordTimes, speechEngine, speechVoice, fallback, fallbackReason, error, text: clipText} = await queue.shift();
+        const {blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, error, text: clipText} = await queue.shift();
         if (error) throw error;
         if (controller.signal.aborted) break;
         const currentIndex = clipIndex++;
@@ -4261,7 +4298,7 @@ function createVoiceStreamPlayer(language, mount, audioStatus, onClip) {
           });
         }
         const timing = wordTimes?.length
-          ? {wordTimes, duration: wordTimes[wordTimes.length - 1]?.end || 0}
+          ? {wordTimes, exact: Boolean(wordTimesExact), duration: wordTimes[wordTimes.length - 1]?.end || 0}
           : await analyzeSpeechTiming(blob, clipText);
         if (controller.signal.aborted) break;
         if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -6969,6 +7006,34 @@ byId("settingsDialog")?.addEventListener("click", event => {
       fileInput.files = transfer.files;
     });
   }
+
+  const repairBtn = byId("repairGeminiBtn");
+  const repairStatus = byId("repairGeminiStatus");
+  repairBtn?.addEventListener("click", async () => {
+    const lang = byId("language")?.value === "en" ? "en" : "fr";
+    repairBtn.disabled = true;
+    if (repairStatus) {
+      repairStatus.textContent = t(
+        "⏳ Réinitialisation et diagnostic des serveurs Gemini (Chat + Voix)…",
+        "⏳ Resetting and diagnosing Gemini servers (Chat + Voice)…"
+      );
+    }
+    try {
+      const res = await api(`/settings/gemini/repair?language=${lang}`, {method: "POST"});
+      if (repairStatus) repairStatus.textContent = res.summary || t("Gemini vérifié.", "Gemini checked.");
+      const engSel = byId("readingEngine");
+      if (res.recommended_voice_engine && engSel && engSel.value === "gemini" && res.recommended_voice_engine !== "gemini") {
+        engSel.value = res.recommended_voice_engine;
+        localStorage.setItem("studyReadingEngine", res.recommended_voice_engine);
+        engSel.dispatchEvent(new Event("change"));
+      }
+      notice(res.summary || t("Réparation Gemini terminée.", "Gemini repair finished."));
+    } catch (err) {
+      if (repairStatus) repairStatus.textContent = err?.message || t("Impossible de réparer Gemini.", "Could not repair Gemini.");
+    } finally {
+      repairBtn.disabled = false;
+    }
+  });
 })();
 
 byId("language").value = localStorage.getItem("studyLanguage") === "en" ? "en" : "fr";

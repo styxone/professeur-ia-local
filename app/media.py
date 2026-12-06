@@ -456,12 +456,15 @@ def _fallback_word_weight(token):
     clean = re.sub(r"^[^\w]+|[^\w]+$", "", token, flags=re.UNICODE)
     if not clean:
         return 0.6
+    parts = [p for p in re.split(r"[-/’']", clean) if p]
+    if len(parts) > 1 and not re.fullmatch(r"\d+(?:[.,/-]\d+)*", clean):
+        return sum(_fallback_word_weight(p) for p in parts)
     if re.fullmatch(r"\d+(?:[.,/-]\d+)*", clean):
         return max(1.2, len(re.sub(r"\D", "", clean)) * 1.15)
     if re.fullmatch(r"[A-Z]{2,6}\d*", clean):
         letters = len(re.findall(r"[A-Z]", clean))
         digits = len(re.findall(r"\d", clean))
-        return max(1.8, letters * 1.12 + digits * 1.1)
+        return max(1.8, letters * 1.15 + digits * 1.1)
     low = clean.lower()
     vowels = re.findall(r"[aeiouyàâäéèêëîïôöùûüœæ]+", low)
     syl = float(len(vowels) or 1)
@@ -475,7 +478,7 @@ def compute_word_timings(wav_bytes, text, language="fr", voice=""):
     if not wav_bytes or not text:
         return []
     words = re.findall(r"\S+", str(text))
-    if not words or len(words) > 260:
+    if not words or len(words) > 650:
         return []
     try:
         import array

@@ -5492,3 +5492,29 @@ header.top {
   border-radius: .55rem;
   cursor: pointer;
 }
+
+/* Gemini 1-click Repair box in Settings */
+.gemini-repair-box {
+  margin-top: .45rem;
+  padding: .48rem .58rem;
+  border-radius: .65rem;
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  background: rgba(14, 165, 233, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+}
+.gemini-repair-box .hint {
+  margin: 0;
+  font-size: .72rem;
+  line-height: 1.38;
+}
+.repair-gemini-btn {
+  align-self: flex-start;
+  border-color: rgba(45, 212, 191, 0.55) !important;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.2), rgba(45, 212, 191, 0.2)) !important;
+}
+.repair-gemini-btn:hover {
+  border-color: rgba(45, 212, 191, 0.9) !important;
+  box-shadow: 0 0 12px rgba(45, 212, 191, 0.28);
+}

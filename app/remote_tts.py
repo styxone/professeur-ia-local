@@ -3,6 +3,8 @@ import asyncio
 import io
 import json
 import os
+import re
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -80,7 +82,150 @@ def _mp3_bytes_to_wav(mp3_bytes: bytes) -> bytes:
     return wav_buf.getvalue()
 
 
-def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: str = "fr") -> tuple[bytes, str]:
+def _norm_sync_token(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", str(text or ""))
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", "", stripped.lower())
+
+
+def _subword_weight(tok: str) -> float:
+    clean = re.sub(r"^[^\w]+|[^\w]+$", "", str(tok or ""), flags=re.UNICODE)
+    if not clean:
+        return 0.6
+    parts = [p for p in re.split(r"[-/']", clean) if p]
+    if len(parts) > 1:
+        return sum(_subword_weight(p) for p in parts)
+    if re.fullmatch(r"\d+([.,]\d+)*", clean):
+        return max(1.2, len(re.sub(r"\D", "", clean)) * 1.15)
+    if re.fullmatch(r"[A-Z]{2,6}\d*", clean):
+        letters = len(re.findall(r"[A-Z]", clean))
+        nums = len(re.findall(r"\d", clean))
+        return max(1.8, letters * 1.15 + nums * 1.1)
+    vowels = re.findall(r"[aeiouyàâäéèêëîïôöùûüœæ]+", clean.lower())
+    return max(0.85, (len(vowels) or 1) + 0.35)
+
+
+def align_edge_word_boundaries(text: str, boundaries: list[dict], wav_duration: float = 0.0) -> list[list[float]]:
+    """Map exact Edge Neural TTS WordBoundary events 1-to-1 onto whitespace display tokens."""
+    display_words = re.findall(r"\S+", str(text or ""))
+    if not display_words or not boundaries or len(display_words) > 650:
+        return []
+
+    # 1. Expand any multi-word WordBoundary (e.g. "3 étapes") proportionally into single-word atoms
+    atoms: list[tuple[float, float, str]] = []
+    for ev in boundaries:
+        raw_t = str(ev.get("text") or "").strip()
+        if not raw_t:
+            continue
+        start_s = max(0.0, float(ev.get("offset") or 0) / 1e7)
+        dur_s = max(0.02, float(ev.get("duration") or 0) / 1e7)
+        end_s = start_s + dur_s
+        subwords = re.findall(r"\S+", raw_t)
+        if len(subwords) <= 1:
+            norm = _norm_sync_token(raw_t)
+            if norm:
+                atoms.append((start_s, end_s, norm))
+        else:
+            weights = [_subword_weight(sw) for sw in subwords]
+            total_w = sum(weights) or 1.0
+            acc = 0.0
+            for sw, wt in zip(subwords, weights):
+                s0 = start_s + (acc / total_w) * dur_s
+                acc += wt
+                s1 = start_s + (acc / total_w) * dur_s
+                norm = _norm_sync_token(sw)
+                if norm:
+                    atoms.append((s0, max(s0 + 0.02, s1), norm))
+
+    if not atoms:
+        return []
+
+    # 2. Sequential alignment of display_words -> atoms (handles apostrophes, hyphens & standalone punctuation)
+    n_disp = len(display_words)
+    n_atoms = len(atoms)
+    matched: list[tuple[float, float] | None] = [None] * n_disp
+    j = 0
+
+    for i, word in enumerate(display_words):
+        wnorm = _norm_sync_token(word)
+        if not wnorm:
+            continue
+        if j >= n_atoms:
+            break
+
+        # Direct or concatenated multi-atom match (e.g., "l'administrateur" -> ["l", "administrateur"] or "MD-102" -> ["md", "102"])
+        found = None
+        for look in range(j, min(n_atoms, j + 4)):
+            a_start, a_end, a_norm = atoms[look]
+            if a_norm == wnorm:
+                found = (a_start, a_end, look + 1)
+                break
+            if wnorm.startswith(a_norm) and len(a_norm) < len(wnorm):
+                combo = a_norm
+                end_k = look
+                while end_k + 1 < min(n_atoms, look + 5) and len(combo) < len(wnorm):
+                    next_norm = atoms[end_k + 1][2]
+                    if wnorm.startswith(combo + next_norm):
+                        combo += next_norm
+                        end_k += 1
+                    else:
+                        break
+                if combo == wnorm:
+                    found = (a_start, atoms[end_k][1], end_k + 1)
+                    break
+            # Edge occasionally merges a short punctuation/elision into one atom containing wnorm
+            if a_norm.startswith(wnorm) or wnorm in a_norm:
+                found = (a_start, a_end, look + 1)
+                break
+
+        if found is not None:
+            matched[i] = (found[0], found[1])
+            j = found[2]
+        elif j < n_atoms:
+            # Fallback: consume current atom if close in position (handles digits spoken as words like "102" -> "cent deux")
+            a_start, a_end, _ = atoms[j]
+            matched[i] = (a_start, a_end)
+            j += 1
+
+    # Require reasonable alignment coverage; otherwise fall back to PCM curve
+    matched_count = sum(1 for m in matched if m is not None)
+    alnum_count = sum(1 for w in display_words if _norm_sync_token(w))
+    if alnum_count > 0 and matched_count < max(1, int(alnum_count * 0.55)):
+        return []
+
+    # 3. Fill standalone punctuation and any unmatched tokens monotonically between matched anchors
+    max_dur = max(wav_duration or 0.0, atoms[-1][1])
+    result: list[list[float]] = []
+    for i in range(n_disp):
+        if matched[i] is not None:
+            s, e = matched[i]
+        else:
+            prev_end = result[-1][1] if result else atoms[0][0]
+            # Look ahead to next matched anchor
+            next_idx = next((k for k in range(i + 1, n_disp) if matched[k] is not None), None)
+            if not _norm_sync_token(display_words[i]):
+                # Standalone punctuation (:, !, ?, —): attach briefly right after previous word
+                s = prev_end
+                e = min(max_dur, s + 0.03)
+            elif next_idx is not None:
+                gap_span = max(0.03, matched[next_idx][0] - prev_end)
+                missing_span = max(1, next_idx - i)
+                step_d = gap_span / missing_span
+                s = prev_end
+                e = s + max(0.02, step_d)
+            else:
+                s = prev_end
+                e = min(max_dur, max(s + 0.03, max_dur))
+        s = round(max(0.0, min(max_dur, s)), 3)
+        e = round(max(s + 0.02, min(max_dur + 0.05, e)), 3)
+        if result and s < result[-1][0]:
+            s = result[-1][0]
+            e = max(s + 0.02, e)
+        result.append([s, e])
+    return result
+
+
+def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: str = "fr") -> tuple[bytes, str, list[list[float]]]:
     try:
         import edge_tts
     except ImportError:
@@ -89,17 +234,22 @@ def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: 
     chosen = voice_id if voice_id in _EDGE_LABELS else default_voice
     pct = max(-30, min(40, int(round((float(rate or 1.0) - 1.0) * 100))))
     rate_str = f"{pct:+d}%"
+    clipped_text = text[:3800]
 
-    async def _fetch() -> bytes:
-        comm = edge_tts.Communicate(text[:3800], chosen, rate=rate_str)
+    async def _fetch() -> tuple[bytes, list[dict]]:
+        comm = edge_tts.Communicate(clipped_text, chosen, rate=rate_str, boundary="WordBoundary")
         buf = bytearray()
+        boundaries: list[dict] = []
         async for chunk in comm.stream():
-            if chunk.get("type") == "audio" and chunk.get("data"):
+            ctype = chunk.get("type")
+            if ctype == "audio" and chunk.get("data"):
                 buf.extend(chunk["data"])
-        return bytes(buf)
+            elif ctype == "WordBoundary":
+                boundaries.append(chunk)
+        return bytes(buf), boundaries
 
     try:
-        mp3_data = asyncio.run(_fetch())
+        mp3_data, boundaries = asyncio.run(_fetch())
     except Exception as exc:
         diagnostics.log_event("SPEECH", "Edge Neural TTS error", level="WARNING", voice=chosen, error=type(exc).__name__)
         raise HTTPException(502, "Impossible de joindre Microsoft Edge Neural TTS.") from None
@@ -110,9 +260,15 @@ def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: 
     except Exception as exc:
         diagnostics.log_event("SPEECH", "Edge MP3->WAV decode error", level="WARNING", error=str(exc))
         raise HTTPException(502, "Décodage audio Edge Neural TTS impossible.") from None
+    wav_duration = max(0.0, (len(wav_data) - 44) / (24000.0 * 2.0))
+    word_timings = align_edge_word_boundaries(clipped_text, boundaries, wav_duration)
     label = edge_voice_label(chosen)
-    diagnostics.log_event("SPEECH", "Edge Neural TTS succeeded", voice=chosen, label=label, bytes=len(wav_data))
-    return wav_data, label
+    diagnostics.log_event(
+        "SPEECH", "Edge Neural TTS succeeded",
+        voice=chosen, label=label, bytes=len(wav_data),
+        word_boundaries=len(boundaries), aligned_words=len(word_timings),
+    )
+    return wav_data, label, word_timings
 
 
 def openai_voice_label(voice_id: str) -> str:

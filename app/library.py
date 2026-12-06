@@ -638,11 +638,55 @@ def configure_elevenlabs(q: GeminiCredential):
     return {"configured": True}
 
 
+@router.post("/settings/gemini/repair")
+def repair_gemini(language: str = Query(default="fr", pattern="^(fr|en)$")):
+    """Reset Gemini chat/TTS cooldowns, select the healthiest Gemini model, and report voice readiness."""
+    key = credentials.gemini_key()
+    if not key:
+        raise HTTPException(422, "Aucune clé API Gemini enregistrée. Saisissez votre clé puis cliquez sur Appliquer.")
+    chat_res = model.probe_and_repair_gemini_chat(key)
+    tts_res = gemini_live.probe_and_repair_tts(key, language)
+    edge_ok = remote_tts.edge_available()
+    recommended_voice_engine = "gemini" if tts_res["ok"] else ("edge" if edge_ok else "local")
+    if chat_res["ok"] and tts_res["ok"]:
+        summary = (
+            f"Gemini réparé : Chat ({chat_res['model']}) et Voix ({tts_res['voice']}) sont opérationnels."
+            if language == "fr" else
+            f"Gemini repaired: Chat ({chat_res['model']}) and Voice ({tts_res['voice']}) are working."
+        )
+    elif chat_res["ok"]:
+        summary = (
+            f"Chat Gemini réparé ({chat_res['model']}). La voix Gemini est temporairement saturée chez Google (503/429) : bascule automatique sur Edge Neural (gratuit, synchro exacte)."
+            if language == "fr" else
+            f"Gemini Chat repaired ({chat_res['model']}). Gemini Voice is currently overloaded at Google (503/429): switched to free Edge Neural (exact sync)."
+        )
+    else:
+        summary = (
+            f"Serveurs Google Gemini temporairement saturés ({chat_res['reason']}). Caches réinitialisés — utilisez Groq/Ollama et la voix Edge Neural en attendant."
+            if language == "fr" else
+            f"Google Gemini servers temporarily unavailable ({chat_res['reason']}). Caches reset — use Groq/Ollama and Edge Neural voice meanwhile."
+        )
+    diagnostics.log_event(
+        "GEMINI_REPAIR", "Repair completed",
+        chat_ok=chat_res["ok"], chat_model=chat_res["model"],
+        tts_ok=tts_res["ok"], tts_voice=tts_res["voice"],
+        recommended_voice_engine=recommended_voice_engine,
+    )
+    return {
+        "repaired": bool(chat_res["ok"] or tts_res["ok"]),
+        "chat": chat_res,
+        "tts": tts_res,
+        "recommended_voice_engine": recommended_voice_engine,
+        "summary": summary,
+    }
+
+
 @router.post("/speech")
 def speech(q: Speech):
+    exact_timings = None
     if q.engine == "edge":
         try:
-            audio, active_voice = remote_tts.edge_read_aloud(q.text, q.voice, q.rate, q.language)
+            audio, active_voice, exact_timings = remote_tts.edge_read_aloud(q.text, q.voice, q.rate, q.language)
         except HTTPException as exc:
             diagnostics.log_event("SPEECH", "Edge Neural TTS failed", level="WARNING", status=exc.status_code, detail=exc.detail)
             raise
@@ -684,9 +728,11 @@ def speech(q: Speech):
         "X-Speech-Engine": active_engine,
         "X-Speech-Voice": active_voice.encode("ascii", "ignore").decode("ascii") or active_engine,
     }
-    timings = media.compute_word_timings(audio, q.text, q.language, q.voice)
+    timings = exact_timings if exact_timings else media.compute_word_timings(audio, q.text, q.language, q.voice)
     if timings:
         headers["X-Word-Timings"] = json.dumps(timings, separators=(",", ":"))
+        if exact_timings:
+            headers["X-Word-Timings-Exact"] = "1"
     return Response(audio, media_type="audio/wav", headers=headers)
 
 

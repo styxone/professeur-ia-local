@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from contextvars import ContextVar
@@ -10,7 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 
-from . import credentials
+from . import credentials, diagnostics
 
 model_choice = ContextVar("model_choice", default="")
 remote_consent = ContextVar("remote_consent", default=False)
@@ -74,31 +75,118 @@ def call(url, payload=None, token=None, timeout=120, *, google_key=None):
         raise HTTPException(503, "Service IA indisponible. Vérifiez le serveur et le modèle configuré.") from exc
 
 
+_GEMINI_CHAT_FALLBACKS = (
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+)
+_GEMINI_CHAT_COOLDOWN: dict[str, float] = {}
+_GEMINI_PREFERRED_MODEL = ""
+
+
+def reset_gemini_health():
+    global _GEMINI_PREFERRED_MODEL
+    _GEMINI_CHAT_COOLDOWN.clear()
+    _GEMINI_PREFERRED_MODEL = ""
+
+
+def active_gemini_chat_model() -> str:
+    return _GEMINI_PREFERRED_MODEL or os.getenv("PROFESSEUR_GEMINI_MODEL") or CHAT_PROVIDERS["gemini"][3]
+
+
+def probe_and_repair_gemini_chat(key: str) -> dict:
+    """Clear cooldowns, test Gemini chat models in order, and lock the healthiest model."""
+    global _GEMINI_PREFERRED_MODEL
+    if not key:
+        return {"ok": False, "model": "", "reason": "Aucune clé API Gemini enregistrée."}
+    reset_gemini_health()
+    url = CHAT_PROVIDERS["gemini"][0]
+    primary = os.getenv("PROFESSEUR_GEMINI_MODEL") or CHAT_PROVIDERS["gemini"][3]
+    ordered = list(dict.fromkeys([primary, *_GEMINI_CHAT_FALLBACKS]))
+    last_reason = "Service Gemini indisponible."
+    for candidate in ordered:
+        payload = {
+            "model": candidate,
+            "messages": [{"role": "user", "content": "OK"}],
+            "temperature": 0.0,
+            "max_tokens": 8,
+        }
+        try:
+            result = call(url, payload, key, timeout=14)
+            content = result["choices"][0]["message"]["content"]
+            if isinstance(content, str) and content.strip():
+                _GEMINI_PREFERRED_MODEL = candidate
+                diagnostics.log_event("GEMINI_REPAIR", "Gemini chat repaired", model=candidate)
+                return {"ok": True, "model": candidate, "reason": ""}
+        except HTTPException as exc:
+            last_reason = exc.detail
+            if exc.status_code in (429, 503):
+                _GEMINI_CHAT_COOLDOWN[candidate] = time.monotonic() + (180 if exc.status_code == 429 else 90)
+            diagnostics.log_event("GEMINI_REPAIR", "Gemini chat probe failed", level="WARNING", model=candidate, status=exc.status_code)
+            continue
+        except (KeyError, IndexError, TypeError):
+            last_reason = "Réponse vide de Gemini."
+            continue
+    return {"ok": False, "model": "", "reason": last_reason}
+
+
 def online_chat(provider, prompt, schema):
+    global _GEMINI_PREFERRED_MODEL
     url, key_name, model_setting, default_model = CHAT_PROVIDERS[provider]
     key = (credentials.gemini_key() if provider == "gemini"
            else credentials.groq_key() if provider == "groq"
            else os.getenv(key_name, "").strip())
     if not key:
         raise HTTPException(503, "Clé API du fournisseur non configurée sur le serveur.")
-    payload = {
-        "model": os.getenv(model_setting) or default_model,
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.15, "max_tokens": 1400 if schema else 900,
-    }
+
+    user_content = prompt
     if schema:
-        payload["messages"][0]["content"] += (
+        user_content += (
             "\nRetourne uniquement un objet JSON respectant ce schéma : "
             + json.dumps(schema, ensure_ascii=False)
         )
-        payload["response_format"] = {"type": "json_object"}
-    result = call(url, payload, key, timeout=45)
-    try:
-        answer = result["choices"][0]["message"]["content"]
-        if isinstance(answer, str) and answer.strip():
-            return answer.strip()
-    except (KeyError, IndexError, TypeError):
-        pass
+
+    if provider == "gemini":
+        primary = _GEMINI_PREFERRED_MODEL or os.getenv(model_setting) or default_model
+        all_candidates = list(dict.fromkeys([primary, *_GEMINI_CHAT_FALLBACKS]))
+        now = time.monotonic()
+        candidates = [m for m in all_candidates if _GEMINI_CHAT_COOLDOWN.get(m, 0) <= now] or all_candidates
+    else:
+        candidates = [os.getenv(model_setting) or default_model]
+
+    last_exc = None
+    for chosen_model in candidates:
+        payload = {
+            "model": chosen_model,
+            "messages": [{"role": "user", "content": user_content}],
+            "temperature": 0.15, "max_tokens": 1400 if schema else 900,
+        }
+        if schema:
+            payload["response_format"] = {"type": "json_object"}
+        try:
+            result = call(url, payload, key, timeout=40)
+            answer = result["choices"][0]["message"]["content"]
+            if isinstance(answer, str) and answer.strip():
+                if provider == "gemini":
+                    _GEMINI_PREFERRED_MODEL = chosen_model
+                return answer.strip()
+            last_exc = HTTPException(502, "Réponse vide ou invalide du fournisseur.")
+        except HTTPException as exc:
+            last_exc = exc
+            if provider == "gemini" and exc.status_code in (429, 502, 503):
+                _GEMINI_CHAT_COOLDOWN[chosen_model] = time.monotonic() + (180 if exc.status_code == 429 else 90)
+                diagnostics.log_event("GEMINI_FALLBACK", "Gemini chat model unavailable, trying next", level="WARNING", model=chosen_model, status=exc.status_code)
+                continue
+            raise
+        except (KeyError, IndexError, TypeError):
+            last_exc = HTTPException(502, "Réponse vide ou invalide du fournisseur.")
+            if provider == "gemini":
+                continue
+            break
+
+    if last_exc is not None:
+        raise last_exc
     raise HTTPException(502, "Réponse vide ou invalide du fournisseur.")
 
 
