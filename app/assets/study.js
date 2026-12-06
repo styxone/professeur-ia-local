@@ -1124,10 +1124,142 @@ function ensureReaderSelectionPop() {
   exBtn.className = "para-ask-btn";
   exBtn.addEventListener("mousedown", event => { event.preventDefault(); event.stopPropagation(); });
 
-  pop.append(askBtn, exBtn);
+  const noteBtn = button(t("⭐ Noter", "⭐ Save note"), event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const excerpt = pop.dataset.excerpt || "";
+    hideReaderSelectionPop();
+    if (excerpt) void savePassageToNotes(excerpt);
+  });
+  noteBtn.className = "para-ask-btn note-star";
+  noteBtn.title = t("Surligner et sauvegarder ce passage dans vos Notes", "Highlight and save this passage to your Notes");
+  noteBtn.addEventListener("mousedown", event => { event.preventDefault(); event.stopPropagation(); });
+
+  pop.append(askBtn, exBtn, noteBtn);
   document.body.append(pop);
   readerSelectionPopEl = pop;
   return pop;
+}
+
+function normalizeHighlightKey(text) {
+  return String(text || "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 120);
+}
+
+function highlightsStorageKey(docId = state.doc) {
+  return "studyHighlights:" + (docId || "default");
+}
+
+function loadSavedHighlights(docId = state.doc) {
+  try {
+    const raw = localStorage.getItem(highlightsStorageKey(docId));
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveHighlightRecord(docId, page, excerpt) {
+  const key = normalizeHighlightKey(excerpt);
+  if (!key || !docId) return false;
+  const all = loadSavedHighlights(docId);
+  const pKey = String(Number(page) || 1);
+  const list = Array.isArray(all[pKey]) ? all[pKey] : [];
+  if (!list.includes(key)) {
+    list.push(key);
+    all[pKey] = list.slice(-60);
+    try { localStorage.setItem(highlightsStorageKey(docId), JSON.stringify(all)); } catch {}
+  }
+  return true;
+}
+
+function isParagraphHighlighted(docId, page, text) {
+  const key = normalizeHighlightKey(text);
+  if (!key || !docId) return false;
+  const all = loadSavedHighlights(docId);
+  const list = all[String(Number(page) || 1)];
+  return Array.isArray(list) && list.includes(key);
+}
+
+async function savePassageToNotes(excerpt, sectionEl = null) {
+  const clean = String(excerpt || "").replace(/\s+/g, " ").trim().slice(0, 1400);
+  if (!clean || !state.doc) return false;
+  const page = selectedPage();
+  saveHighlightRecord(state.doc, page, clean);
+  if (sectionEl) {
+    sectionEl.classList.add("is-saved-highlight");
+  } else {
+    const box = byId("pdfText");
+    if (box) {
+      const needle = normalizeHighlightKey(clean).slice(0, 48);
+      for (const sec of box.querySelectorAll(".reader-section")) {
+        if (normalizeHighlightKey(sec.dataset.rawText || "").includes(needle)) {
+          sec.classList.add("is-saved-highlight");
+          break;
+        }
+      }
+    }
+  }
+  const noteTitle = t("⭐ Passages importants", "⭐ Key Highlights");
+  const existing = (state.data?.notes || []).find(n =>
+    String(n.title || "").trim().toLowerCase() === noteTitle.toLowerCase()
+    || String(n.title || "").includes("Passages importants")
+    || String(n.title || "").includes("Key Highlights")
+  );
+  const entryLine = `> **[Page ${page}]** ${clean}`;
+  let nextContent = existing?.content ? String(existing.content).trim() : "";
+  if (!nextContent.includes(clean.slice(0, 80))) {
+    nextContent = nextContent ? `${nextContent}\n\n${entryLine}` : entryLine;
+  }
+  try {
+    const saved = await api("/study/notes", {
+      data: {document_id: requireDoc(), id: existing?.id || null, title: existing?.title || noteTitle, content: nextContent},
+    });
+    state.noteId = saved.id;
+    await loadDashboard();
+    notice(t(`⭐ Passage surligné et sauvegardé dans vos Notes (p. ${page}) !`, `⭐ Passage highlighted and saved to Notes (p. ${page})!`));
+    return true;
+  } catch (error) {
+    notice(t(`⭐ Passage surligné sur la page ${page} (erreur sauvegarde note : `, `⭐ Highlighted on page ${page} (note save error: `) + (error?.message || "") + ")");
+    return false;
+  }
+}
+
+function escapePrintHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function openPrintableStudySheet(title, sectionsHtml) {
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${escapePrintHtml(title)}</title>
+<style>
+body{font-family:"Segoe UI",system-ui,sans-serif;color:#111827;max-width:820px;margin:2rem auto;padding:0 1.25rem;line-height:1.55;}
+h1{font-size:1.5rem;border-bottom:2px solid #0ea5e9;padding-bottom:.45rem;margin-bottom:1rem;}
+h2{font-size:1.1rem;color:#0f172a;margin-top:1.35rem;border-left:4px solid #0ea5e9;padding-left:.55rem;}
+.score-box{padding:.85rem 1rem;border-radius:10px;background:#f0f9ff;border:1.5px solid #0284c7;font-weight:700;margin:.8rem 0;}
+.score-box.pass{background:#ecfdf5;border-color:#059669;color:#065f46;}
+.score-box.fail{background:#fffbeb;border-color:#d97706;color:#92400e;}
+.card{border:1px solid #cbd5e1;border-radius:8px;padding:.75rem .95rem;margin:.65rem 0;page-break-inside:avoid;}
+.meta{color:#475569;font-size:.86rem;margin-bottom:.75rem;}
+blockquote{margin:.5rem 0;padding:.45rem .8rem;border-left:3px solid #f59e0b;background:#fffbeb;}
+pre{white-space:pre-wrap;font-family:inherit;margin:0;}
+@media print{body{margin:0.5cm;}}
+</style></head><body><h1>${escapePrintHtml(title)}</h1>${sectionsHtml}</body></html>`;
+  const w = window.open("", "_blank", "width=900,height=720");
+  if (!w) {
+    // Fallback: download clean HTML report if popup blocked
+    download(new Blob([html], {type: "text/html;charset=utf-8"}), (title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "bilan") + ".html");
+    notice(t("📄 Bilan téléchargé (ouvrez-le pour imprimer en PDF).", "📄 Report downloaded (open it to print as PDF)."));
+    return;
+  }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  setTimeout(() => { try { w.print(); } catch {} }, 250);
 }
 
 function hideReaderSelectionPop() {
@@ -1276,8 +1408,10 @@ function renderReaderText(rawText) {
     box.replaceChildren();
     return;
   }
+  const currentPageNum = selectedPage();
   box.replaceChildren(...blocks.map((line, index) => {
-    const div = node("div", undefined, "reader-section" + (index === 0 ? " reader-section-heading" : ""));
+    const isSavedHl = isParagraphHighlighted(state.doc, currentPageNum, line);
+    const div = node("div", undefined, "reader-section" + (index === 0 ? " reader-section-heading" : "") + (isSavedHl ? " is-saved-highlight" : ""));
     div.dataset.sectionIdx = String(index);
     div.dataset.rawText = line;
     const sentences = index === 0 ? [line] : splitSentences(line);
@@ -1302,7 +1436,14 @@ function renderReaderText(rawText) {
       });
       exBtn.className = "para-ask-btn";
       exBtn.title = t("Demander un exemple concret pour ce paragraphe", "Ask for a concrete example for this paragraph");
-      askBar.append(askBtn, exBtn);
+      const starBtn = button(t("⭐ Noter", "⭐ Note"), event => {
+        event.preventDefault();
+        event.stopPropagation();
+        void savePassageToNotes(line, div);
+      });
+      starBtn.className = "para-ask-btn note-star";
+      starBtn.title = t("Surligner ce paragraphe et l’enregistrer dans vos Notes", "Highlight this paragraph and save it to your Notes");
+      askBar.append(askBtn, exBtn, starBtn);
       div.append(askBar);
     }
     div.addEventListener("click", () => {
@@ -3942,6 +4083,9 @@ function buildQuizDebrief(quiz) {
   });
 
   const weakPages = [...weakPageMap.entries()].sort((a, b) => a[0] - b[0]);
+  const scaledScore = Math.round((correct / total) * 1000);
+  const passingScore = 700;
+  const passed = scaledScore >= passingScore;
   const tier = pct >= 80 ? "is-high" : pct >= 50 ? "is-mid" : "is-low";
 
   let verdict = "";
@@ -3993,7 +4137,9 @@ function buildQuizDebrief(quiz) {
   // Natural conversational script spoken by the AI Avatar (Nova / Atlas)
   const parts = [];
   if (isEn) {
-    parts.push(`${isExam ? "Your exam is complete" : "Your quiz is complete"}! You scored ${correct} out of ${total}, which is ${pct} percent.`);
+    parts.push(isExam
+      ? `Your certification exam is complete! You scored ${correct} out of ${total}, which is ${scaledScore} out of 1000 — ${passed ? "above the 700 passing threshold, congratulations!" : "below the 700 passing score, so let us strengthen the weak points."}`
+      : `Your quiz is complete! You scored ${correct} out of ${total}, which is ${pct} percent.`);
     if (weaknesses.length === 0) {
       parts.push("Congratulations! You answered every single question correctly. You have a strong grasp of this topic and are ready to move on to the next lesson.");
     } else {
@@ -4014,7 +4160,9 @@ function buildQuizDebrief(quiz) {
       parts.push(`Your main areas to strengthen are on ${pageList}. I recommend reviewing those pages carefully, then retaking the exam to confirm your mastery.`);
     }
   } else {
-    parts.push(`${isExam ? "Votre examen est terminé" : "Votre quiz est terminé"} ! Vous obtenez ${correct} sur ${total}, soit ${pct} pour cent.`);
+    parts.push(isExam
+      ? `Votre examen de certification est terminé ! Vous obtenez ${correct} sur ${total}, soit un score de ${scaledScore} sur 1000 — ${passed ? "au-dessus du seuil de réussite de 700, bravo !" : "en dessous du seuil de réussite de 700, reprenons ensemble vos points faibles."}`
+      : `Votre quiz est terminé ! Vous obtenez ${correct} sur ${total}, soit ${pct} pour cent.`);
     if (weaknesses.length === 0) {
       parts.push("Félicitations ! Vous avez répondu juste à toutes les questions. Ces notions sont parfaitement maîtrisées, vous pouvez avancer vers la suite du cours.");
     } else {
@@ -4037,7 +4185,7 @@ function buildQuizDebrief(quiz) {
   }
 
   return {
-    correct, total, pct, isExam, tier, verdict, strengths, weaknesses, weakPages, planSteps,
+    correct, total, pct, scaledScore, passingScore, passed, isExam, tier, verdict, strengths, weaknesses, weakPages, planSteps,
     spokenScript: parts.join(" "),
   };
 }
@@ -4112,9 +4260,22 @@ function renderQuizDebriefCard(quiz) {
       ? t("Maîtrise confirmée !", "Mastery Confirmed!")
       : t("Bilan personnalisé, erreurs et faiblesses", "Personalized Review, Mistakes & Weaknesses"))
   );
-  const scorePill = node("span", `${debrief.correct} / ${debrief.total} · ${debrief.pct} %`, "debrief-score-pill " + debrief.tier);
+  const scorePill = node("span",
+    debrief.isExam ? `${debrief.scaledScore} / 1000 · ${debrief.pct} %` : `${debrief.correct} / ${debrief.total} · ${debrief.pct} %`,
+    "debrief-score-pill " + debrief.tier);
   head.append(titleWrap, scorePill);
-  card.append(head, node("p", debrief.verdict, "debrief-verdict"));
+  card.append(head);
+  if (debrief.isExam) {
+    const certBanner = node("div", undefined, "cert-score-banner " + (debrief.passed ? "is-pass" : "is-fail"));
+    certBanner.append(
+      node("span", debrief.passed
+        ? t(`🏆 RÉUSSI · ${debrief.scaledScore} / 1000 (Seuil officiel : ${debrief.passingScore})`, `🏆 PASSED · ${debrief.scaledScore} / 1000 (Passing score: ${debrief.passingScore})`)
+        : t(`⚠️ NON ATTEINT · ${debrief.scaledScore} / 1000 (Seuil officiel : ${debrief.passingScore})`, `⚠️ NOT PASSED · ${debrief.scaledScore} / 1000 (Passing score: ${debrief.passingScore})`)),
+      node("span", t(`${debrief.correct}/${debrief.total} bonnes réponses`, `${debrief.correct}/${debrief.total} correct`))
+    );
+    card.append(certBanner);
+  }
+  card.append(node("p", debrief.verdict, "debrief-verdict"));
 
   // Strengths summary
   const strengthsBox = node("div", undefined, "debrief-section debrief-strengths");
@@ -4177,7 +4338,37 @@ function renderQuizDebriefCard(quiz) {
     );
     reviewBtn.classList.add("exam-launch-btn");
     actions.append(reviewBtn);
+
+    const sm2Btn = button(
+      t(`📅 Réviser mes faiblesses (SM-2)`, `📅 Review Weaknesses (SM-2)`),
+      () => {
+        showPanel("cards");
+        const mainEl = document.querySelector("main");
+        if (mainEl?.classList.contains("right-collapsed")) {
+          mainEl.classList.remove("right-collapsed");
+          byId("toggleRightPanel")?.setAttribute("aria-pressed", "false");
+        }
+        byId("cardView")?.scrollIntoView({behavior: "smooth", block: "start"});
+      }
+    );
+    actions.append(sm2Btn);
   }
+  const printReportBtn = button(t("🖨️ Bilan PDF", "🖨️ Print PDF Report"), () => {
+    const docName = byId("documents")?.selectedOptions?.[0]?.textContent || "Cours";
+    const scoreLine = debrief.isExam
+      ? `${debrief.scaledScore} / 1000 (${debrief.passed ? t("RÉUSSI", "PASSED") : t("NON ATTEINT", "NOT PASSED")} · ${t("Seuil", "Passing")} ${debrief.passingScore}) — ${debrief.correct}/${debrief.total} (${debrief.pct} %)`
+      : `${debrief.correct} / ${debrief.total} (${debrief.pct} %)`;
+    const mistakesHtml = debrief.weaknesses.length
+      ? `<h2>${escapePrintHtml(t("Erreurs et explications détaillées", "Mistakes & Detailed Explanations"))}</h2>` +
+        debrief.weaknesses.map(w => `<div class="card"><strong>Q${w.index}. ${escapePrintHtml(w.question)}</strong><p>❌ ${escapePrintHtml(w.chosen)} → ✅ ${escapePrintHtml(w.expected)}</p><p>${escapePrintHtml(w.explanation || "")}</p><p class="meta">Page ${w.page}</p></div>`).join("")
+      : `<div class="card">✅ ${escapePrintHtml(t("Aucune erreur détectée — maîtrise complète !", "Zero mistakes — full mastery!"))}</div>`;
+    const planHtml = `<h2>${escapePrintHtml(t("Plan de révision", "Revision Plan"))}</h2><ul>${debrief.planSteps.map(s => `<li>${escapePrintHtml(s)}</li>`).join("")}</ul>`;
+    openPrintableStudySheet(
+      `${debrief.isExam ? t("Bilan Examen Certification", "Certification Exam Report") : t("Bilan Quiz", "Quiz Report")} — ${docName}`,
+      `<p class="meta">${escapePrintHtml(new Date().toLocaleString())}</p><div class="score-box ${debrief.passed ? "pass" : "fail"}">${escapePrintHtml(scoreLine)}</div><p>${escapePrintHtml(debrief.verdict)}</p>${mistakesHtml}${planHtml}`
+    );
+  });
+  actions.append(printReportBtn);
   const retryQuizBtn = button(t("🔄 Refaire un quiz", "🔄 Retake Quiz"), event => {
     const btn = event.currentTarget;
     btn.disabled = true;
@@ -4577,6 +4768,153 @@ async function launchInteractiveKnowledgeCheck(pageNum, title = "", {announce = 
   }
 }
 
+const syncedMistakeQuizIds = new Set();
+
+async function syncQuizMistakesToSpacedRepetition(quiz) {
+  if (!quiz?.id || !quiz?.result || syncedMistakeQuizIds.has(quiz.id)) return 0;
+  syncedMistakeQuizIds.add(quiz.id);
+  const details = Array.isArray(quiz.result.details) ? quiz.result.details : [];
+  const answers = Array.isArray(quiz.result.answers) ? quiz.result.answers : [];
+  const existingQs = new Set((state.data?.cards || []).map(c => normalizeHighlightKey(c.question)));
+  const mistakes = details.filter((row, idx) => answers[idx] !== row.answer);
+  if (!mistakes.length || !state.doc) return 0;
+  let added = 0;
+  const deckLabel = t("⚠️ Faiblesses (SM-2)", "⚠️ Weaknesses (SM-2)");
+  for (const row of mistakes.slice(0, 8)) {
+    const qText = String(row.question || "").trim();
+    if (!qText || existingQs.has(normalizeHighlightKey(qText))) continue;
+    existingQs.add(normalizeHighlightKey(qText));
+    const expected = row.options?.[row.answer] ?? "";
+    const exp = row.explanation ? ` — ${row.explanation}` : "";
+    try {
+      await api("/study/cards/manual", {
+        data: {
+          document_id: requireDoc(),
+          question: qText.slice(0, 800),
+          answer: (`✅ ${expected}${exp}`).slice(0, 1200),
+          page: Number(row.page) || 1,
+          deck: deckLabel,
+        },
+      });
+      added++;
+    } catch {
+      // Non-blocking if backend rejects one card
+    }
+  }
+  if (added > 0) {
+    await loadDashboard();
+    notice(t(
+      `📅 ${added} erreur(s) ajoutée(s) automatiquement à votre session de révision espacée (SM-2) !`,
+      `📅 ${added} mistake(s) automatically added to your spaced-repetition (SM-2) queue!`
+    ));
+  }
+  return added;
+}
+
+const activeExamTimers = new Set();
+
+function stopExamTimers() {
+  for (const id of activeExamTimers) clearInterval(id);
+  activeExamTimers.clear();
+}
+
+function attachExamSimulator(quiz, containerEl, formEl, fieldsets) {
+  if (!quiz?.exam || quiz.result || !containerEl || !formEl || !fieldsets.length) return;
+  stopExamTimers();
+  const totalSec = Math.max(300, Math.round(quiz.questions.length * 90));
+  let remaining = totalSec;
+  let paused = false;
+  const flagged = new Set();
+
+  const fmtTime = s => {
+    const safe = Math.max(0, Math.floor(s));
+    const m = Math.floor(safe / 60);
+    const sec = safe % 60;
+    return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+  };
+
+  const hud = node("div", undefined, "exam-sim-hud");
+  const topRow = node("div", undefined, "exam-sim-top");
+  const timerEl = node("span", `⏱️ ${fmtTime(remaining)}`, "exam-sim-timer");
+  const pauseBtn = button(t("⏸ Pause", "⏸ Pause"), () => {
+    paused = !paused;
+    pauseBtn.textContent = paused ? t("▶ Reprendre", "▶ Resume") : t("⏸ Pause", "⏸ Pause");
+  });
+  pauseBtn.type = "button";
+  const progressEl = node("span", "", "exam-sim-progress");
+  const leftGrp = node("div", undefined, "actions");
+  leftGrp.append(timerEl, pauseBtn);
+  topRow.append(leftGrp, progressEl);
+
+  const navRow = node("div", undefined, "exam-sim-nav");
+  const pills = fieldsets.map((fs, idx) => {
+    const pill = button(String(idx + 1), () => {
+      fs.scrollIntoView({behavior: "smooth", block: "center"});
+    });
+    pill.type = "button";
+    pill.className = "exam-q-pill";
+    pill.title = t(`Aller à la question ${idx + 1}`, `Jump to question ${idx + 1}`);
+    navRow.append(pill);
+    return pill;
+  });
+
+  const syncHud = () => {
+    let answeredCount = 0;
+    fieldsets.forEach((fs, idx) => {
+      const answered = Boolean(fs.querySelector('input[type="radio"]:checked'));
+      if (answered) answeredCount++;
+      const isFlagged = flagged.has(idx);
+      pills[idx].classList.toggle("is-answered", answered);
+      pills[idx].classList.toggle("is-flagged", isFlagged);
+      pills[idx].textContent = isFlagged ? `${idx + 1}🚩` : (answered ? `${idx + 1}✓` : String(idx + 1));
+    });
+    progressEl.textContent = t(
+      `${answeredCount} / ${fieldsets.length} répondues · ${flagged.size} marquée(s) · Seuil 700/1000`,
+      `${answeredCount} / ${fieldsets.length} answered · ${flagged.size} flagged · Pass 700/1000`
+    );
+  };
+
+  fieldsets.forEach((fs, idx) => {
+    const legend = fs.querySelector("legend");
+    if (legend) {
+      const flagBtn = button(t("🚩 À revoir", "🚩 Flag"), () => {
+        if (flagged.has(idx)) flagged.delete(idx);
+        else flagged.add(idx);
+        flagBtn.classList.toggle("is-flagged", flagged.has(idx));
+        flagBtn.textContent = flagged.has(idx) ? t("🚩 Marquée", "🚩 Flagged") : t("🚩 À revoir", "🚩 Flag");
+        syncHud();
+      });
+      flagBtn.type = "button";
+      flagBtn.className = "exam-flag-btn";
+      legend.append(flagBtn);
+    }
+    fs.addEventListener("change", syncHud);
+  });
+
+  syncHud();
+  hud.append(topRow, navRow);
+  containerEl.prepend(hud);
+
+  const timerId = setInterval(() => {
+    if (!document.body.contains(hud)) {
+      clearInterval(timerId);
+      activeExamTimers.delete(timerId);
+      return;
+    }
+    if (paused) return;
+    remaining = Math.max(0, remaining - 1);
+    timerEl.textContent = `⏱️ ${fmtTime(remaining)}`;
+    timerEl.classList.toggle("is-warn", remaining <= 120 && remaining > 30);
+    timerEl.classList.toggle("is-danger", remaining <= 30);
+    if (remaining === 0) {
+      clearInterval(timerId);
+      activeExamTimers.delete(timerId);
+      notice(t("⏱️ Temps d’examen écoulé ! Cliquez sur « Remettre mes réponses » pour obtenir votre score sur 1000.", "⏱️ Exam time is up! Click \"Submit answers\" to get your score out of 1000."));
+    }
+  }, 1000);
+  activeExamTimers.add(timerId);
+}
+
 function showReaderQuiz(quiz, {force = false} = {}) {
   const dock = byId("readerQuizDock");
   const body = byId("readerQuizBody");
@@ -4646,6 +4984,7 @@ function showReaderQuiz(quiz, {force = false} = {}) {
       ), "exam-mode-banner"));
     }
     const form = node("form");
+    const fieldsets = [];
     quiz.questions.forEach((row, index) => {
       const entry = node("fieldset");
       entry.append(node("legend", (index + 1) + ". " + row.question));
@@ -4659,8 +4998,10 @@ function showReaderQuiz(quiz, {force = false} = {}) {
         label.append(choice, value);
         entry.append(label);
       });
+      fieldsets.push(entry);
       form.append(entry);
     });
+    if (quiz.exam) attachExamSimulator(quiz, form, form, fieldsets);
     const actions = node("div", undefined, "actions");
     const submit = node("button", t("Remettre mes réponses", "Submit answers"), "primary");
     submit.type = "submit";
@@ -4668,14 +5009,18 @@ function showReaderQuiz(quiz, {force = false} = {}) {
     form.append(actions);
     form.addEventListener("submit", event => {
       event.preventDefault();
+      stopExamTimers();
       void run(async () => {
         const answers = [...new FormData(form).values()].map(Number);
         state.quiz = quiz.id;
         await api("/study/" + requireDoc() + "/quizzes/" + quiz.id + "/submit", {data: {answers}});
         await loadDashboard();
         const graded = state.data?.quizzes.find(q => q.id === quiz.id);
-        if (graded?.result && (!navigator.webdriver || window.__testAllowAutoQuizVoice)) {
-          void speakQuizDebrief(graded);
+        if (graded?.result) {
+          void syncQuizMistakesToSpacedRepetition(graded);
+          if (!navigator.webdriver || window.__testAllowAutoQuizVoice) {
+            void speakQuizDebrief(graded);
+          }
         }
       });
     });
@@ -4725,6 +5070,7 @@ function showQuiz(quiz) {
       `🎓 Exam Mode active · ${quiz.questions.length} questions — Answer all questions and submit. Your Avatar professor will then explain every mistake, your weak areas, and what to redo.`
     ), "exam-mode-banner"));
   }
+  const mainFieldsets = [];
   quiz.questions.forEach((row, index) => {
     const entry = node("fieldset");
     entry.append(node("legend", (index + 1) + ". " + row.question));
@@ -4748,8 +5094,12 @@ function showQuiz(quiz) {
         inputs[selected].checked = true;
       });
     }));
+    mainFieldsets.push(entry);
     byId("quizQuestions").append(entry);
   });
+  if (quiz.exam && byId("readerQuizDock")?.hidden) {
+    attachExamSimulator(quiz, byId("quizQuestions"), byId("quizForm"), mainFieldsets);
+  }
 }
 
 let quizChapters = [];
@@ -4955,15 +5305,23 @@ function showCards(cards) {
   const entry = node("article", undefined, "study-item");
   const answer = node("div");
   answer.hidden = true;
+  const baseDays = Math.max(1, Number(due.interval) || 1);
   const labels = [
-    ["again", t("À revoir", "Again")], ["hard", t("Difficile", "Hard")],
-    ["good", t("Bien", "Good")], ["easy", t("Facile", "Easy")],
+    ["again", t("À revoir", "Again"), t("<10 min", "<10m")],
+    ["hard", t("Difficile", "Hard"), t(`J+${Math.max(1, Math.round(baseDays * 1.2))}`, `D+${Math.max(1, Math.round(baseDays * 1.2))}`)],
+    ["good", t("Bien", "Good"), t(`J+${Math.max(3, Math.round(baseDays * 2.2))}`, `D+${Math.max(3, Math.round(baseDays * 2.2))}`)],
+    ["easy", t("Facile", "Easy"), t(`J+${Math.max(7, Math.round(baseDays * 3.5))}`, `D+${Math.max(7, Math.round(baseDays * 3.5))}`)],
   ];
   const actions = node("div", undefined, "actions");
-  labels.forEach(([rating, label]) => actions.append(button(label, () => run(async () => {
-    await api("/study/" + requireDoc() + "/cards/" + due.id + "/review", {data: {rating}});
-    await loadDashboard();
-  }))));
+  labels.forEach(([rating, label, hint]) => {
+    const b = button("", () => run(async () => {
+      await api("/study/" + requireDoc() + "/cards/" + due.id + "/review", {data: {rating}});
+      await loadDashboard();
+    }));
+    b.className = "sm2-rating-btn";
+    b.append(node("span", label), node("small", hint));
+    actions.append(b);
+  });
   answer.append(node("p", due.answer), sourceButtons([due.page]), actions);
   const reveal = button(t("Afficher la réponse", "Reveal answer"), () => {
     answer.hidden = false;
@@ -4971,6 +5329,9 @@ function showCards(cards) {
     entry.querySelectorAll(".mask-box").forEach(m => m.classList.add("is-revealed"));
     actions.firstElementChild.focus();
   });
+  if (due.deck && (due.deck.includes("SM-2") || due.deck.includes("Faiblesse") || due.deck.includes("Weakness"))) {
+    entry.append(node("span", `📅 ${due.deck}`, "sm2-deck-badge"));
+  }
   entry.append(node("h2", due.question));
   if (due.figure_index !== undefined && due.figure_index !== null && due.masks?.length) {
     entry.append(renderMaskReviewStage(due));
@@ -7097,13 +7458,17 @@ bind("nextChapterQuiz", async () => {
 });
 bind("createExam", () => newQuiz(true));
 bind("quizForm", async () => {
+  stopExamTimers();
   const submittedId = state.quiz;
   const answers = [...new FormData(byId("quizForm")).values()].map(Number);
   await api("/study/" + requireDoc() + "/quizzes/" + submittedId + "/submit", {data: {answers}});
   await loadDashboard();
   const graded = state.data?.quizzes.find(q => q.id === submittedId);
-  if (graded?.result && (!navigator.webdriver || window.__testAllowAutoQuizVoice)) {
-    void speakQuizDebrief(graded);
+  if (graded?.result) {
+    void syncQuizMistakesToSpacedRepetition(graded);
+    if (!navigator.webdriver || window.__testAllowAutoQuizVoice) {
+      void speakQuizDebrief(graded);
+    }
   }
 }, "submit");
 bind("createCards", async () => {
@@ -8819,6 +9184,96 @@ byId("exportNoteBtn")?.addEventListener("click", () => {
   const body = "# " + title + "\n\n" + byId("noteContent").value;
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "note";
   download(new Blob([body], {type: "text/markdown;charset=utf-8"}), slug + ".md");
+});
+byId("printNoteBtn")?.addEventListener("click", () => {
+  const title = byId("noteTitle").value.trim() || t("Mes notes de cours", "My Course Notes");
+  const content = byId("noteContent").value.trim();
+  if (!content) {
+    notice(t("Écrivez ou sauvegardez d’abord une note à imprimer.", "Write or save a note first before printing."));
+    return;
+  }
+  const blocks = content.split(/\n{2,}/).map(chunk => {
+    const trimmed = chunk.trim();
+    if (trimmed.startsWith(">")) {
+      return `<blockquote>${escapePrintHtml(trimmed.replace(/^>\s*/gm, ""))}</blockquote>`;
+    }
+    return `<div class="card"><pre>${escapePrintHtml(trimmed)}</pre></div>`;
+  }).join("");
+  openPrintableStudySheet(title, `<p class="meta">${escapePrintHtml(new Date().toLocaleString())}</p>${blocks}`);
+});
+
+/* Global Study Keyboard Shortcuts + Cheatsheet Overlay (?) */
+let shortcutsOverlayEl = null;
+function toggleStudyShortcutsOverlay(forceState) {
+  if (!shortcutsOverlayEl || !document.body.contains(shortcutsOverlayEl)) {
+    const box = node("aside", undefined, "study-shortcuts-hint");
+    box.id = "studyShortcutsHint";
+    box.hidden = true;
+    const head = node("div", undefined, "study-shortcuts-head");
+    const closeBtn = button("✕", () => { box.hidden = true; });
+    closeBtn.className = "teaching-mini-btn";
+    head.append(node("strong", t("⌨️ Raccourcis clavier d’étude", "⌨️ Study Keyboard Shortcuts")), closeBtn);
+    const list = node("ul", undefined, "study-shortcuts-list");
+    const rows = [
+      ["Espace", t("Pause / Reprendre le professeur", "Pause / Resume professor")],
+      ["← / →", t("Page précédente / suivante", "Previous / Next page")],
+      ["I", t("Illustrer la section en plein écran", "Illustrate section fullscreen")],
+      ["Q", t("Lancer le quiz du chapitre", "Launch chapter quiz")],
+      ["?", t("Afficher / masquer cette aide", "Show / hide this help")],
+    ];
+    rows.forEach(([k, desc]) => {
+      const li = node("li");
+      li.append(node("span", desc), node("kbd", k));
+      list.append(li);
+    });
+    box.append(head, list);
+    document.body.append(box);
+    shortcutsOverlayEl = box;
+  }
+  const nextVisible = typeof forceState === "boolean" ? forceState : shortcutsOverlayEl.hidden;
+  shortcutsOverlayEl.hidden = !nextVisible;
+}
+
+document.addEventListener("keydown", event => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  const tag = target?.tagName?.toLowerCase() || "";
+  if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+  if (event.key === "Escape" && shortcutsOverlayEl && !shortcutsOverlayEl.hidden) {
+    shortcutsOverlayEl.hidden = true;
+    return;
+  }
+  if (event.key === "?") {
+    event.preventDefault();
+    toggleStudyShortcutsOverlay();
+    return;
+  }
+  const readerVisible = Boolean(byId("reader") && !byId("reader").hidden);
+  if (event.code === "Space" && player && player.src) {
+    event.preventDefault();
+    if (player.paused) {
+      void player.play().catch(() => {});
+      notice(t("▶ Lecture reprise (Espace)", "▶ Playback resumed (Space)"));
+    } else {
+      player.pause();
+      notice(t("⏸ Lecture en pause (Espace)", "⏸ Playback paused (Space)"));
+    }
+    return;
+  }
+  if (!readerVisible || !preview) return;
+  if (event.key === "ArrowLeft" && !byId("pagePrev")?.disabled) {
+    event.preventDefault();
+    void navigateReaderPage(selectedPage() - 1);
+  } else if (event.key === "ArrowRight" && !byId("pageNext")?.disabled) {
+    event.preventDefault();
+    void navigateReaderPage(selectedPage() + 1);
+  } else if ((event.key === "i" || event.key === "I") && byId("fullscreenVisualStage")?.hidden) {
+    event.preventDefault();
+    byId("readerIllustrateBtn")?.click();
+  } else if (event.key === "q" || event.key === "Q") {
+    event.preventDefault();
+    byId("readerQuizBtn")?.click();
+  }
 });
 
 function updateHudEngine() {

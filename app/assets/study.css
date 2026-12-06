@@ -4414,8 +4414,8 @@ html[data-theme="originkit"] .reader-course-bar {
   50% { transform: scale(1.42); opacity: 1; }
 }
 @keyframes voiceToastIn {
-  from { opacity: 0; transform: translate(-50%, -12px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .hud-voice-pill {
   gap: .42rem;
@@ -4458,17 +4458,18 @@ html[data-theme="originkit"] .reader-course-bar {
 }
 .voice-notice-toast {
   position: fixed;
-  top: 4.35rem;
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 1.15rem;
+  left: 1.15rem;
+  top: auto;
+  transform: none;
   z-index: 130;
-  max-width: min(560px, 92vw);
-  padding: .62rem 1.1rem;
+  max-width: min(440px, 88vw);
+  padding: .54rem .98rem;
   border-radius: 999px;
   border: 1.5px solid rgba(45, 212, 191, 0.65);
   background: linear-gradient(135deg, rgba(10, 20, 36, 0.94), rgba(16, 30, 52, 0.94));
   color: #f0fdfa;
-  font-size: .88rem;
+  font-size: .84rem;
   font-weight: 600;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 22px rgba(45, 212, 191, 0.28);
   backdrop-filter: blur(14px);
@@ -6244,4 +6245,222 @@ main.reading-layout:not(.right-collapsed) #learnUnits {
   flex: 1 1 10rem;
   min-width: 0;
   max-width: 100%;
+}
+
+/* === 10/10 Flagship Upgrades: Persistent Highlights, Shortcuts HUD, SM-2 Badges & Certification Exam Simulator === */
+
+/* 1. Persistent paragraph highlight & Save-to-Note button */
+#pdfText .reader-section.is-saved-highlight {
+  border-color: rgba(251, 191, 36, 0.52);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.13), rgba(245, 158, 11, 0.05));
+  box-shadow: inset 3px 0 0 #fbbf24, 0 4px 16px rgba(251, 191, 36, 0.12);
+}
+#pdfText .reader-section.is-saved-highlight::after {
+  content: "⭐";
+  position: absolute;
+  top: .38rem;
+  left: .45rem;
+  font-size: .72rem;
+  opacity: .88;
+  pointer-events: none;
+}
+#pdfText .reader-section.is-saved-highlight {
+  padding-left: 1.55rem;
+}
+.para-ask-btn.note-star {
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+  background: rgba(66, 32, 6, 0.55);
+}
+.para-ask-btn.note-star:hover {
+  border-color: rgba(251, 191, 36, 0.85);
+  background: rgba(113, 63, 18, 0.72);
+}
+
+/* 2. Study Keyboard Shortcuts Cheatsheet Overlay */
+.study-shortcuts-hint {
+  position: fixed;
+  bottom: 1.15rem;
+  right: 1.15rem;
+  z-index: 135;
+  width: min(360px, 92vw);
+  padding: .9rem 1.05rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(56, 217, 255, 0.45);
+  background: linear-gradient(145deg, rgba(10, 18, 36, 0.96), rgba(14, 28, 52, 0.96));
+  color: #e8f4ff;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 0 22px rgba(56, 217, 255, 0.22);
+  backdrop-filter: blur(14px);
+}
+.study-shortcuts-hint[hidden] { display: none; }
+.study-shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .55rem;
+}
+.study-shortcuts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .36rem;
+  font-size: .82rem;
+}
+.study-shortcuts-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+}
+.study-shortcuts-list kbd {
+  padding: .14rem .45rem;
+  border-radius: .42rem;
+  border: 1px solid rgba(148, 197, 255, 0.42);
+  background: rgba(30, 48, 84, 0.82);
+  color: #7eeeff;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .76rem;
+  font-weight: 700;
+}
+
+/* 3. SM-2 Spaced Repetition Priority Badge & Interval Pills */
+.sm2-deck-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .18rem .58rem;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  color: #fde68a;
+  margin-bottom: .45rem;
+}
+.sm2-rating-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .1rem;
+  padding: .42rem .75rem !important;
+}
+.sm2-rating-btn small {
+  font-size: .68rem;
+  opacity: .84;
+  font-weight: 500;
+}
+
+/* 4. Official Certification Exam Simulator HUD, Question Navigator & /1000 Score Banner */
+.exam-sim-hud {
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+  padding: .75rem .95rem;
+  margin-bottom: .85rem;
+  border-radius: .95rem;
+  border: 1px solid rgba(99, 179, 237, 0.42);
+  background: linear-gradient(135deg, rgba(14, 27, 52, 0.92), rgba(12, 34, 48, 0.9));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+}
+.exam-sim-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem;
+}
+.exam-sim-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .28rem .72rem;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 217, 255, 0.5);
+  background: rgba(15, 36, 62, 0.88);
+  color: #7eeeff;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  font-size: .88rem;
+}
+.exam-sim-timer.is-warn {
+  border-color: rgba(251, 191, 36, 0.78);
+  color: #fde68a;
+  background: rgba(66, 32, 6, 0.75);
+}
+.exam-sim-timer.is-danger {
+  border-color: rgba(248, 113, 113, 0.88);
+  color: #fecaca;
+  background: rgba(88, 18, 28, 0.82);
+}
+.exam-sim-progress {
+  font-size: .8rem;
+  color: #cfe4ff;
+  font-weight: 600;
+}
+.exam-sim-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .32rem;
+}
+.exam-q-pill {
+  min-width: 2rem;
+  height: 1.82rem;
+  padding: 0 .45rem !important;
+  border-radius: .5rem !important;
+  font-size: .74rem !important;
+  font-weight: 700;
+  justify-content: center;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  background: rgba(15, 23, 42, 0.78);
+  color: #dbeafe;
+}
+.exam-q-pill.is-answered {
+  border-color: rgba(52, 211, 153, 0.72);
+  background: rgba(6, 78, 59, 0.72);
+  color: #a7f3d0;
+}
+.exam-q-pill.is-flagged {
+  border-color: rgba(251, 191, 36, 0.88);
+  background: rgba(113, 63, 18, 0.78);
+  color: #fef08a;
+}
+.exam-flag-btn {
+  margin-left: .55rem;
+  padding: .16rem .5rem !important;
+  font-size: .72rem !important;
+  min-height: 1.5rem !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  background: rgba(30, 41, 59, 0.72);
+  color: #fde68a;
+  vertical-align: middle;
+}
+.exam-flag-btn.is-flagged {
+  background: rgba(180, 83, 9, 0.78);
+  border-color: #fbbf24;
+  color: #fffbeb;
+}
+.cert-score-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  padding: .68rem .95rem;
+  margin: .55rem 0 .7rem;
+  border-radius: .85rem;
+  font-weight: 700;
+  font-size: .92rem;
+}
+.cert-score-banner.is-pass {
+  border: 1.5px solid rgba(52, 211, 153, 0.72);
+  background: linear-gradient(135deg, rgba(6, 78, 59, 0.65), rgba(15, 118, 110, 0.45));
+  color: #d1fae5;
+}
+.cert-score-banner.is-fail {
+  border: 1.5px solid rgba(251, 191, 36, 0.72);
+  background: linear-gradient(135deg, rgba(120, 53, 15, 0.62), rgba(127, 29, 29, 0.48));
+  color: #fef3c7;
 }
