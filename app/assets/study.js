@@ -608,42 +608,49 @@ function formatVoiceLabel(engine, voice) {
   return clean.replace(/^Microsoft\s+/i, "").replace(/\s+Desktop.*$/i, "").slice(0, 26);
 }
 
-function showVoiceNotification({engine = "local", voice = "", fallback = false, fallbackReason = "", speaking = false, forceToast = false} = {}) {
+const remoteTtsCooldownUntil = Object.create(null);
+
+function showVoiceNotification({engine = "local", voice = "", fallback = false, fallbackReason = "", requestedEngine = "", speaking = false, forceToast = false} = {}) {
   const pill = byId("activeVoicePill");
   const pillText = byId("activeVoiceText");
   const toast = byId("voiceNoticeToast");
   const label = formatVoiceLabel(engine, voice);
   const isRemoteEngine = engine === "edge" || engine === "gemini" || engine === "openai" || engine === "elevenlabs";
   const isGemini = isRemoteEngine && !fallback;
+  const reqLabel = requestedEngine === "gemini" ? "Gemini"
+    : requestedEngine === "openai" ? "OpenAI"
+    : requestedEngine === "elevenlabs" ? "ElevenLabs"
+    : t("distante", "remote");
 
   if (pill && pillText) {
-    pill.classList.toggle("is-gemini", isGemini);
-    pill.classList.toggle("is-fallback", Boolean(fallback));
+    pill.classList.toggle("is-gemini", isGemini || (fallback && engine === "edge"));
+    pill.classList.toggle("is-fallback", Boolean(fallback && engine !== "edge"));
     pill.classList.toggle("is-speaking", Boolean(speaking));
     pillText.textContent = fallback
-      ? t("⚠ " + label + " (repli)", "⚠ " + label + " (fallback)")
+      ? t("🎙️ " + label + " (auto)", "🎙️ " + label + " (auto)")
       : t("Voix · " + label, "Voice · " + label);
     pill.title = fallback
-      ? t("Voix distante indisponible — bascule sur " + label + (fallbackReason ? " (" + fallbackReason + ")" : ""),
-          "Remote voice unavailable — fell back to " + label)
+      ? t("Voix " + reqLabel + " saturée — lecture automatique avec " + label + (fallbackReason ? " (" + fallbackReason + ")" : ""),
+          reqLabel + " voice busy — automatically using " + label)
       : isGemini
       ? t("Voix active : " + label + " (lecture en ligne)", "Active voice: " + label + " (online)")
       : t("Voix active : " + label + " (voix locale)", "Active voice: " + label + " (local)");
   }
 
-  const key = `${engine}|${label}|${fallback ? "fb" : "ok"}`;
-  if (toast && (forceToast || fallback || key !== lastNotifiedVoiceKey)) {
+  const key = `${engine}|${label}|${fallback ? "fb:" + requestedEngine : "ok"}`;
+  if (toast && (forceToast || key !== lastNotifiedVoiceKey)) {
     lastNotifiedVoiceKey = key;
-    toast.classList.toggle("is-gemini", isGemini);
-    toast.classList.toggle("is-fallback", Boolean(fallback));
+    toast.classList.toggle("is-gemini", isGemini || (fallback && engine === "edge"));
+    toast.classList.toggle("is-fallback", Boolean(fallback && engine !== "edge"));
     toast.textContent = fallback
-      ? t("⚠️ Voix distante indisponible — bascule sur " + label, "⚠️ Remote voice unavailable — using " + label)
+      ? t("ℹ️ Voix " + reqLabel + " saturée (quota) — lecture fluide avec " + label,
+          "ℹ️ " + reqLabel + " voice busy (quota) — smoothly using " + label)
       : isGemini
       ? t("🎙️ Voix active : " + label + " (en ligne)", "🎙️ Active voice: " + label + " (online)")
       : t("🎙️ Voix active : " + label + " (locale)", "🎙️ Active voice: " + label + " (local)");
     toast.hidden = false;
     clearTimeout(voiceToastTimer);
-    voiceToastTimer = setTimeout(() => { toast.hidden = true; }, fallback ? 5200 : 3800);
+    voiceToastTimer = setTimeout(() => { toast.hidden = true; }, fallback ? 4800 : 3500);
   }
 }
 
@@ -672,6 +679,31 @@ function syncConfiguredVoicePill({notify = false} = {}) {
 }
 
 async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote, signal}) {
+  // During 10-minute cooldown after a 429/503 from Gemini/OpenAI/ElevenLabs,
+  // route directly to free Microsoft Edge Neural TTS (zero 503 spam & zero repeated toasts).
+  if (engine !== "local" && engine !== "edge" && remoteTtsCooldownUntil[engine] > Date.now()
+      && state.settings?.edge_tts?.available !== false) {
+    try {
+      const edgeVoice = applied("edgeVoice") || byId("edgeTtsVoice")?.value
+        || (language === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural");
+      const res = await api("/speech", {
+        data: {text, language, voice: edgeVoice, rate, engine: "edge"},
+        sendRemote: false,
+        output: "speech",
+        signal,
+      });
+      return {
+        ...res,
+        speechEngine: res.speechEngine || "edge",
+        speechVoice: res.speechVoice || edgeVoice,
+        fallback: true,
+        requestedEngine: engine,
+        fallbackReason: t("Quota " + engine + " (pause auto 10 min)", engine + " quota (10-min auto pause)"),
+      };
+    } catch (edgeErr) {
+      if (signal?.aborted) throw edgeErr;
+    }
+  }
   try {
     const res = await api("/speech", {data: {text, language, voice, rate, engine}, sendRemote, output: "speech", signal});
     return {
@@ -679,15 +711,19 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
       speechEngine: res.speechEngine || engine,
       speechVoice: res.speechVoice || (engine === "local" ? voice : engine),
       fallback: false,
+      requestedEngine: engine,
       fallbackReason: "",
     };
   } catch (error) {
     if (engine !== "local" && !signal?.aborted) {
+      if (engine !== "edge") {
+        remoteTtsCooldownUntil[engine] = Date.now() + 10 * 60 * 1000;
+      }
       // If Gemini / OpenAI / ElevenLabs TTS fails (e.g. 503/429), try free Microsoft Edge Neural TTS first
       // (fast studio voice with millisecond WordBoundary sync) before falling back to local Piper/Windows.
       if (engine !== "edge" && state.settings?.edge_tts?.available !== false) {
         try {
-          const edgeVoice = byId("edgeTtsVoice")?.value
+          const edgeVoice = applied("edgeVoice") || byId("edgeTtsVoice")?.value
             || (language === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural");
           clientLog("SPEECH_FALLBACK", `requested=${engine} -> edge (${error.message || "error"})`, "warn");
           const res = await api("/speech", {
@@ -701,6 +737,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
             speechEngine: res.speechEngine || "edge",
             speechVoice: res.speechVoice || edgeVoice,
             fallback: true,
+            requestedEngine: engine,
             fallbackReason: error.message || "",
           };
         } catch (edgeErr) {
@@ -715,6 +752,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
         speechEngine: res.speechEngine || "local",
         speechVoice: res.speechVoice || localVoice,
         fallback: true,
+        requestedEngine: engine,
         fallbackReason: error.message || "",
       };
     }
@@ -4518,6 +4556,7 @@ async function play(entry, onClip = null) {
           voice: speechVoice || voice,
           fallback,
           fallbackReason,
+          requestedEngine: engine,
           speaking: true,
           forceToast: currentIndex === 0 || fallback,
         });
@@ -5042,6 +5081,7 @@ function createVoiceStreamPlayer(language, mount, audioStatus, onClip) {
             voice: speechVoice || voice,
             fallback,
             fallbackReason,
+            requestedEngine: engine,
             speaking: true,
             forceToast: currentIndex === 0 || fallback,
           });
@@ -7800,11 +7840,17 @@ byId("settingsDialog")?.addEventListener("click", event => {
     try {
       const res = await api(`/settings/gemini/repair?language=${lang}`, {method: "POST"});
       if (repairStatus) repairStatus.textContent = res.summary || t("Gemini vérifié.", "Gemini checked.");
+      if (res.tts?.ok) {
+        delete remoteTtsCooldownUntil.gemini;
+      } else {
+        remoteTtsCooldownUntil.gemini = Date.now() + 10 * 60 * 1000;
+      }
       const engSel = byId("readingEngine");
       if (res.recommended_voice_engine && engSel && engSel.value === "gemini" && res.recommended_voice_engine !== "gemini") {
         engSel.value = res.recommended_voice_engine;
-        localStorage.setItem("studyReadingEngine", res.recommended_voice_engine);
+        localStorage.setItem(preference("readingEngine"), res.recommended_voice_engine);
         engSel.dispatchEvent(new Event("change"));
+        syncConfiguredVoicePill({notify: true});
       }
       notice(res.summary || t("Réparation Gemini terminée.", "Gemini repair finished."));
     } catch (err) {
