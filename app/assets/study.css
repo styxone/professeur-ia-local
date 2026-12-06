@@ -6108,25 +6108,60 @@ canvas.is-interactive-canvas {
   opacity: .92;
 }
 
-/* Center reader toolbar icon-only mode (mirrors left nav #toggleNavIcons) */
+/* Center reader toolbar compact sleek sizing & icon-only mode (mirrors top HUD & left nav) */
+#reader .reader-toolbar,
+#reader .reader-course-bar,
+#reader #readerFind.reader-toolbar {
+  padding: .28rem .58rem !important;
+  gap: .28rem !important;
+  font-size: .74rem !important;
+}
+#reader .reader-toolbar label,
+#reader #readerFind label {
+  font-size: .72rem !important;
+  margin: 0 !important;
+}
 #reader .reader-toolbar button,
 #reader .reader-toolbar a,
-#reader .reader-course-bar button {
+#reader .reader-course-bar button,
+#reader #readerFind button {
   display: inline-flex;
   align-items: center;
-  gap: .38rem;
+  gap: .3rem;
+  padding: .22rem .56rem !important;
+  min-height: 1.72rem !important;
+  height: auto !important;
+  font-size: .74rem !important;
+  line-height: 1.18 !important;
+  border-radius: .62rem !important;
+}
+#reader .reader-toolbar input,
+#reader .reader-toolbar select,
+#reader #readerFind input,
+#reader #readerFind select {
+  padding: .18rem .46rem !important;
+  min-height: 1.72rem !important;
+  height: 1.72rem !important;
+  font-size: .74rem !important;
+  line-height: 1.18 !important;
+  border-radius: .62rem !important;
+}
+#reader #pageNumber {
+  width: 3.35rem !important;
+  text-align: center;
 }
 #reader .rm-ico {
-  font-size: .98em;
+  font-size: .92em;
   line-height: 1;
   flex: 0 0 auto;
 }
 #reader .reader-icons-toggle {
   flex: 0 0 auto;
-  padding: .34rem .62rem;
-  font-size: .78rem;
+  padding: .2rem .52rem !important;
+  min-height: 1.72rem !important;
+  font-size: .72rem !important;
   font-weight: 700;
-  border-radius: .6rem;
+  border-radius: .56rem !important;
   border: 1px solid rgba(114, 152, 235, 0.34);
   background: rgba(18, 28, 52, 0.72);
   color: var(--ink, #e8f1ff);
@@ -6139,31 +6174,33 @@ canvas.is-interactive-canvas {
 #reader.is-icons-only .reader-toolbar a,
 #reader.is-icons-only .reader-course-bar button,
 #reader.is-icons-only #readerFind button {
-  min-width: 2.35rem;
-  height: 2.2rem;
-  padding: 0 .56rem;
+  min-width: 1.95rem !important;
+  height: 1.82rem !important;
+  min-height: 1.82rem !important;
+  padding: 0 .42rem !important;
   justify-content: center;
   gap: 0;
-  border-radius: .68rem;
+  border-radius: .58rem !important;
 }
 #reader.is-icons-only .rm-ico {
-  font-size: 1.08rem;
+  font-size: .95rem;
 }
 #reader.is-icons-only .reader-icons-toggle {
-  min-width: 2.35rem;
-  height: 2.2rem;
-  padding: 0 .5rem;
+  min-width: 1.95rem !important;
+  height: 1.82rem !important;
+  min-height: 1.82rem !important;
+  padding: 0 .4rem !important;
   justify-content: center;
   border-color: rgba(56, 217, 255, 0.55);
   background: rgba(20, 74, 108, 0.52);
   color: #7eeeff;
 }
 #reader.is-icons-only .reader-course-bar {
-  gap: .42rem;
-  padding: .38rem .55rem;
+  gap: .3rem !important;
+  padding: .26rem .5rem !important;
 }
 #reader.is-icons-only .reader-toolbar {
-  gap: .38rem;
+  gap: .28rem !important;
 }
 
 /* Keep the center chapter/unit dropdown neatly bounded without overflowing the toolbar */
