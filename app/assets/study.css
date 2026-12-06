@@ -6178,21 +6178,21 @@ canvas.is-interactive-canvas {
   box-sizing: border-box;
 }
 #learnUnits {
-  flex: 0 1 21rem;
-  width: min(21rem, 100%);
-  min-width: 8.5rem;
-  max-width: min(21rem, 36vw);
+  flex: 1 1 22rem;
+  width: 100%;
+  min-width: 11rem;
+  max-width: min(36rem, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 main.reading-layout:not(.right-collapsed) #learnUnits {
-  flex: 1 1 11rem;
-  max-width: min(15.5rem, 100%);
+  flex: 1 1 18rem;
+  max-width: min(28rem, 100%);
 }
 #reader.is-icons-only #learnUnits {
-  flex: 0 1 20rem;
-  max-width: min(20rem, 34vw);
+  flex: 1 1 22rem;
+  max-width: min(34rem, 48vw);
 }
 #pdfZoom {
   flex: 0 0 auto;
