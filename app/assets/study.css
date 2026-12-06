@@ -6165,3 +6165,46 @@ canvas.is-interactive-canvas {
 #reader.is-icons-only .reader-toolbar {
   gap: .38rem;
 }
+
+/* Keep the center chapter/unit dropdown neatly bounded without overflowing the toolbar */
+#reader .reader-toolbar {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+#reader .reader-toolbar select {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+#learnUnits {
+  flex: 0 1 21rem;
+  width: min(21rem, 100%);
+  min-width: 8.5rem;
+  max-width: min(21rem, 36vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+main.reading-layout:not(.right-collapsed) #learnUnits {
+  flex: 1 1 11rem;
+  max-width: min(15.5rem, 100%);
+}
+#reader.is-icons-only #learnUnits {
+  flex: 0 1 20rem;
+  max-width: min(20rem, 34vw);
+}
+#pdfZoom {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 7rem;
+}
+#readerMatches {
+  flex: 0 1 12rem;
+  max-width: 12rem;
+}
+#readerFind #readerQuery {
+  flex: 1 1 10rem;
+  min-width: 0;
+  max-width: 100%;
+}

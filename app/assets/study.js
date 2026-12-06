@@ -2286,6 +2286,7 @@ async function displayPage(page) {
   const unit = preview.units?.[current - 1];
   if (unit) {
     unitSelector.value = current;
+    unitSelector.title = unit.title ? `${unit.title} (p. ${current})` : t("Page ", "Page ") + current;
     unitSource.href = unit.url;
     const srcText = (unit.url || "").includes("learn.microsoft.com")
       ? t("Ouvrir dans Microsoft Learn", "Open in Microsoft Learn")
