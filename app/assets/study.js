@@ -5699,9 +5699,11 @@ async function teachChapter() {
     const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter}, sendRemote: remote()});
     state.quiz = guide.quiz = result.id;
     await loadDashboard();
+    const createdQuiz = state.data?.quizzes.find(q => q.id === result.id);
     showPanel("quiz");
+    if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
     if (!byId("readerQuizDock")?.hidden) {
-      byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "nearest"});
+      byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
     }
     notice(t("Mini-quiz · ", "Mini quiz · ") + title);
   } catch (error) {
@@ -5763,14 +5765,38 @@ async function continueFromCenterScreen() {
       reply => { audio = playTutorReply({text: reply.answer, language: reply.language}); }, undefined, true
     );
     const completedText = await audio;
-    if (completedText && lessonReply?.visual) {
-      await presentFullscreenVisual(lessonReply.visual, {
-        isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
-        language: lessonReply.language || byId("language").value,
-        autoExplain: true,
-      });
-    } else if (lessonReply?.visual) {
-      showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration));
+    if (lessonReply?.visual) {
+      showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
+      if (completedText) {
+        await presentFullscreenVisual(lessonReply.visual, {
+          isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
+          language: lessonReply.language || byId("language").value,
+          autoExplain: true,
+        });
+        showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
+      }
+    }
+    // Automatically show end-of-chapter mini-quiz after explaining the chapter/page
+    const matchedCh = courseOutlineChapters.find(ch => nextPage >= ch.start && nextPage <= ch.end);
+    const pageTitle = matchedCh?.title || preview.units?.[nextPage - 1]?.title || t("Page " + nextPage, "Page " + nextPage);
+    const pageChapter = matchedCh
+      ? {start: matchedCh.start, end: matchedCh.end, title: pageTitle}
+      : {start: nextPage, end: nextPage, title: pageTitle};
+    notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
+    processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
+    try {
+      const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: pageChapter}, sendRemote: remote()});
+      state.quiz = result.id;
+      await loadDashboard();
+      const createdQuiz = state.data?.quizzes.find(q => q.id === result.id);
+      showPanel("quiz");
+      if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
+      if (!byId("readerQuizDock")?.hidden) {
+        byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "nearest"});
+      }
+      notice(t("Mini-quiz · ", "Mini quiz · ") + pageTitle);
+    } catch (error) {
+      notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
     }
     return;
   }
