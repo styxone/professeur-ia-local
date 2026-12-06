@@ -10,7 +10,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from . import credentials, core, diagnostics, gemini_live, image_gen, media, model, storage, study_store as store, web_study
+from . import credentials, core, diagnostics, gemini_live, image_gen, learn_import, media, model, storage, study_store as store, web_study
 
 router = APIRouter(prefix="/study")
 
@@ -1119,6 +1119,186 @@ def extractive_questions(passages, language):
         gap = sentence[:selected.start()] + "____" + sentence[selected.end():]
         yield {"question": f"{question_label}\n{gap}", "correct_answer": answer, "distractors": distractors[:2],
                "explanation": f"{explanation_label} « {sentence} »", "page": page, "kind": "extractive"}
+
+class InteractiveQuizRequest(StudyRequest):
+    page: int = Field(ge=1)
+
+
+def _fetch_mslearn_quiz_html(url: str) -> str:
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(str(url or "").strip())
+    if parts.scheme != "https" or parts.hostname != learn_import.HOST:
+        return ""
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ProfesseurIA/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=14) as resp:
+            return resp.read(2_500_000).decode("utf-8", errors="replace")
+    except Exception as exc:
+        diagnostics.log_event("QUIZ_INTERACTIVE", "Failed to fetch MS Learn quiz page", level="WARNING", error=str(exc))
+        return ""
+
+
+def _fallback_grade_official_question(question: str, options: list[str], passages: list[dict], default_page: int, language: str) -> tuple[int, str, int]:
+    """Deterministic lexical overlap grader when LLM is offline or rate-limited."""
+    q_words = set(re.findall(r"[a-zA-ZÀ-ÿ0-9]{4,}", question.casefold())) - core.STOP
+    corpus = [(p["page"], p["text"].casefold(), set(re.findall(r"[a-zA-ZÀ-ÿ0-9]{4,}", p["text"].casefold()))) for p in passages]
+    best_idx = 0
+    best_score = -1.0
+    best_page = default_page
+    for idx, opt in enumerate(options):
+        o_words = set(re.findall(r"[a-zA-ZÀ-ÿ0-9]{4,}", opt.casefold())) - core.STOP
+        score = 0.0
+        opt_page = default_page
+        best_p_score = -1.0
+        for pg, p_txt, p_set in corpus:
+            overlap_o = len(o_words & p_set)
+            overlap_q = len(q_words & p_set)
+            ps = overlap_o * 2.5 + (overlap_q * 0.6 if overlap_o else 0.0)
+            if opt.casefold() in p_txt:
+                ps += 6.0
+            if ps > best_p_score:
+                best_p_score = ps
+                opt_page = pg
+            score += ps
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+            best_page = opt_page
+    exp = (
+        f"Selon le contenu du module (p. {best_page}), la réponse la plus cohérente est « {options[best_idx]} »."
+        if language == "fr" else
+        f"Based on the module content (p. {best_page}), the best supported answer is \"{options[best_idx]}\"."
+    )
+    return best_idx, exp, best_page
+
+
+@router.post("/quizzes/interactive")
+def create_interactive_quiz(q: InteractiveQuizRequest):
+    """Extract real official Knowledge Check questions (e.g. Microsoft Learn) and build an interactive graded quiz."""
+    doc = core.document_or_404(q.document_id)
+    units = _course_units(q.document_id)
+    unit = units[q.page - 1] if 1 <= q.page <= len(units) else None
+    unit_url = (unit or {}).get("url") or ""
+    unit_title = (unit or {}).get("title") or f"Page {q.page}"
+
+    # Context pages from the preceding module lessons (e.g., pages 1..6 for Knowledge Check on page 7)
+    start_pg = max(1, q.page - 6)
+    end_pg = max(1, q.page - 1) if q.page > 1 else q.page
+    mod_chunks = [c for c in doc["chunks"] if start_pg <= c["page"] <= end_pg] or doc["chunks"]
+    passages = materials(mod_chunks, limit=6)
+    valid_pages = sorted({p["page"] for p in passages}) or [1]
+
+    official_qs = []
+    if unit_url:
+        raw_html = _fetch_mslearn_quiz_html(unit_url)
+        official_qs = learn_import.extract_official_quiz_from_html(raw_html)
+
+    if not official_qs:
+        # Fallback for non-MS-Learn or offline knowledge checks: build a focused module review quiz from preceding pages
+        fallback_req = ActivityRequest(
+            document_id=q.document_id,
+            language=q.language,
+            level=q.level,
+            count=4,
+            exam=False,
+            chapter=ChapterRange(start=start_pg, end=end_pg, title=unit_title),
+        )
+        rows = structured(fallback_req, Choice, f"Crée un quiz de vérification des connaissances couvrant les leçons précédant « {unit_title} ».")
+        for row in rows:
+            correct = row.pop("correct_answer")
+            row["options"] = [correct, *row.pop("distractors")]
+            random.SystemRandom().shuffle(row["options"])
+            row["answer"] = row["options"].index(correct)
+        item = {"questions": rows, "exam": False, "official_knowledge_check": False, "unit_url": unit_url, "result": None}
+        return {"id": store.save(q.document_id, "quiz", item), "questions": public_quiz(item), "official": False}
+
+    # Grade all official Microsoft Learn questions using the course module passages + LLM (with deterministic fallback)
+    graded_map: dict[int, dict] = {}
+    grade_schema = {
+        "type": "object",
+        "required": ["items"],
+        "additionalProperties": False,
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["index", "answer", "explanation", "page"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "index": {"type": "integer"},
+                        "answer": {"type": "integer"},
+                        "explanation": {"type": "string"},
+                        "page": {"type": "integer"},
+                    },
+                },
+            }
+        },
+    }
+    q_payload = [
+        {"index": i, "question": row["question"], "options": [{"idx": oi, "text": opt} for oi, opt in enumerate(row["options"])]}
+        for i, row in enumerate(official_qs)
+    ]
+    task = (
+        f"Voici {len(official_qs)} questions officielles de vérification des connaissances. "
+        "Pour CHAQUE question (index 0 à N-1), indique l'index entier exact 'answer' de la bonne option parmi options, "
+        "une explication pédagogique claire en français expliquant pourquoi c'est juste, et le numéro de page source 'page'."
+        if q.language == "fr" else
+        f"Here are {len(official_qs)} official knowledge check questions. "
+        "For EACH question (index 0 to N-1), return the exact integer 'answer' option index, "
+        "a clear pedagogical explanation in English, and the source 'page' number."
+    )
+    prompt = prompt_for(q, task, passages, {"questions_officielles": q_payload})
+    try:
+        raw_grade = core.generate_json(prompt, grade_schema)
+        parsed_items = json.loads(raw_grade).get("items") or []
+        for entry in parsed_items:
+            idx = int(entry.get("index", -1))
+            if 0 <= idx < len(official_qs):
+                ans = int(entry.get("answer", -1))
+                if 0 <= ans < len(official_qs[idx]["options"]):
+                    pg = int(entry.get("page", valid_pages[-1]))
+                    if pg not in valid_pages:
+                        pg = valid_pages[-1]
+                    graded_map[idx] = {
+                        "answer": ans,
+                        "explanation": str(entry.get("explanation") or "").strip()[:1200],
+                        "page": pg,
+                    }
+    except Exception as exc:
+        diagnostics.log_event("QUIZ_INTERACTIVE", "LLM grading fallback used for official quiz", level="WARNING", error=str(exc))
+
+    rows = []
+    for idx, oq in enumerate(official_qs):
+        g = graded_map.get(idx)
+        if g and g.get("explanation"):
+            ans, exp, pg = g["answer"], g["explanation"], g["page"]
+        else:
+            ans, exp, pg = _fallback_grade_official_question(oq["question"], oq["options"], passages, valid_pages[-1], q.language)
+        rows.append({
+            "question": oq["question"],
+            "options": oq["options"],
+            "answer": ans,
+            "explanation": exp,
+            "page": pg,
+            "kind": "official_mslearn",
+        })
+
+    item = {
+        "questions": rows,
+        "exam": False,
+        "official_knowledge_check": True,
+        "unit_url": unit_url,
+        "result": None,
+    }
+    diagnostics.log_event("QUIZ_INTERACTIVE", "Official interactive quiz ready", page=q.page, count=len(rows), llm_graded=len(graded_map))
+    return {"id": store.save(q.document_id, "quiz", item), "questions": public_quiz(item), "official": True}
+
 
 @router.post("/quizzes")
 def create_quiz(q: ActivityRequest):

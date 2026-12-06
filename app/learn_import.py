@@ -109,6 +109,36 @@ class LearnPage(HTMLParser):
         return "\n".join(line.strip() for line in "".join(self.content).splitlines() if line.strip())
 
 
+def extract_official_quiz_from_html(raw_html: str) -> list[dict]:
+    """Extract official multiple-choice questions and options from a Microsoft Learn knowledge-check HTML page."""
+    if not raw_html or "quiz-question" not in raw_html:
+        return []
+    import html as html_lib
+
+    blocks = re.split(r'<div[^>]+class="[^"]*\bquiz-question\b[^"]*"[^>]*>', raw_html)[1:]
+    questions: list[dict] = []
+    seen: set[str] = set()
+    for blk in blocks:
+        qm = re.search(r'class="[^"]*\bfield-label\b[^"]*"[^>]*>(.*?)</div>', blk, re.S | re.I)
+        if not qm:
+            continue
+        qtxt = re.sub(r"<[^>]+>", " ", qm.group(1))
+        qtxt = " ".join(html_lib.unescape(qtxt).split())
+        qtxt = re.sub(r"^\d+\.\s*", "", qtxt).strip()
+        if len(qtxt) < 8 or qtxt in seen:
+            continue
+        choices_raw = re.findall(r'class="[^"]*\bradio-label-text\b[^"]*"[^>]*>(.*?)</div>', blk, re.S | re.I)
+        options = []
+        for ch in choices_raw:
+            ct = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", " ", ch)).split()).strip()
+            if ct and ct not in options:
+                options.append(ct)
+        if len(options) >= 2:
+            seen.add(qtxt)
+            questions.append({"question": qtxt[:800], "options": [o[:400] for o in options[:5]]})
+    return questions
+
+
 def children(page, url, predicate):
     keys = (route(urljoin(url, link)) for link in page.links)
     return list(dict.fromkeys(key for key in keys if key and predicate(key)))

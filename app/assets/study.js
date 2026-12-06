@@ -1992,6 +1992,23 @@ async function displayPage(page) {
       const result = await api(base + "/pages/" + current, {signal: controller.signal});
       if (controller.signal.aborted) return;
       renderReaderText(result.text);
+      if (isKnowledgeCheckUnit(current, unit?.title)) {
+        const kcCallout = node("div", undefined, "exam-mode-banner");
+        kcCallout.append(
+          node("p", t(
+            "📝 Cette page est une vérification des connaissances interactive : cliquez ci-dessous pour répondre directement aux vraies questions officielles dans Professeur IA (avec correction et débriefing Avatar).",
+            "📝 This page is an interactive knowledge check: click below to answer the real official questions directly inside Professeur IA (with grading and Avatar debrief)."
+          )),
+          (() => {
+            const btn = button(t("📝 Lancer les vraies questions interactives", "📝 Start Real Interactive Questions"), () => {
+              void run(() => launchInteractiveKnowledgeCheck(current, unit?.title, {announce: true}));
+            });
+            btn.classList.add("primary");
+            return btn;
+          })()
+        );
+        byId("pdfText").append(kcCallout);
+      }
       byId("pdfText").hidden = false;
     }
     if (readerHighlightState.text || readerHighlightState.caption) {
@@ -3882,6 +3899,65 @@ function refreshCourseMemoryDock() {
   else dock.replaceChildren();
 }
 
+function isKnowledgeCheckUnit(pageNum, title = "") {
+  const unit = preview?.units?.[Math.max(0, (Number(pageNum) || 1) - 1)] || null;
+  const fullTitle = `${title || ""} ${unit?.title || ""}`;
+  const url = String(unit?.url || "");
+  if (/knowledge[-_ ]?check|module[-_ ]?assessment/i.test(url)) return true;
+  if (/v[ée]rification\s+des\s+connaissances|contr[ôo]le\s+des\s+connaissances|knowledge\s+check|check\s+your\s+knowledge|module\s+assessment/i.test(fullTitle)) {
+    return true;
+  }
+  return false;
+}
+
+async function launchInteractiveKnowledgeCheck(pageNum, title = "", {announce = true, guide = null} = {}) {
+  const p = Number(pageNum) || selectedPage();
+  const unit = preview?.units?.[p - 1] || null;
+  const label = title || unit?.title || t("Vérification des connaissances", "Knowledge check");
+  dismissReaderQuiz();
+  dismissedReaderQuizId = "";
+  showReaderVisual(null);
+  closeFullscreenVisual({stopAudio: false});
+  clearReaderHighlight();
+  const roadmapDock = byId("readerRoadmapDock");
+  if (roadmapDock) roadmapDock.hidden = true;
+  notice(t(`📝 Chargement des vraies questions interactives : ${label} (p. ${p})…`, `📝 Loading real interactive questions: ${label} (p. ${p})…`));
+  processingBar.start(t(`📝 Chargement des questions officielles (p. ${p})…`, `📝 Loading official questions (p. ${p})…`), "quiz", 7);
+  try {
+    const result = await api("/study/quizzes/interactive", {
+      data: {...context(), page: p},
+      sendRemote: remote(),
+    });
+    state.quiz = result.id;
+    if (guide) guide.quiz = result.id;
+    await loadDashboard();
+    const createdQuiz = state.data?.quizzes.find(q => q.id === result.id);
+    showPanel("quiz");
+    if (createdQuiz) {
+      showQuiz(createdQuiz);
+      showReaderQuiz(createdQuiz, {force: true});
+    }
+    if (!byId("readerQuizDock")?.hidden) {
+      byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
+    }
+    const qCount = result.questions?.length || 0;
+    notice(result.official
+      ? t(`✅ Vérification des connaissances officielle prête (${qCount} questions interactives) !`, `✅ Official knowledge check ready (${qCount} interactive questions)!`)
+      : t(`📝 Quiz de vérification des connaissances prêt (${qCount} questions) !`, `📝 Knowledge check quiz ready (${qCount} questions)!`));
+    if (announce && !navigator.webdriver) {
+      const lang = byId("language")?.value || "fr";
+      const intro = lang === "en"
+        ? `We have reached the interactive knowledge check! I have loaded ${qCount} official questions for you right on screen. Answer them and submit, and I will review every mistake with you.`
+        : `Nous arrivons à la vérification des connaissances ! J’ai chargé les ${qCount} vraies questions interactives directement sous vos yeux. Répondez puis validez, et je vous expliquerai chaque erreur en détail.`;
+      void play({text: intro, language: lang, continuous: false, mount: byId("tutorAudio"), audioStatus: byId("tutorAudioStatus")});
+    }
+    return createdQuiz;
+  } catch (error) {
+    notice(t("Impossible de charger les questions interactives : ", "Could not load interactive questions: ") + error.message);
+    return null;
+  }
+}
+
 function showReaderQuiz(quiz, {force = false} = {}) {
   const dock = byId("readerQuizDock");
   const body = byId("readerQuizBody");
@@ -3910,6 +3986,8 @@ function showReaderQuiz(quiz, {force = false} = {}) {
   if (titleEl) {
     titleEl.textContent = quiz.exam
       ? t("🎓 Mode Examen · Débriefing Avatar", "🎓 Exam Mode · Avatar Debrief")
+      : quiz.official_knowledge_check
+      ? t("✅ Vérification des connaissances officielle", "✅ Official Knowledge Check")
       : (chapterIndex !== undefined && quizChapters[chapterIndex]
         ? t("Quiz · ", "Quiz · ") + chapterQuizLabel(quizChapters[chapterIndex], chapterIndex)
         : t("Quiz du cours", "Course quiz"));
@@ -6119,6 +6197,11 @@ async function teachChapter() {
   if (preview) await displayPage(chapter.start);
   if (roadmapDock) roadmapDock.hidden = true;
   scrollReaderToTop();
+  // If this unit is an interactive Knowledge Check (e.g. MS Learn page 7), launch the REAL official questions instead of lecturing!
+  if (isKnowledgeCheckUnit(chapter.start, title)) {
+    await launchInteractiveKnowledgeCheck(chapter.start, title, {announce: true, guide});
+    return;
+  }
   let audio;
   const lessonReply = await sendTutor("lesson", t(
     "Explique uniquement ce chapitre en mots simples, avec un exemple concret : ",
@@ -6222,6 +6305,11 @@ async function continueFromCenterScreen() {
     clearReaderHighlight();
     await displayPage(nextPage);
     scrollReaderToTop();
+    // If nextPage is an interactive Knowledge Check unit (e.g. MS Learn page 7), launch the REAL official quiz instead of lecturing!
+    if (isKnowledgeCheckUnit(nextPage, pageTitle)) {
+      await launchInteractiveKnowledgeCheck(nextPage, pageTitle, {announce: true});
+      return;
+    }
     let audio;
     const lessonReply = await sendTutor(
       "lesson",
