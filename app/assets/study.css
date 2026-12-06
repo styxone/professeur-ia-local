@@ -6464,3 +6464,50 @@ main.reading-layout:not(.right-collapsed) #learnUnits {
   background: linear-gradient(135deg, rgba(120, 53, 15, 0.62), rgba(127, 29, 29, 0.48));
   color: #fef3c7;
 }
+
+/* === Decluttered Top Bar Icon Buttons & Illuminated Settings Update Glow === */
+header.top .top-ico-btn {
+  min-width: 2rem;
+  width: 2rem;
+  height: 2rem;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: .96rem;
+  line-height: 1;
+  border-radius: .65rem;
+}
+header.top .bg-cycle-btn {
+  color: #7eeeff;
+  border-color: rgba(56, 217, 255, 0.36);
+}
+header.top .bg-cycle-btn.is-bg-off {
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.3);
+}
+.settings-bg-row {
+  margin-top: .65rem;
+  padding-top: .55rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.settings-launch-btn {
+  position: relative;
+}
+.settings-launch-btn.has-update {
+  border-color: #34d399 !important;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.34), rgba(14, 165, 233, 0.28)) !important;
+  color: #ecfdf5 !important;
+  box-shadow: 0 0 20px rgba(52, 211, 153, 0.52), inset 0 0 12px rgba(52, 211, 153, 0.22);
+  animation: updatePulseGlow 2s ease-in-out infinite;
+}
+.settings-update-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 10px #34d399, 0 0 18px rgba(52, 211, 153, 0.85);
+  margin-left: .25rem;
+  flex: 0 0 auto;
+}
+.settings-update-dot[hidden] { display: none; }

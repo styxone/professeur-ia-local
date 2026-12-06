@@ -53,20 +53,10 @@
         <span class="hud-voice-dot" aria-hidden="true"></span>
         <span id="activeVoiceText">Voix · Locale</span>
       </div>
-      <button id="appUpdateBtn" type="button" class="hud-btn app-update-btn" title="Vérifier et installer automatiquement la dernière mise à jour depuis GitHub" data-en="🔄 Update">🔄 Mise à jour</button>
-      <button id="startOnboardingTourBtn" type="button" class="hud-btn guide-tour-btn" title="Lancer la visite guidée interactive des boutons" data-en="🧭 Guide">🧭 Guide</button>
-      <button id="quickNightToggle" type="button" class="hud-btn night-toggle-btn" aria-pressed="false" title="Activer / désactiver le mode lecture de nuit" data-en="🌙 Night">🌙 Nuit</button>
-      <button id="openAvatarPicker" type="button" class="hud-btn avatar-picker-btn" title="Choisir ou personnaliser l’avatar du professeur" data-en="🎭 Avatar">🎭 Avatar</button>
-      <label class="theme-picker bg-picker">
-        <span class="sr" data-en="Animated background">Fond animé</span>
-        <select id="bgEffectSelect" class="bg-effect-select" aria-label="Fond animé OriginKit">
-          <option value="wire-terrain" data-en="✦ Wire Terrain 4">✦ Wire Terrain 4</option>
-          <option value="ascii-rain" data-en="✦ ASCII Rain">✦ ASCII Rain</option>
-          <option value="lattice" data-en="✦ Lattice Flight">✦ Lattice Flight</option>
-          <option value="particles" data-en="✦ Particle Drift">✦ Particle Drift</option>
-          <option value="off" data-en="Static background">Fond fixe</option>
-        </select>
-      </label>
+      <button id="startOnboardingTourBtn" type="button" class="icon-btn top-ico-btn guide-tour-btn" title="Lancer la visite guidée interactive des boutons" aria-label="Guide interactif">🧭</button>
+      <button id="quickNightToggle" type="button" class="icon-btn top-ico-btn night-toggle-btn" aria-pressed="false" title="Activer / désactiver le mode lecture de nuit" aria-label="Mode nuit">🌙</button>
+      <button id="openAvatarPicker" type="button" class="icon-btn top-ico-btn avatar-picker-btn" title="Choisir ou personnaliser l’avatar du professeur" aria-label="Avatar du professeur">🎭</button>
+      <button id="cycleBgBtn" type="button" class="icon-btn top-ico-btn bg-cycle-btn" title="Changer le fond animé (Wire Terrain 4)" aria-label="Changer le fond animé">✦</button>
       <label class="theme-picker">
         <span class="sr" data-en="Theme">Thème</span>
         <select id="themeSelect" aria-label="Thème visuel">
@@ -134,7 +124,7 @@
       <div class="sidebar-actions">
         <button id="indexDocument" data-en="Build semantic index" hidden>Créer l’index sémantique</button>
         <button id="deleteDocument" class="danger" data-en="Delete source">Supprimer le support</button>
-        <button id="openSettingsModal" type="button" class="settings-launch-btn" title="Ouvrir les paramètres IA, voix et profil"><span aria-hidden="true">⚙️</span> <span data-en="Settings and data">Paramètres et données</span></button>
+        <button id="openSettingsModal" type="button" class="settings-launch-btn" title="Ouvrir les paramètres IA, voix, fond animé, mise à jour et profil"><span aria-hidden="true">⚙️</span> <span data-en="Settings and data">Paramètres et données</span><span id="settingsUpdateDot" class="settings-update-dot" hidden aria-hidden="true"></span></button>
       </div>
     </aside>
     <nav class="study-nav" aria-label="Étude / Study">
@@ -1277,6 +1267,16 @@
                 <input id="elevenlabsTtsKey" type="password" maxlength="2048" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk_…">
                 <p id="elevenlabsTtsStatus" role="status"></p>
               </div>
+            </div>
+            <div id="localBgRow" class="settings-bg-row">
+              <label for="bgEffectSelect" data-en="Animated background">Fond d’écran animé</label>
+              <select id="bgEffectSelect" class="bg-effect-select" aria-label="Fond animé OriginKit">
+                <option value="wire-terrain" data-en="✦ Wire Terrain 4">✦ Wire Terrain 4</option>
+                <option value="ascii-rain" data-en="✦ ASCII Rain">✦ ASCII Rain</option>
+                <option value="lattice" data-en="✦ Lattice Flight">✦ Lattice Flight</option>
+                <option value="particles" data-en="✦ Particle Drift">✦ Particle Drift</option>
+                <option value="off" data-en="Static background">Fond fixe</option>
+              </select>
             </div>
           </div>
           <div id="localAiGroup" class="settings-group is-active">

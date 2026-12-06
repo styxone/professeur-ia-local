@@ -5553,7 +5553,11 @@ function syncAvatarPickerUi() {
     custom: t("🎭 Perso", "🎭 Custom"),
     off: t("🎭 Off", "🎭 Off"),
   };
-  if (btn) btn.textContent = labels[avatarStyle] || t("🎭 Avatar", "🎭 Avatar");
+  if (btn) {
+    const activeLabel = (labels[avatarStyle] || t("Avatar", "Avatar")).replace(/^🎭\s*/, "");
+    btn.textContent = "🎭";
+    btn.title = t(`Avatar : ${activeLabel} — cliquer pour changer`, `Avatar: ${activeLabel} — click to change`);
+  }
   document.querySelectorAll("[data-avatar-choice]").forEach(card => {
     card.setAttribute("aria-pressed", String(card.dataset.avatarChoice === avatarStyle));
   });
@@ -9513,7 +9517,10 @@ byId("settingsDialog")?.addEventListener("click", event => {
     if (nightBtn) {
       const isNight = next === "night";
       nightBtn.setAttribute("aria-pressed", String(isNight));
-      nightBtn.textContent = isNight ? t("🌙 Nuit actif", "🌙 Night on") : t("🌙 Nuit", "🌙 Night");
+      nightBtn.textContent = isNight ? "☀️" : "🌙";
+      nightBtn.title = isNight
+        ? t("Mode nuit actif — cliquer pour revenir au thème précédent", "Night mode active — click to return to previous theme")
+        : t("Activer le mode lecture de nuit", "Enable night reading mode");
     }
   };
   applyTheme(localStorage.getItem("studyTheme") || "originkit");
@@ -9524,14 +9531,37 @@ byId("settingsDialog")?.addEventListener("click", event => {
   });
 
   const bgSelect = byId("bgEffectSelect");
+  const cycleBgBtn = byId("cycleBgBtn");
+  const bgOrder = ["wire-terrain", "ascii-rain", "lattice", "particles", "off"];
+  const bgNames = {
+    "wire-terrain": "Wire Terrain 4",
+    "ascii-rain": "ASCII Rain",
+    "lattice": "Lattice Flight",
+    "particles": "Particle Drift",
+    "off": t("Fond fixe", "Static background"),
+  };
   const syncBgSelect = () => {
-    if (!bgSelect) return;
-    bgSelect.value = window.OriginKitBackdrop?.getMode() || "lattice";
+    const mode = window.OriginKitBackdrop?.getMode() || "wire-terrain";
+    if (bgSelect) bgSelect.value = mode;
+    if (cycleBgBtn) {
+      const label = bgNames[mode] || mode;
+      cycleBgBtn.title = t(`Fond d’écran : ${label} (cliquer pour changer)`, `Background: ${label} (click to switch)`);
+      cycleBgBtn.classList.toggle("is-bg-off", mode === "off");
+      cycleBgBtn.textContent = mode === "off" ? "○" : "✦";
+    }
   };
   syncBgSelect();
   bgSelect?.addEventListener("change", () => {
     window.OriginKitBackdrop?.setMode(bgSelect.value);
     syncBgSelect();
+  });
+  cycleBgBtn?.addEventListener("click", () => {
+    const cur = window.OriginKitBackdrop?.getMode() || "wire-terrain";
+    const idx = bgOrder.indexOf(cur);
+    const next = bgOrder[(idx + 1) % bgOrder.length];
+    window.OriginKitBackdrop?.setMode(next);
+    syncBgSelect();
+    notice(t(`✦ Fond d’écran : ${bgNames[next] || next}`, `✦ Background: ${bgNames[next] || next}`));
   });
 
   if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
@@ -9703,31 +9733,40 @@ byId("settingsDialog")?.addEventListener("click", event => {
     avatarStageDrag.addEventListener("pointercancel", endDrag);
   }
 
-  // 1-Click GitHub Auto-Updater (auto-checks on startup + applies in 1 click)
-  const topUpdateBtn = byId("appUpdateBtn");
+  // 1-Click GitHub Auto-Updater (lives inside Settings & Data; illuminates Settings button when update is available)
+  const openSettingsBtn = byId("openSettingsModal");
+  const settingsUpdateDot = byId("settingsUpdateDot");
   const settingsUpdateBtn = byId("settingsUpdateBtn");
   const setUpdateBadge = info => {
     const avail = Boolean(info?.update_available);
     const shortSha = info?.remote?.short_commit || "";
     const msg = info?.remote?.message || "";
-    [topUpdateBtn, settingsUpdateBtn].forEach(btn => {
-      if (!btn) return;
-      btn.classList.toggle("has-update", avail);
+    if (openSettingsBtn) {
+      openSettingsBtn.classList.toggle("has-update", avail);
+      openSettingsBtn.title = avail
+        ? t(
+          `✨ Mise à jour disponible (${shortSha}) : ${msg} — ouvrez Paramètres et données pour installer`,
+          `✨ Update available (${shortSha}): ${msg} — open Settings & data to install`
+        )
+        : t("Ouvrir les paramètres IA, voix, fond animé, mise à jour et profil", "Open AI, voice, background, update and profile settings");
+    }
+    if (settingsUpdateDot) settingsUpdateDot.hidden = !avail;
+    if (settingsUpdateBtn) {
+      settingsUpdateBtn.classList.toggle("has-update", avail);
+      settingsUpdateBtn.textContent = avail
+        ? t(`🔄 Installer la mise à jour (${shortSha || "new"}) ●`, `🔄 Install update (${shortSha || "new"}) ●`)
+        : t("🔄 Mettre à jour (GitHub)", "🔄 Check & Install Update");
       if (avail) {
-        btn.title = t(
+        settingsUpdateBtn.title = t(
           `Nouvelle mise à jour disponible (${shortSha}) : ${msg} — cliquez pour installer`,
           `New update available (${shortSha}): ${msg} — click to install`
         );
       }
-    });
-    if (topUpdateBtn) {
-      topUpdateBtn.textContent = avail
-        ? t("🔄 Mise à jour ●", "🔄 Update ●")
-        : t("🔄 Mise à jour", "🔄 Update");
     }
   };
+  window.__setAppUpdateBadge = setUpdateBadge;
   const runAppUpdateFlow = async () => {
-    const btns = [topUpdateBtn, settingsUpdateBtn].filter(Boolean);
+    const btns = [settingsUpdateBtn].filter(Boolean);
     btns.forEach(b => { b.disabled = true; });
     processingBar.start(t("🔄 Vérification des mises à jour GitHub…", "🔄 Checking GitHub updates…"), "general", 4);
     try {
@@ -9765,7 +9804,6 @@ byId("settingsDialog")?.addEventListener("click", event => {
       btns.forEach(b => { b.disabled = false; });
     }
   };
-  topUpdateBtn?.addEventListener("click", () => { void runAppUpdateFlow(); });
   settingsUpdateBtn?.addEventListener("click", () => { void runAppUpdateFlow(); });
   if (!navigator.webdriver) {
     setTimeout(() => {
@@ -9773,8 +9811,8 @@ byId("settingsDialog")?.addEventListener("click", event => {
         setUpdateBadge(info);
         if (info?.update_available) {
           notice(t(
-            `✨ Nouvelle mise à jour disponible (${info.remote?.short_commit}) — cliquez sur « 🔄 Mise à jour » pour l’installer.`,
-            `✨ New update available (${info.remote?.short_commit}) — click “🔄 Update” to install.`
+            `✨ Nouvelle mise à jour disponible (${info.remote?.short_commit}) — ouvrez « ⚙️ Paramètres et données » pour l’installer.`,
+            `✨ New update available (${info.remote?.short_commit}) — open “⚙️ Settings and data” to install.`
           ));
         }
       }).catch(() => {});
