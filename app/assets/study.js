@@ -3924,13 +3924,36 @@ async function reteachWeakness(weakItem) {
   notice(t(`🎓 Reprise complète du cours sur votre faiblesse : ${title} (p. ${page})…`, `🎓 Re-teaching your weak topic: ${title} (p. ${page})…`));
   processingBar.start(t(`🎓 Reprise du cours · ${title}…`, `🎓 Re-teaching · ${title}…`), "lesson", 12);
   let audio;
+  let lessonReply = null;
   const chapterRange = {start: page, end: page, title};
-  const lessonReply = await sendTutor(
-    "lesson", prompt, [page], false, false, false, undefined, false,
-    reply => {
-      audio = playTutorReply({text: reply.answer, language: reply.language});
-    }, chapterRange, true
-  );
+  try {
+    lessonReply = await sendTutor(
+      "lesson", prompt, [page], false, false, false, undefined, false,
+      reply => {
+        audio = playTutorReply({text: reply.answer, language: reply.language});
+      }, chapterRange, true
+    );
+  } catch (err) {
+    // If online provider returned 502/503/429, automatically retry locally (sendRemote=false) so re-teaching NEVER fails silently!
+    try {
+      lessonReply = await sendTutor(
+        "lesson", prompt, [page], false, true, false, undefined, false,
+        reply => {
+          audio = playTutorReply({text: reply.answer, language: reply.language});
+        }, chapterRange, true
+      );
+    } catch {
+      // Ultimate guaranteed offline pedagogical fallback spoken directly by the Avatar
+      const fallbackSpeech = sampleMissed
+        ? (isEn
+          ? `Let us review "${title}" (page ${page}) together. On the question "${sampleMissed.question}", you chose "${sampleMissed.chosen}", while the correct answer is "${sampleMissed.expected}". ${sampleMissed.explanation || "Read the highlighted passage on screen carefully and notice why this option matches the course."}`
+          : `Reprenons ensemble le chapitre « ${title} » à la page ${page}. Sur la question « ${sampleMissed.question} », vous avez choisi « ${sampleMissed.chosen} », alors que la bonne réponse est « ${sampleMissed.expected} ». ${sampleMissed.explanation || "Relisez bien le passage affiché à l’écran pour ancrer cette notion."}`)
+        : (isEn
+          ? `Let us review "${title}" on page ${page} carefully before taking another quiz.`
+          : `Reprenons attentivement la page ${page} (${title}) avant de refaire un quiz.`);
+      audio = playTutorReply({text: fallbackSpeech, language: isEn ? "en" : "fr"});
+    }
+  }
   const completedText = await audio;
   if (lessonReply?.visual) {
     showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));

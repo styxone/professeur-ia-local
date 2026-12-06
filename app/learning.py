@@ -1146,14 +1146,17 @@ def _fetch_mslearn_quiz_html(url: str) -> str:
 def _fallback_grade_official_question(question: str, options: list[str], passages: list[dict], default_page: int, language: str) -> tuple[int, str, int]:
     """Deterministic lexical overlap grader when LLM is offline or rate-limited."""
     q_words = set(re.findall(r"[a-zA-ZÀ-ÿ0-9]{4,}", question.casefold())) - core.STOP
-    corpus = [(p["page"], p["text"].casefold(), set(re.findall(r"[a-zA-ZÀ-ÿ0-9]{4,}", p["text"].casefold()))) for p in passages]
+    # Prefer actual content pages (> 1) over Page 1 Introduction when available
+    content_passages = [p for p in passages if p.get("page", 1) > 1] or passages
+    corpus = [(p["page"], p["text"].casefold(), set(re.findall(r"[a-zA-ZÀ-ÿ0-9]{4,}", p["text"].casefold()))) for p in content_passages]
+    fallback_page = content_passages[-1]["page"] if content_passages else default_page
     best_idx = 0
     best_score = -1.0
-    best_page = default_page
+    best_page = fallback_page
     for idx, opt in enumerate(options):
         o_words = set(re.findall(r"[a-zA-ZÀ-ÿ0-9]{4,}", opt.casefold())) - core.STOP
         score = 0.0
-        opt_page = default_page
+        opt_page = fallback_page
         best_p_score = -1.0
         for pg, p_txt, p_set in corpus:
             overlap_o = len(o_words & p_set)
