@@ -4601,10 +4601,39 @@ function ensureAvatarAnalyser() {
   try {
     avatarAudioCtx = new AudioContext();
     const src = avatarAudioCtx.createMediaElementSource(player);
+    // Studio voice clarity chain: cut low hum, lift vocal presence, tame high-frequency buzz, prevent clipping
+    const highpass = avatarAudioCtx.createBiquadFilter();
+    highpass.type = "highpass";
+    highpass.frequency.value = 80;
+    highpass.Q.value = 0.7;
+
+    const presence = avatarAudioCtx.createBiquadFilter();
+    presence.type = "peaking";
+    presence.frequency.value = 2800;
+    presence.Q.value = 1.0;
+    presence.gain.value = 1.8;
+
+    const deBuzz = avatarAudioCtx.createBiquadFilter();
+    deBuzz.type = "highshelf";
+    deBuzz.frequency.value = 7500;
+    deBuzz.gain.value = -3.0;
+
+    const limiter = avatarAudioCtx.createDynamicsCompressor();
+    limiter.threshold.value = -14;
+    limiter.knee.value = 18;
+    limiter.ratio.value = 3;
+    limiter.attack.value = 0.004;
+    limiter.release.value = 0.14;
+
     avatarAnalyser = avatarAudioCtx.createAnalyser();
     avatarAnalyser.fftSize = 128;
     avatarData = new Uint8Array(avatarAnalyser.frequencyBinCount);
-    src.connect(avatarAnalyser);
+
+    src.connect(highpass);
+    highpass.connect(presence);
+    presence.connect(deBuzz);
+    deBuzz.connect(limiter);
+    limiter.connect(avatarAnalyser);
     avatarAnalyser.connect(avatarAudioCtx.destination);
   } catch {
     avatarAnalyser = null;

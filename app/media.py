@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 from fastapi import HTTPException
 from pypdf import PdfReader
 
-from . import pocket_voice, pronunciation, supertonic_voice
+from . import audio_clean, pocket_voice, pronunciation, supertonic_voice
 
 AUDIO = {".wav", ".mp3", ".ogg", ".webm", ".m4a", ".mp4", ".mov", ".mkv", ".flac"}
 TEXT_DOCS = {".md", ".srt", ".vtt"}
@@ -441,11 +441,13 @@ def synthesize(action, language="fr", text="", voice="", rate=1.0):
             pace = PIPER_PACE.get(voice, 1.12)
             config = SynthesisConfig(
                 speaker_id=speaker_id,
-                volume=0.78,
+                volume=0.85,
                 length_scale=(engine.config.length_scale * pace) / rate,
+                noise_scale=0.52,
+                noise_w_scale=0.72,
             )
             engine.synthesize_wav(spoken, audio, syn_config=config)
-        return output.getvalue()
+        return audio_clean.clean_wav_bytes(output.getvalue(), neural_local=True)
     except Exception as exc:
         raise HTTPException(503, "La synthèse Piper locale a échoué.") from exc
 

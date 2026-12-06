@@ -12,7 +12,7 @@ import wave
 
 from fastapi import HTTPException
 
-from . import diagnostics, pronunciation
+from . import audio_clean, diagnostics, pronunciation
 
 EDGE_VOICES = [
     ("fr-FR-VivienneMultilingualNeural", "Edge · Vivienne (FR Multilingue · Gratuit)"),
@@ -79,7 +79,7 @@ def _mp3_bytes_to_wav(mp3_bytes: bytes) -> bytes:
     with wave.open(wav_buf, "wb") as writer:
         writer.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
         writer.writeframes(samples)
-    return wav_buf.getvalue()
+    return audio_clean.clean_wav_bytes(wav_buf.getvalue(), neural_local=False)
 
 
 def _norm_sync_token(text: str) -> str:

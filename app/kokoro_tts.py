@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import diagnostics, pronunciation
+from . import audio_clean, diagnostics, pronunciation
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -160,7 +160,15 @@ def kokoro_read_aloud(text: str, voice: str = "", rate: float = 1.0, language: s
             for idx, chunk in enumerate(chunks):
                 samples, sr = kokoro.create(chunk, voice=chosen_voice, speed=speed, lang=lang_code)
                 sample_rate = int(sr or 24000)
-                segments.append(np.asarray(samples, dtype=np.float32))
+                seg = np.asarray(samples, dtype=np.float32)
+                # Smooth 8 ms micro-fade on each segment join to avoid any boundary clicks
+                fn = min(int(sample_rate * 0.008), seg.size // 4)
+                if fn > 2:
+                    ramp = np.linspace(0.0, 1.0, fn, dtype=np.float32)
+                    seg = seg.copy()
+                    seg[:fn] *= ramp
+                    seg[-fn:] *= ramp[::-1]
+                segments.append(seg)
                 if idx < len(chunks) - 1:
                     segments.append(np.zeros(int(sample_rate * 0.08), dtype=np.float32))
     except HTTPException:
@@ -169,15 +177,14 @@ def kokoro_read_aloud(text: str, voice: str = "", rate: float = 1.0, language: s
         raise HTTPException(503, f"Synthèse Kokoro locale échouée : {exc}") from exc
 
     merged = np.concatenate(segments) if len(segments) > 1 else segments[0]
-    clipped = np.clip(merged, -1.0, 1.0)
-    pcm16 = (clipped * 32767.0).astype("<i2")
+    pcm_bytes = audio_clean.clean_pcm_float32(merged, sample_rate, neural_local=True)
 
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
-        wf.writeframes(pcm16.tobytes())
+        wf.writeframes(pcm_bytes)
     wav_bytes = buf.getvalue()
     label = _KOKORO_LABEL.get(chosen_voice, f"Kokoro · {chosen_voice}")
     diagnostics.log_event(
