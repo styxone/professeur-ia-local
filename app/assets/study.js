@@ -7027,6 +7027,46 @@ async function continueFromCenterScreen() {
   await nextChapter();
 }
 
+async function previousStep() {
+  if (!state.doc) return;
+  showReaderQuiz(null);
+  if (guidedLesson?.chapters?.length) {
+    if (guidedLesson.index <= 0) {
+      notice(t("Vous êtes déjà à la première étape du cours.", "You are already on the first step of the course."));
+      return;
+    }
+    const prevIdx = guidedLesson.index - 1;
+    const prevCh = guidedLesson.chapters[prevIdx];
+    guidedLesson.index = prevIdx;
+    guidedLesson.firstPage = prevCh?.start ?? null;
+    guidedLesson.quiz = "";
+    if (preview && prevCh?.start) {
+      await navigateReaderPage(prevCh.start, {forceTeach: true});
+    } else {
+      await teachChapter();
+    }
+    return;
+  }
+  if (preview) {
+    const cur = selectedPage();
+    if (cur <= 1) {
+      notice(t("Vous êtes déjà à la première étape du cours.", "You are already on the first step of the course."));
+      return;
+    }
+    let targetPage = cur - 1;
+    if (courseOutlineChapters.length) {
+      const curIdx = courseOutlineChapters.findIndex(ch => cur >= ch.start && cur <= ch.end);
+      if (curIdx > 0) {
+        const prevStart = courseOutlineChapters[curIdx - 1].start;
+        if (prevStart && prevStart < cur) targetPage = prevStart;
+      }
+    }
+    await navigateReaderPage(targetPage, {forceTeach: true});
+    return;
+  }
+  notice(t("Vous êtes déjà à la première étape du cours.", "You are already on the first step of the course."));
+}
+
 async function nextChapter() {
   if (!guidedLesson) {
     await sendTutor("next", t("Passons à la prochaine étape.", "Let's move to the next step."));
@@ -7043,6 +7083,7 @@ async function nextChapter() {
   guidedLesson.firstPage = null;
   await teachChapter();
 }
+byId("prevStep")?.addEventListener("click", () => void previousStep());
 bind("next", nextChapter);
 bind("continueLesson", nextChapter);
 bind("generateSummary", () => generateStudyAid("summary"));
@@ -8901,10 +8942,27 @@ byId("settingsDialog")?.addEventListener("click", event => {
     showReaderQuiz(null);
     void run(continueFromCenterScreen, t("🧠 Poursuite du cours en cours…", "🧠 Continuing course…"));
   });
+  byId("readerPrevStepBtn")?.addEventListener("click", () => {
+    window.enterCourseFocusMode?.();
+    void previousStep();
+  });
   byId("readerNextStepBtn")?.addEventListener("click", () => {
     showReaderQuiz(null);
+    window.enterCourseFocusMode?.();
+    if (activeLessonRunning || state.speech || readerHighlightState.speaking) {
+      if (guidedLesson?.chapters?.length && guidedLesson.index + 1 < guidedLesson.chapters.length) {
+        const nextCh = guidedLesson.chapters[guidedLesson.index + 1];
+        if (preview && nextCh?.start) {
+          void navigateReaderPage(nextCh.start, {forceTeach: true});
+          return;
+        }
+      }
+      if (preview && selectedPage() < preview.pages) {
+        void navigateReaderPage(selectedPage() + 1, {forceTeach: true});
+        return;
+      }
+    }
     void run(async () => {
-      window.enterCourseFocusMode?.();
       if (guidedLesson) {
         await nextChapter();
         return;
