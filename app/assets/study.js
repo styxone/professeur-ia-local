@@ -3397,15 +3397,15 @@ function activeAvatarVideoUrl(kind) {
   if (kind === "custom" && avatarCustomType === "video" && avatarMediaUrl) return avatarMediaUrl;
   return AVATAR_VIDEOS[kind] || "";
 }
-const VALID_AVATAR_STYLES = new Set(["anime", "anime-f", "anime-m", "auto", "temi", "male", "cartoon", "custom", "off"]);
-if (localStorage.getItem("studyAvatarMigrated") !== "anime-studio-v1") {
-  localStorage.setItem("studyAvatarMigrated", "anime-studio-v1");
-  localStorage.setItem("studyAvatarStyle", "anime");
+const VALID_AVATAR_STYLES = new Set(["duo", "duo-f", "duo-m", "anime", "anime-f", "anime-m", "auto", "temi", "male", "cartoon", "custom", "off"]);
+if (localStorage.getItem("studyAvatarMigrated") !== "duo-perso-v1") {
+  localStorage.setItem("studyAvatarMigrated", "duo-perso-v1");
+  localStorage.setItem("studyAvatarStyle", "duo");
 }
 let avatarStyle = VALID_AVATAR_STYLES.has(localStorage.getItem("studyAvatarStyle"))
   ? localStorage.getItem("studyAvatarStyle")
-  : "anime";
-if (avatarStyle === "custom" && !avatarMediaUrl) avatarStyle = "anime";
+  : "duo";
+if (avatarStyle === "custom" && !avatarMediaUrl) avatarStyle = "duo";
 let animeAvatarEngine = null;
 function ensureAnimeEngine() {
   const cv = byId("profAnimeCanvas");
@@ -3414,12 +3414,15 @@ function ensureAnimeEngine() {
   }
   return animeAvatarEngine;
 }
+function isDuoAvatarKind(kind) {
+  return kind === "duo" || kind === "duo-f" || kind === "duo-m";
+}
 function isAnimeAvatarKind(kind) {
-  return kind === "anime" || kind === "anime-f" || kind === "anime-m";
+  return isDuoAvatarKind(kind) || kind === "anime" || kind === "anime-f" || kind === "anime-m";
 }
 function animeAvatarGender(kind) {
-  if (kind === "anime-m") return "male";
-  if (kind === "anime-f") return "female";
+  if (kind === "anime-m" || kind === "duo-m") return "male";
+  if (kind === "anime-f" || kind === "duo-f") return "female";
   return isMaleVoiceActive() ? "male" : "female";
 }
 let avatarPoseIdx = 0;
@@ -3453,6 +3456,11 @@ function setAvatarPoseLayer(idx) {
 
 function avatarSpeakingLabel() {
   const kind = resolvedAvatarKind();
+  if (isDuoAvatarKind(kind)) {
+    return animeAvatarGender(kind) === "male"
+      ? t("Atlas explique…", "Atlas explains…")
+      : t("Nova explique…", "Nova explains…");
+  }
   if (isAnimeAvatarKind(kind)) {
     return animeAvatarGender(kind) === "male"
       ? t("Léo explique…", "Léo explains…")
@@ -3469,6 +3477,9 @@ function syncAvatarPickerUi() {
   const btn = byId("openAvatarPicker");
   const kind = resolvedAvatarKind();
   const labels = {
+    duo: animeAvatarGender("duo") === "male" ? t("🎭 Atlas (IA)", "🎭 Atlas (AI)") : t("🎭 Nova (IA)", "🎭 Nova (AI)"),
+    "duo-f": t("🎭 Nova (IA)", "🎭 Nova (AI)"),
+    "duo-m": t("🎭 Atlas (IA)", "🎭 Atlas (AI)"),
     anime: animeAvatarGender("anime") === "male" ? t("🎭 Léo (Animé)", "🎭 Léo (Anime)") : t("🎭 Aria (Animé)", "🎭 Aria (Anime)"),
     "anime-f": t("🎭 Aria (Animé)", "🎭 Aria (Anime)"),
     "anime-m": t("🎭 Léo (Animé)", "🎭 Léo (Anime)"),
@@ -3638,6 +3649,7 @@ function setProfessorAvatar(mode) {
     const kPaused = resolvedAvatarKind();
     if (isAnimeAvatarKind(kPaused)) {
       ensureAnimeEngine()?.updateAndDraw({
+        style: isDuoAvatarKind(kPaused) ? "duo" : "anime",
         gender: animeAvatarGender(kPaused),
         language: byId("language")?.value || "fr",
         speaking: false,
@@ -3704,6 +3716,7 @@ function setProfessorAvatar(mode) {
       const activeWordEl = karaokeState?.words?.[karaokeState.lastWordIdx];
       ensureAnimeEngine()?.updateAndDraw({
         ts,
+        style: isDuoAvatarKind(activeKind) ? "duo" : "anime",
         gender: animeAvatarGender(activeKind),
         language: byId("language")?.value || "fr",
         speaking: speakingNow,

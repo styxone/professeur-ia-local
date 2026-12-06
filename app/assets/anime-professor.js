@@ -40,9 +40,57 @@
     };
   }
 
+  const DUO_PROFILES = {
+    female: {
+      src: "/assets/avatar-duo-female.png?v=originkit-v32",
+      skin: "rgb(243, 212, 207)",
+      lip: "rgb(214, 114, 128)",
+      lipDark: "rgb(176, 76, 92)",
+      mouthX: 201,
+      mouthY: 249,
+      maskX: 162,
+      maskY: 237,
+      maskW: 78,
+      maskH: 25,
+      leftEye: { x: 159, y: 180, rx: 22, ry: 11.5 },
+      rightEye: { x: 237.5, y: 180, rx: 22, ry: 11.5 },
+      lensTint: "rgba(186, 224, 245, 0.24)",
+      aura: "rgba(45, 212, 191, ",
+    },
+    male: {
+      src: "/assets/avatar-duo-male.png?v=originkit-v32",
+      skin: "rgb(240, 199, 177)",
+      lip: "rgb(212, 124, 130)",
+      lipDark: "rgb(175, 88, 96)",
+      mouthX: 199,
+      mouthY: 253,
+      maskX: 163,
+      maskY: 243,
+      maskW: 72,
+      maskH: 26,
+      leftEye: { x: 162, y: 184.5, rx: 21, ry: 12 },
+      rightEye: { x: 237, y: 184.5, rx: 21, ry: 12 },
+      lensTint: "rgba(186, 224, 245, 0.20)",
+      aura: "rgba(56, 189, 248, ",
+    },
+  };
+
+  const duoImages = {};
+  function getDuoImage(gender) {
+    const key = gender === "male" ? "male" : "female";
+    if (!duoImages[key]) {
+      const img = new Image();
+      img.decoding = "async";
+      img.src = DUO_PROFILES[key].src;
+      duoImages[key] = img;
+    }
+    return duoImages[key];
+  }
+
   function createEngine(canvas) {
     const ctx = canvas.getContext("2d");
     const state = {
+      style: "anime",
       gender: "female", // "female" (Aria) | "male" (Léo)
       language: "fr",
       speaking: false,
@@ -585,12 +633,192 @@
       c.restore();
     }
 
+    function drawPortraitPuppet(c, t, isMale) {
+      const key = isMale ? "male" : "female";
+      const prof = DUO_PROFILES[key];
+      const img = getDuoImage(key);
+      const activeSpeak = state.speaking && !state.paused;
+      const wordStr = String(state.currentWord || "");
+      const isCurious = /\?/.test(wordStr);
+      const isHappy = /(!|bravo|parfait|excellent|super|génial|great|awesome)/i.test(wordStr);
+
+      // Subtle backdrop gradient while image loads
+      const bg = c.createLinearGradient(0, 0, 180, 180);
+      bg.addColorStop(0, isMale ? "#10233a" : "#1b0b3d");
+      bg.addColorStop(1, isMale ? "#1e3a52" : "#0b1a33");
+      c.fillStyle = bg;
+      c.fillRect(0, 0, 180, 180);
+
+      c.save();
+      // Natural head breathing, nod, and slight tilt toward the lesson
+      const breatheY = Math.sin(t * 2.0) * 1.1;
+      const headScale = 1.07 + state.smoothLevel * 0.014;
+      const tilt = state.headTilt * 0.72 + (isCurious ? 0.045 : 0);
+      const tx = 90 + state.headX * 0.75 + (activeSpeak && state.followingCourse ? state.gazeX * 1.6 : 0);
+      const ty = 92 + breatheY + state.headNod * 0.55;
+
+      c.translate(tx, ty);
+      c.rotate(tilt);
+      c.scale(headScale, headScale);
+
+      // Map 400x400 image cleanly onto [-90..90, -90..90]
+      const scale = 180 / 400;
+      c.translate(-90, -90);
+      c.scale(scale, scale);
+
+      if (img && img.complete && img.naturalWidth > 0) {
+        c.drawImage(img, 0, 0, 400, 400);
+
+        // 1. Realistic smooth blinking eyelids (calibrated to each portrait's exact eye ellipses)
+        if (state.blink > 0.04) {
+          const b = clamp(state.blink, 0, 1);
+          [prof.leftEye, prof.rightEye].forEach((eye) => {
+            c.save();
+            c.beginPath();
+            c.ellipse(eye.x, eye.y, eye.rx + 1, eye.ry + 1, 0, 0, Math.PI * 2);
+            c.clip();
+            // Upper eyelid sweeps down smoothly
+            const lidBottom = eye.y - eye.ry + b * (eye.ry * 2.15);
+            c.fillStyle = prof.skin;
+            c.fillRect(eye.x - eye.rx - 2, eye.y - eye.ry - 2, (eye.rx + 2) * 2, Math.max(0, lidBottom - (eye.y - eye.ry - 2)));
+            // Preserve subtle blue glass tint over closed eyelid
+            c.fillStyle = prof.lensTint;
+            c.fillRect(eye.x - eye.rx - 2, eye.y - eye.ry - 2, (eye.rx + 2) * 2, Math.max(0, lidBottom - (eye.y - eye.ry - 2)));
+            // Crisp upper lash line along eyelid edge
+            c.strokeStyle = "#2b1d1d";
+            c.lineWidth = 3.2;
+            c.lineCap = "round";
+            c.beginPath();
+            c.moveTo(eye.x - eye.rx * 0.9, lidBottom);
+            c.quadraticCurveTo(eye.x, lidBottom + (b > 0.7 ? 3.5 : -2.0), eye.x + eye.rx * 0.9, lidBottom);
+            c.stroke();
+            c.restore();
+          });
+        }
+
+        // 2. Seamless 6-viseme AI-synced animated mouth (exact skin mask + vector lips/teeth/tongue)
+        const normW = clamp(state.mW / 14.5, 0.55, 1.2);
+        const normH = clamp((state.mH - 1.5) / 13.0, 0, 1);
+        if (normH > 0.06 || activeSpeak || isHappy) {
+          // Soft-edged skin mask strictly over closed lips (never touching nose)
+          c.save();
+          c.fillStyle = prof.skin;
+          c.beginPath();
+          c.roundRect(prof.maskX, prof.maskY, prof.maskW, prof.maskH, 12);
+          c.fill();
+
+          const mx = prof.mouthX;
+          const my = prof.mouthY + normH * 2.2;
+          const halfW = (26 * normW) * (1 - state.mRound * 0.34);
+          const halfH = Math.max(1.5, normH * 13.0);
+          const smileLift = (state.mSmile + (isHappy ? 0.4 : 0)) * 4.5;
+
+          if (normH <= 0.12) {
+            // Expressive closed smile matching original vector style
+            c.fillStyle = prof.lip;
+            c.beginPath();
+            c.moveTo(mx - halfW, my - smileLift * 0.35);
+            c.quadraticCurveTo(mx - halfW * 0.35, my - 5.2, mx, my - 2.8);
+            c.quadraticCurveTo(mx + halfW * 0.35, my - 5.2, mx + halfW, my - smileLift * 0.35);
+            c.quadraticCurveTo(mx, my + 7.0 + smileLift * 0.18, mx - halfW, my - smileLift * 0.35);
+            c.closePath();
+            c.fill();
+
+            c.strokeStyle = prof.lipDark;
+            c.lineWidth = 1.8;
+            c.lineCap = "round";
+            c.beginPath();
+            c.moveTo(mx - halfW * 0.92, my - smileLift * 0.3);
+            c.quadraticCurveTo(mx, my + 2.0 + smileLift * 0.16, mx + halfW * 0.92, my - smileLift * 0.3);
+            c.stroke();
+          } else {
+            // Outer lip contour
+            c.fillStyle = prof.lip;
+            c.beginPath();
+            c.ellipse(mx, my + 1.2, halfW + 4.2, halfH + 4.8, 0, 0, Math.PI * 2);
+            c.fill();
+
+            // Inner dark vocal cavity
+            c.save();
+            c.beginPath();
+            if (state.mRound > 0.55) {
+              c.ellipse(mx, my + 1.2, halfW * 0.84, halfH * 0.94, 0, 0, Math.PI * 2);
+            } else {
+              c.moveTo(mx - halfW, my - smileLift * 0.22);
+              c.quadraticCurveTo(mx, my - halfH * 0.62, mx + halfW, my - smileLift * 0.22);
+              c.quadraticCurveTo(mx + halfW * 0.78, my + halfH * 1.12, mx, my + halfH * 1.12);
+              c.quadraticCurveTo(mx - halfW * 0.78, my + halfH * 1.12, mx - halfW, my - smileLift * 0.22);
+            }
+            c.closePath();
+            c.fillStyle = "#5c1b28";
+            c.fill();
+            c.clip();
+
+            // Subtle upper teeth
+            if (normH > 0.22) {
+              c.fillStyle = "#fff9f5";
+              c.beginPath();
+              c.roundRect(mx - halfW * 0.74, my - halfH * 0.64, halfW * 1.48, Math.min(5.2, halfH * 0.45), 2.5);
+              c.fill();
+            }
+            // Warm tongue
+            c.fillStyle = "#d95d74";
+            c.beginPath();
+            c.ellipse(mx, my + halfH * 0.9, halfW * 0.58, halfH * 0.54, 0, 0, Math.PI * 2);
+            c.fill();
+            c.restore();
+
+            // Subtle lip outline
+            c.strokeStyle = prof.lipDark;
+            c.lineWidth = 1.6;
+            c.beginPath();
+            c.moveTo(mx - halfW - 2.5, my - smileLift * 0.22);
+            c.quadraticCurveTo(mx, my - halfH - 2.8, mx + halfW + 2.5, my - smileLift * 0.22);
+            c.stroke();
+          }
+          c.restore();
+        }
+      }
+      c.restore();
+
+      // Live audio equalizer & FR/EN badge overlay
+      const langLabel = String(state.language || "fr").toUpperCase().slice(0, 2);
+      c.save();
+      c.fillStyle = "rgba(8, 15, 32, 0.78)";
+      c.strokeStyle = prof.aura + "0.65)";
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.roundRect(10, 10, 32, 17, 8.5);
+      c.fill();
+      c.stroke();
+      c.fillStyle = "#e0f2fe";
+      c.font = "700 9.5px 'Segoe UI', system-ui, sans-serif";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.fillText(langLabel, 26, 18.8);
+
+      // Voice-reactive mini waveform pill bottom-right
+      if (activeSpeak) {
+        c.fillStyle = "rgba(8, 15, 32, 0.72)";
+        c.beginPath();
+        c.roundRect(132, 154, 38, 16, 8);
+        c.fill();
+        for (let b = 0; b < 5; b++) {
+          const bh = 3 + Math.abs(Math.sin(t * 9 + b * 1.15)) * (2 + state.smoothLevel * 8);
+          c.fillStyle = b % 2 === 0 ? "#2dd4bf" : "#38bdf8";
+          c.fillRect(139 + b * 5.2, 162 - bh / 2, 3.0, bh);
+        }
+      }
+      c.restore();
+    }
+
     function updateAndDraw(opts = {}) {
       const ts = opts.ts || performance.now();
       const dt = clamp((ts - state.lastTs) / 1000, 0.001, 0.06);
       state.lastTs = ts;
       const t = ts * 0.001;
 
+      if (opts.style) state.style = opts.style;
       if (opts.gender) state.gender = opts.gender;
       if (opts.language) state.language = opts.language;
       if (typeof opts.speaking === "boolean") state.speaking = opts.speaking;
@@ -659,10 +887,14 @@
       ctx.roundRect(4, 4, 172, 172, 22);
       ctx.clip();
 
-      drawBackground(ctx, t, isMale, state.language, state.smoothLevel);
-      const breathe = Math.sin(t * 1.9);
-      drawTorsoAndArms(ctx, t, isMale, breathe, state.smoothLevel);
-      drawHead(ctx, t, isMale);
+      if (state.style === "duo") {
+        drawPortraitPuppet(ctx, t, isMale);
+      } else {
+        drawBackground(ctx, t, isMale, state.language, state.smoothLevel);
+        const breathe = Math.sin(t * 1.9);
+        drawTorsoAndArms(ctx, t, isMale, breathe, state.smoothLevel);
+        drawHead(ctx, t, isMale);
+      }
 
       // Subtle glowing border synced to speaking voice
       ctx.strokeStyle = isMale

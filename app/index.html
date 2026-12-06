@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=originkit-v31">
-  <script src="/assets/particle-drift.js?v=originkit-v31" defer></script>
-  <script src="/assets/anime-professor.js?v=originkit-v31" defer></script>
-  <script src="/assets/onboarding-tour.js?v=originkit-v31" defer></script>
-  <script src="/assets/study.js?v=originkit-v31" defer></script>
+  <link rel="stylesheet" href="/assets/study.css?v=originkit-v32">
+  <script src="/assets/particle-drift.js?v=originkit-v32" defer></script>
+  <script src="/assets/anime-professor.js?v=originkit-v32" defer></script>
+  <script src="/assets/onboarding-tour.js?v=originkit-v32" defer></script>
+  <script src="/assets/study.js?v=originkit-v32" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -1141,7 +1141,25 @@
     </div>
     <p class="hint" data-en="The avatar appears automatically when the professor explains, pauses on Pause, and hides on Stop.">L’avatar apparaît automatiquement quand le professeur explique, se fige en pause et disparaît à l’arrêt.</p>
     <div class="avatar-choice-grid" role="group" aria-label="Choix de l’avatar">
-      <button type="button" class="avatar-choice-card" data-avatar-choice="anime" aria-pressed="true">
+      <button type="button" class="avatar-choice-card" data-avatar-choice="duo" aria-pressed="true">
+        <span class="avatar-choice-duo" aria-hidden="true">
+          <img src="/assets/avatar-duo-female.png?v=originkit-v32" alt="">
+          <img src="/assets/avatar-duo-male.png?v=originkit-v32" alt="">
+        </span>
+        <strong data-en="My AI Duo (Nova &amp; Atlas)">Duo Perso IA (Nova &amp; Atlas)</strong>
+        <span data-en="Your avatars · Live AI lip-sync">Vos avatars · Synchro lèvres IA</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="duo-f" aria-pressed="false">
+        <img class="avatar-choice-thumb" src="/assets/avatar-duo-female.png?v=originkit-v32" alt="Nova">
+        <strong data-en="Nova (Your Female AI)">Nova (Avatar Féminin IA)</strong>
+        <span data-en="Live lip-sync, blink &amp; gaze">Synchro lèvres, clignements &amp; voix</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="duo-m" aria-pressed="false">
+        <img class="avatar-choice-thumb" src="/assets/avatar-duo-male.png?v=originkit-v32" alt="Atlas">
+        <strong data-en="Atlas (Your Male AI)">Atlas (Avatar Masculin IA)</strong>
+        <span data-en="Live lip-sync, blink &amp; gaze">Synchro lèvres, clignements &amp; voix</span>
+      </button>
+      <button type="button" class="avatar-choice-card" data-avatar-choice="anime" aria-pressed="false">
         <span class="avatar-choice-thumb avatar-choice-icon avatar-choice-anime" aria-hidden="true">✨</span>
         <strong data-en="Anime Studio (Auto FR/EN)">Animé Studio (Aria &amp; Léo)</strong>
         <span data-en="Lip-sync + course gaze (FR/EN)">Synchro lèvres + suivi du cours</span>
