@@ -1092,8 +1092,139 @@ function splitSentences(text) {
   }
 }
 
+let readerSelectionPopEl = null;
+
+function ensureReaderSelectionPop() {
+  if (readerSelectionPopEl && document.body.contains(readerSelectionPopEl)) return readerSelectionPopEl;
+  const pop = node("div", undefined, "reader-selection-pop");
+  pop.id = "readerSelectionPop";
+  pop.hidden = true;
+  pop.setAttribute("role", "toolbar");
+  pop.setAttribute("aria-label", t("Actions sur le passage sélectionné", "Actions for selected passage"));
+
+  const askBtn = button(t("💬 Demander au professeur", "💬 Ask the professor"), () => {
+    const excerpt = pop.dataset.excerpt || "";
+    hideReaderSelectionPop();
+    if (excerpt) void run(() => explainSelectedPassage(excerpt, {exampleOnly: false}));
+  });
+  askBtn.className = "para-ask-btn primary";
+
+  const exBtn = button(t("💡 Exemple", "💡 Example"), () => {
+    const excerpt = pop.dataset.excerpt || "";
+    hideReaderSelectionPop();
+    if (excerpt) void run(() => explainSelectedPassage(excerpt, {exampleOnly: true}));
+  });
+  exBtn.className = "para-ask-btn";
+
+  pop.append(askBtn, exBtn);
+  document.body.append(pop);
+  readerSelectionPopEl = pop;
+  return pop;
+}
+
+function hideReaderSelectionPop() {
+  if (readerSelectionPopEl) {
+    readerSelectionPopEl.hidden = true;
+    readerSelectionPopEl.dataset.excerpt = "";
+  }
+}
+
+async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl = null} = {}) {
+  const clean = String(excerpt || "").replace(/\s+/g, " ").trim().slice(0, 1200);
+  if (!clean || !state.doc) return;
+  const page = selectedPage();
+  const box = byId("pdfText");
+  if (sectionEl && box) {
+    box.querySelectorAll(".reader-section.is-teaching").forEach(el => el.classList.remove("is-teaching"));
+    sectionEl.classList.add("is-teaching");
+    readerHighlightState.activeSectionIdx = Number(sectionEl.dataset.sectionIdx) || 0;
+  }
+  dismissReaderQuiz();
+  stopSpeaking();
+  const isEn = byId("language")?.value === "en";
+  const prompt = exampleOnly
+    ? (isEn
+      ? `Give a clear, concrete real-world example to illustrate this exact passage from page ${page}: "${clean}"`
+      : `Donne un exemple concret et très simple de la vie réelle pour illustrer exactement ce paragraphe (page ${page}) : « ${clean} »`)
+    : (isEn
+      ? `Re-explain this exact paragraph from page ${page} in very simple, clear words with a concrete example so the student understands it completely: "${clean}"`
+      : `Réexplique très clairement et simplement ce paragraphe précis de la page ${page}, en mots accessibles avec un exemple concret, pour que l’élève comprenne parfaitement : « ${clean} »`);
+
+  notice(exampleOnly
+    ? t("💡 Le professeur prépare un exemple concret pour ce paragraphe…", "💡 Professor is preparing a concrete example for this paragraph…")
+    : t("💬 Le professeur réexplique le paragraphe sélectionné…", "💬 Professor is re-explaining the selected paragraph…"));
+  processingBar.start(
+    exampleOnly ? t("💡 Exemple concret sur le paragraphe…", "💡 Concrete example for paragraph…") : t("💬 Réexplication du paragraphe…", "💬 Re-explaining paragraph…"),
+    "lesson",
+    8
+  );
+  let audio;
+  const reply = await sendTutor(
+    "question",
+    prompt,
+    [page],
+    false,
+    false,
+    false,
+    undefined,
+    false,
+    r => {
+      audio = playTutorReply({text: r.answer, language: r.language});
+    },
+    undefined,
+    true
+  );
+  await audio;
+  if (reply?.visual) {
+    showReaderVisual(reply.visual, Boolean(reply.illustration || reply.visual.kind !== "bars"));
+  }
+}
+
+document.addEventListener("mouseup", () => {
+  setTimeout(() => {
+    const box = byId("pdfText");
+    if (!box || box.hidden) {
+      hideReaderSelectionPop();
+      return;
+    }
+    const sel = window.getSelection?.();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) {
+      hideReaderSelectionPop();
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!box.contains(range.commonAncestorContainer)) {
+      hideReaderSelectionPop();
+      return;
+    }
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (text.length < 8) {
+      hideReaderSelectionPop();
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) return;
+    const pop = ensureReaderSelectionPop();
+    pop.dataset.excerpt = text;
+    pop.hidden = false;
+    const pw = pop.offsetWidth || 280;
+    const ph = pop.offsetHeight || 38;
+    const left = Math.max(12, Math.min(window.innerWidth - pw - 12, rect.left + rect.width / 2 - pw / 2));
+    const top = rect.top > ph + 16 ? rect.top - ph - 10 : Math.min(window.innerHeight - ph - 12, rect.bottom + 10);
+    pop.style.left = Math.round(left) + "px";
+    pop.style.top = Math.round(top) + "px";
+  }, 10);
+});
+
+document.addEventListener("mousedown", event => {
+  if (readerSelectionPopEl && !readerSelectionPopEl.hidden && !readerSelectionPopEl.contains(event.target)) {
+    hideReaderSelectionPop();
+  }
+});
+
 function renderReaderText(rawText) {
   const box = byId("pdfText");
+  hideReaderSelectionPop();
   const blocks = String(rawText || "").split(/\n+/).map(line => line.trim()).filter(Boolean);
   if (!blocks.length) {
     box.replaceChildren();
@@ -1102,16 +1233,38 @@ function renderReaderText(rawText) {
   box.replaceChildren(...blocks.map((line, index) => {
     const div = node("div", undefined, "reader-section" + (index === 0 ? " reader-section-heading" : ""));
     div.dataset.sectionIdx = String(index);
+    div.dataset.rawText = line;
     const sentences = index === 0 ? [line] : splitSentences(line);
     sentences.forEach((sentence, sIdx) => {
       const span = node("span", sentence, "reader-sentence");
       span.dataset.sentenceIdx = String(sIdx);
       div.append(span);
     });
+    if (line.length >= 16) {
+      const askBar = node("div", undefined, "para-ask-bar");
+      const askBtn = button(t("💬 Demander au professeur", "💬 Ask the professor"), event => {
+        event.stopPropagation();
+        void run(() => explainSelectedPassage(line, {exampleOnly: false, sectionEl: div}));
+      });
+      askBtn.className = "para-ask-btn primary";
+      askBtn.title = t("Demander au professeur de réexpliquer ce paragraphe simplement", "Ask the professor to re-explain this paragraph simply");
+      const exBtn = button(t("💡 Exemple", "💡 Example"), event => {
+        event.stopPropagation();
+        void run(() => explainSelectedPassage(line, {exampleOnly: true, sectionEl: div}));
+      });
+      exBtn.className = "para-ask-btn";
+      exBtn.title = t("Demander un exemple concret pour ce paragraphe", "Ask for a concrete example for this paragraph");
+      askBar.append(askBtn, exBtn);
+      div.append(askBar);
+    }
     div.addEventListener("click", () => {
-      box.querySelectorAll(".reader-section.is-teaching").forEach(el => el.classList.remove("is-teaching"));
+      const sel = window.getSelection?.();
+      if (sel && !sel.isCollapsed && sel.toString().trim().length >= 8) return;
+      box.querySelectorAll(".reader-section.is-teaching, .reader-section.is-selected-para").forEach(el => {
+        el.classList.remove("is-teaching", "is-selected-para");
+      });
       box.querySelectorAll(".reader-sentence.is-matching-line").forEach(el => el.classList.remove("is-matching-line"));
-      div.classList.add("is-teaching");
+      div.classList.add("is-teaching", "is-selected-para");
       readerHighlightState.activeSectionIdx = index;
     });
     return div;
@@ -1322,7 +1475,8 @@ function applyReaderHighlightToDom() {
   let bestIdx = -1;
   let bestScore = 0;
   sections.forEach((el, idx) => {
-    const words = new Set(foldHighlightTokens(el.textContent));
+    const raw = el.dataset.rawText || [...el.querySelectorAll(".reader-sentence")].map(s => s.textContent).join(" ") || el.textContent;
+    const words = new Set(foldHighlightTokens(raw));
     if (!words.size) return;
     let hits = 0;
     for (const w of words) if (queryTokens.has(w)) hits++;

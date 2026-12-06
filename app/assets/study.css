@@ -5979,3 +5979,71 @@ body.avatar-dock-visible #pdfText {
   transform: translateY(-1px);
   box-shadow: 0 0 14px rgba(251, 191, 36, 0.35);
 }
+
+/* ───────────────────────── CONTEXTUAL PARAGRAPH "ASK PROFESSOR" BUTTON & SELECTION POPOVER ───────────────────────── */
+#pdfText .reader-section {
+  position: relative;
+  cursor: pointer;
+}
+.para-ask-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .4rem;
+  margin-top: .5rem;
+  opacity: 0;
+  max-height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transform: translateY(-3px);
+  transition: opacity .2s ease, max-height .22s ease, transform .2s ease, margin-top .2s ease;
+}
+#pdfText .reader-section:hover .para-ask-bar,
+#pdfText .reader-section.is-selected-para .para-ask-bar,
+#pdfText .reader-section:focus-within .para-ask-bar {
+  opacity: 1;
+  max-height: 46px;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+#pdfText .reader-section.is-selected-para {
+  border-color: rgba(45, 212, 191, 0.72);
+  box-shadow: 0 0 22px rgba(45, 212, 191, 0.2);
+}
+.para-ask-btn {
+  padding: .28rem .72rem !important;
+  font-size: .78rem !important;
+  font-weight: 700 !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(56, 189, 248, 0.48) !important;
+  background: rgba(15, 23, 42, 0.86) !important;
+  color: #e0f2fe !important;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.para-ask-btn.primary {
+  background: linear-gradient(135deg, #14b8a6, #38bdf8) !important;
+  border-color: #2dd4bf !important;
+  color: #051320 !important;
+  box-shadow: 0 4px 14px rgba(45, 212, 191, 0.34);
+}
+.para-ask-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+.reader-selection-pop {
+  position: fixed;
+  z-index: 235;
+  display: flex;
+  align-items: center;
+  gap: .38rem;
+  padding: .34rem .45rem;
+  border-radius: 999px;
+  border: 1.5px solid rgba(45, 212, 191, 0.85);
+  background: rgba(8, 16, 36, 0.96);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 22px rgba(45, 212, 191, 0.35);
+  backdrop-filter: blur(10px);
+}
+.reader-selection-pop[hidden] {
+  display: none;
+}
