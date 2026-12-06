@@ -97,6 +97,8 @@ let guidedLesson = null;
 let queuedLesson = null;
 let lessonStarting = false;
 let courseOutlineChapters = [];
+let activeLessonSeq = 0;
+let activeLessonRunning = false;
 
 const processingAvgSec = {
   general: 8,
@@ -1102,19 +1104,25 @@ function ensureReaderSelectionPop() {
   pop.setAttribute("role", "toolbar");
   pop.setAttribute("aria-label", t("Actions sur le passage sélectionné", "Actions for selected passage"));
 
-  const askBtn = button(t("💬 Demander au professeur", "💬 Ask the professor"), () => {
+  const askBtn = button(t("💬 Demander au professeur", "💬 Ask the professor"), event => {
+    event.preventDefault();
+    event.stopPropagation();
     const excerpt = pop.dataset.excerpt || "";
     hideReaderSelectionPop();
-    if (excerpt) void run(() => explainSelectedPassage(excerpt, {exampleOnly: false}));
+    if (excerpt) void explainSelectedPassage(excerpt, {exampleOnly: false});
   });
   askBtn.className = "para-ask-btn primary";
+  askBtn.addEventListener("mousedown", event => { event.preventDefault(); event.stopPropagation(); });
 
-  const exBtn = button(t("💡 Exemple", "💡 Example"), () => {
+  const exBtn = button(t("💡 Exemple", "💡 Example"), event => {
+    event.preventDefault();
+    event.stopPropagation();
     const excerpt = pop.dataset.excerpt || "";
     hideReaderSelectionPop();
-    if (excerpt) void run(() => explainSelectedPassage(excerpt, {exampleOnly: true}));
+    if (excerpt) void explainSelectedPassage(excerpt, {exampleOnly: true});
   });
   exBtn.className = "para-ask-btn";
+  exBtn.addEventListener("mousedown", event => { event.preventDefault(); event.stopPropagation(); });
 
   pop.append(askBtn, exBtn);
   document.body.append(pop);
@@ -1129,58 +1137,77 @@ function hideReaderSelectionPop() {
   }
 }
 
-async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl = null} = {}) {
+let passageExplainSeq = 0;
+
+async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl = null, customPrompt = "", customNotice = ""} = {}) {
   const clean = String(excerpt || "").replace(/\s+/g, " ").trim().slice(0, 1200);
   if (!clean || !state.doc) return;
+  const mySeq = ++passageExplainSeq;
+  ++activeLessonSeq;
+  activeLessonRunning = false;
+  stopConversationLesson();
   const page = selectedPage();
   const box = byId("pdfText");
   if (sectionEl && box) {
     box.querySelectorAll(".reader-section.is-teaching").forEach(el => el.classList.remove("is-teaching"));
-    sectionEl.classList.add("is-teaching");
+    sectionEl.classList.add("is-teaching", "is-selected-para");
     readerHighlightState.activeSectionIdx = Number(sectionEl.dataset.sectionIdx) || 0;
   }
   dismissReaderQuiz();
   stopSpeaking();
   const isEn = byId("language")?.value === "en";
-  const prompt = exampleOnly
+  const prompt = customPrompt || (exampleOnly
     ? (isEn
       ? `Give a clear, concrete real-world example to illustrate this exact passage from page ${page}: "${clean}"`
       : `Donne un exemple concret et très simple de la vie réelle pour illustrer exactement ce paragraphe (page ${page}) : « ${clean} »`)
     : (isEn
       ? `Re-explain this exact paragraph from page ${page} in very simple, clear words with a concrete example so the student understands it completely: "${clean}"`
-      : `Réexplique très clairement et simplement ce paragraphe précis de la page ${page}, en mots accessibles avec un exemple concret, pour que l’élève comprenne parfaitement : « ${clean} »`);
+      : `Réexplique très clairement et simplement ce paragraphe précis de la page ${page}, en mots accessibles avec un exemple concret, pour que l’élève comprenne parfaitement : « ${clean} »`));
 
-  notice(exampleOnly
+  const label = customNotice || (exampleOnly
     ? t("💡 Le professeur prépare un exemple concret pour ce paragraphe…", "💡 Professor is preparing a concrete example for this paragraph…")
     : t("💬 Le professeur réexplique le paragraphe sélectionné…", "💬 Professor is re-explaining the selected paragraph…"));
-  processingBar.start(
-    exampleOnly ? t("💡 Exemple concret sur le paragraphe…", "💡 Concrete example for paragraph…") : t("💬 Réexplication du paragraphe…", "💬 Re-explaining paragraph…"),
-    "lesson",
-    8
-  );
+  notice(label);
+  processingBar.start(label, "lesson", 8);
+
   let audio;
-  const reply = await sendTutor(
-    "question",
-    prompt,
-    [page],
-    false,
-    false,
-    false,
-    undefined,
-    false,
-    r => {
-      audio = playTutorReply({text: r.answer, language: r.language});
-    },
-    undefined,
-    true
-  );
-  await audio;
-  if (reply?.visual) {
-    showReaderVisual(reply.visual, Boolean(reply.illustration || reply.visual.kind !== "bars"));
+  let reply = null;
+  const speakAnswer = r => {
+    if (mySeq !== passageExplainSeq) return;
+    if (byId("fsVisualCaption") && !byId("fullscreenVisualStage")?.hidden) {
+      byId("fsVisualCaption").textContent = spokenText(r.answer || "");
+    }
+    audio = playTutorReply({text: r.answer, language: r.language || (isEn ? "en" : "fr")});
+  };
+  try {
+    try {
+      reply = await sendTutor("question", prompt, [page], false, false, false, undefined, false, speakAnswer, undefined, true);
+    } catch {
+      // Automatic fallback to local AI if online provider fails (502/503/429)
+      try {
+        reply = await sendTutor("question", prompt, [page], false, true, false, undefined, false, speakAnswer, undefined, true);
+      } catch {
+        const directSpeech = isEn
+          ? `Let us focus closely on this passage: ${clean}. Read each key term carefully and connect it to the main goal of this chapter.`
+          : `Regardons ce passage de plus près : ${clean}. Retenez bien l’idée centrale et comment elle s’applique dans le cours.`;
+        speakAnswer({answer: directSpeech, language: isEn ? "en" : "fr"});
+      }
+    }
+    if (mySeq === passageExplainSeq) {
+      processingBar.done(t("Explication prête", "Explanation ready"));
+    }
+    await audio;
+    if (mySeq === passageExplainSeq && reply?.visual && byId("fullscreenVisualStage")?.hidden) {
+      showReaderVisual(reply.visual, Boolean(reply.illustration || reply.visual.kind !== "bars"));
+    }
+  } catch (error) {
+    processingBar.stop();
+    notice(error?.message || t("Impossible de contacter le professeur.", "Could not reach the professor."));
   }
 }
 
-document.addEventListener("mouseup", () => {
+document.addEventListener("mouseup", event => {
+  if (readerSelectionPopEl && readerSelectionPopEl.contains(event.target)) return;
   setTimeout(() => {
     const box = byId("pdfText");
     if (!box || box.hidden) {
@@ -1243,14 +1270,16 @@ function renderReaderText(rawText) {
     if (line.length >= 16) {
       const askBar = node("div", undefined, "para-ask-bar");
       const askBtn = button(t("💬 Demander au professeur", "💬 Ask the professor"), event => {
+        event.preventDefault();
         event.stopPropagation();
-        void run(() => explainSelectedPassage(line, {exampleOnly: false, sectionEl: div}));
+        void explainSelectedPassage(line, {exampleOnly: false, sectionEl: div});
       });
       askBtn.className = "para-ask-btn primary";
       askBtn.title = t("Demander au professeur de réexpliquer ce paragraphe simplement", "Ask the professor to re-explain this paragraph simply");
       const exBtn = button(t("💡 Exemple", "💡 Example"), event => {
+        event.preventDefault();
         event.stopPropagation();
-        void run(() => explainSelectedPassage(line, {exampleOnly: true, sectionEl: div}));
+        void explainSelectedPassage(line, {exampleOnly: true, sectionEl: div});
       });
       exBtn.className = "para-ask-btn";
       exBtn.title = t("Demander un exemple concret pour ce paragraphe", "Ask for a concrete example for this paragraph");
@@ -1918,6 +1947,62 @@ function mapZoneToCanvasContent(zone, contentRect) {
   return {x, y, w, h};
 }
 
+function hitTestDiagramZone(canvas, zones, clientX, clientY) {
+  if (!canvas || !Array.isArray(zones) || !zones.length) return -1;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return -1;
+  const px = ((clientX - rect.left) / rect.width) * 100;
+  const py = ((clientY - rect.top) / rect.height) * 100;
+  const mapped = zones.map((raw, idx) => ({idx, ...mapZoneToCanvasContent(raw, canvas._contentRect)}));
+
+  // Prefer smallest enclosing zone (lets clicks on sub-cards win over parent cards)
+  let bestContain = -1;
+  let bestArea = Infinity;
+  for (const z of mapped) {
+    if (px >= z.x && px <= z.x + z.w && py >= z.y && py <= z.y + z.h) {
+      const area = z.w * z.h;
+      if (area < bestArea) {
+        bestArea = area;
+        bestContain = z.idx;
+      }
+    }
+  }
+  if (bestContain >= 0) return bestContain;
+
+  // Fallback: nearest zone center within 22% distance
+  let nearest = -1;
+  let bestDist = 22;
+  for (const z of mapped) {
+    const cx = z.x + z.w / 2;
+    const cy = z.y + z.h / 2;
+    const d = Math.hypot(px - cx, py - cy);
+    if (d < bestDist) {
+      bestDist = d;
+      nearest = z.idx;
+    }
+  }
+  return nearest;
+}
+
+function explainDiagramZone(visual, item, idx) {
+  if (!item) return;
+  const isEn = byId("language")?.value === "en";
+  const label = String(item.label || t("Partie " + (idx + 1), "Part " + (idx + 1))).trim();
+  const detail = String(item.detail || "").trim();
+  const vTitle = String(visual?.title || t("ce schéma", "this diagram")).trim();
+  const customPrompt = isEn
+    ? `In the diagram "${vTitle}", the student clicked on the section "${label}"${detail ? ` (${detail})` : ""}. Re-explain ONLY this specific part of the diagram very clearly in simple words, with a concrete real-world example, and explain how it fits into the overall picture.`
+    : `Dans le schéma « ${vTitle} », l’élève vient de cliquer sur la partie « ${label} »${detail ? ` (${detail})` : ""}. Réexplique très clairement uniquement cette partie du schéma avec des mots simples et un exemple concret, puis indique son rôle dans l’ensemble.`;
+  const customNotice = isEn
+    ? `🎯 Professor is explaining diagram section: ${label}…`
+    : `🎯 Le professeur réexplique la zone du schéma : ${label}…`;
+  return explainSelectedPassage(`${label}${detail ? " — " + detail : ""}`, {
+    exampleOnly: false,
+    customPrompt,
+    customNotice,
+  });
+}
+
 async function presentFullscreenVisual(visual, {isIllustration = true, narration = "", language = byId("language")?.value || "fr", autoExplain = true} = {}) {
   if (!visual) return false;
   const stage = byId("fullscreenVisualStage");
@@ -1956,9 +2041,26 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
   };
 
   if (canvasEl && items.length > 0) {
+    // Unwrap inline interactive wrapper if present so fullscreen owns the single clean spotlight wrap
+    const oldWrap = canvasEl.closest(".interactive-diagram-wrap");
     const stageWrap = node("div", undefined, "fs-canvas-spotlight-wrap");
-    canvasEl.parentNode.insertBefore(stageWrap, canvasEl);
-    stageWrap.append(canvasEl);
+    if (oldWrap) {
+      oldWrap.parentNode.insertBefore(stageWrap, oldWrap);
+      stageWrap.append(canvasEl);
+      oldWrap.remove();
+    } else {
+      canvasEl.parentNode.insertBefore(stageWrap, canvasEl);
+      stageWrap.append(canvasEl);
+    }
+    canvasEl.classList.add("is-interactive-canvas");
+    canvasEl._fsInteractiveActive = true;
+    const hoverEl = node("div", undefined, "visual-zone-hover");
+    hoverEl.hidden = true;
+    hoverEl.setAttribute("aria-hidden", "true");
+    const hoverTag = node("span", "", "visual-zone-hover-tag");
+    hoverEl.append(hoverTag);
+    stageWrap.append(hoverEl);
+
     spotlightEl = node("div", undefined, "visual-zone-spotlight");
     spotlightEl.hidden = true;
     spotlightEl.setAttribute("aria-hidden", "true");
@@ -1966,12 +2068,41 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
     spotlightEl.append(spotlightTagEl);
     stageWrap.append(spotlightEl);
 
+    canvasEl.addEventListener("mousemove", event => {
+      const zones = getActiveZones();
+      const hit = hitTestDiagramZone(canvasEl, zones, event.clientX, event.clientY);
+      if (hit < 0 || !items[hit]) {
+        hoverEl.hidden = true;
+        return;
+      }
+      const z = mapZoneToCanvasContent(zones[hit], canvasEl._contentRect);
+      hoverEl.hidden = false;
+      hoverEl.style.left = z.x.toFixed(2) + "%";
+      hoverEl.style.top = z.y.toFixed(2) + "%";
+      hoverEl.style.width = z.w.toFixed(2) + "%";
+      hoverEl.style.height = z.h.toFixed(2) + "%";
+      hoverTag.textContent = t(`💬 Cliquer pour réexpliquer : ${(items[hit].label || "").slice(0, 34)}`, `💬 Click to explain: ${(items[hit].label || "").slice(0, 34)}`);
+      hoverTag.classList.toggle("tag-inside", z.y < 8.5);
+    });
+    canvasEl.addEventListener("mouseleave", () => { hoverEl.hidden = true; });
+    canvasEl.addEventListener("click", event => {
+      const zones = getActiveZones();
+      const hit = hitTestDiagramZone(canvasEl, zones, event.clientX, event.clientY);
+      if (hit < 0 || !items[hit]) return;
+      event.stopPropagation();
+      hoverEl.hidden = true;
+      focusVisualZone(hit);
+      void explainDiagramZone(visual, items[hit], hit);
+    });
+
     const pillsRow = node("div", undefined, "fs-visual-zone-pills");
     pillBtns = items.map((item, idx) => {
       const b = button(`${idx + 1}. ${(item.label || t("Point " + (idx + 1), "Point " + (idx + 1))).slice(0, 34)}`, () => {
         focusVisualZone(idx);
+        void explainDiagramZone(visual, item, idx);
       });
       b.className = "fs-zone-pill";
+      b.title = t("Cliquer pour illuminer et faire réexpliquer cette partie", "Click to highlight and have the professor explain this part");
       return b;
     });
     pillsRow.append(...pillBtns);
@@ -2182,12 +2313,160 @@ async function displayPage(page) {
   }
 }
 
+async function teachPageNow(targetPage, myLessonSeq) {
+  if (!preview || !state.doc || myLessonSeq !== activeLessonSeq) return;
+  activeLessonRunning = true;
+  try {
+    const chapters = guidedLesson?.chapters?.length ? guidedLesson.chapters : courseOutlineChapters;
+    const matchedIdx = chapters.findIndex(ch => targetPage >= ch.start && targetPage <= ch.end);
+    const matchedCh = matchedIdx >= 0 ? chapters[matchedIdx] : null;
+    if (guidedLesson) {
+      const targetIdx = matchedIdx >= 0 ? matchedIdx : lessonStart(guidedLesson.chapters, targetPage).index;
+      guidedLesson.index = Math.max(0, Math.min(guidedLesson.chapters.length - 1, targetIdx));
+      guidedLesson.firstPage = targetPage;
+      guidedLesson.quiz = "";
+      renderCourseRoadmap(guidedLesson.chapters, guidedLesson.index);
+    }
+    const pageTitle = preview.units?.[targetPage - 1]?.title
+      || matchedCh?.title
+      || t("Page " + targetPage, "Page " + targetPage);
+    const roadmapDock = byId("readerRoadmapDock");
+    if (roadmapDock) roadmapDock.hidden = true;
+    scrollReaderToTop();
+
+    // If the newly navigated page is an interactive Knowledge Check, launch the real official questions!
+    if (isKnowledgeCheckUnit(targetPage, pageTitle)) {
+      await launchInteractiveKnowledgeCheck(targetPage, pageTitle, {announce: true, guide: guidedLesson || null});
+      return;
+    }
+
+    const lang = byId("language")?.value || "fr";
+    const transitionBrief = buildChapterTransitionBriefing(pageTitle, targetPage, lang);
+    const label = t(
+      `📖 Page ${targetPage} — le professeur explique « ${pageTitle} »…`,
+      `📖 Page ${targetPage} — professor is explaining "${pageTitle}"…`
+    );
+    notice(label);
+    processingBar.start(label, "lesson", 10);
+
+    const chapterSpec = {start: targetPage, end: targetPage, title: pageTitle};
+    const prompt = t(
+      "Explique uniquement cette page du cours en mots simples, avec un exemple concret : ",
+      "Explain only this page of the course in plain language, with a concrete example: "
+    ) + pageTitle;
+
+    let audio;
+    let lessonReply = null;
+    const onReply = reply => {
+      if (myLessonSeq !== activeLessonSeq) return;
+      const fullSpoken = transitionBrief ? `${transitionBrief}\n\n${reply.answer}` : reply.answer;
+      audio = playTutorReply({text: fullSpoken, language: reply.language || lang});
+    };
+
+    try {
+      lessonReply = await sendTutor("lesson", prompt, [targetPage], false, false, false, undefined, false, onReply, chapterSpec, true);
+    } catch {
+      if (myLessonSeq !== activeLessonSeq) return;
+      // Automatic fallback to local AI if online provider fails (502/503/429)
+      lessonReply = await sendTutor("lesson", prompt, [targetPage], false, true, false, undefined, false, onReply, chapterSpec, true);
+    }
+    if (myLessonSeq !== activeLessonSeq) return;
+    processingBar.done(t("Leçon prête", "Lesson ready"));
+
+    const completedText = await audio;
+    if (myLessonSeq !== activeLessonSeq) return;
+    rememberExplainedChapter(pageTitle, targetPage, lessonReply);
+
+    if (lessonReply?.visual) {
+      showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
+      if (completedText) {
+        await presentFullscreenVisual(lessonReply.visual, {
+          isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
+          language: lessonReply.language || lang,
+          autoExplain: true,
+        });
+        if (myLessonSeq !== activeLessonSeq) return;
+        showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
+      }
+    }
+
+    const isTocIntro = preview && preview.pages > 2 && targetPage === 1
+      && /^(?:\d+[.\s)-]+)?(?:introduction|sommaire|table\s+des\s+mati|avant-propos|overview)\b/i.test(pageTitle);
+    if (isTocIntro) {
+      notice(t("Introduction terminée. Cliquez sur « Page suivante » ou « Continuer le cours ▶ » pour la suite.", "Introduction finished. Click \"Next page\" or \"Continue course ▶\" to move on."));
+      return;
+    }
+
+    if (myLessonSeq !== activeLessonSeq) return;
+    notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
+    processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
+    try {
+      dismissedReaderQuizId = "";
+      const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: chapterSpec}, sendRemote: remote()});
+      if (myLessonSeq !== activeLessonSeq) return;
+      state.quiz = result.id;
+      if (guidedLesson) guidedLesson.quiz = result.id;
+      await loadDashboard();
+      if (myLessonSeq !== activeLessonSeq) return;
+      const createdQuiz = state.data?.quizzes.find(q => q.id === result.id);
+      showPanel("quiz");
+      if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
+      if (!byId("readerQuizDock")?.hidden) {
+        byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
+      }
+      processingBar.done(t("Mini-quiz prêt", "Mini quiz ready"));
+      notice(t("Mini-quiz · ", "Mini quiz · ") + pageTitle);
+    } catch (error) {
+      processingBar.stop();
+      if (myLessonSeq === activeLessonSeq) {
+        notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
+      }
+    }
+  } catch (error) {
+    processingBar.stop();
+    if (myLessonSeq === activeLessonSeq) {
+      notice(error?.message || t("Impossible de lancer l’explication de cette page.", "Could not start explaining this page."));
+    }
+  } finally {
+    if (myLessonSeq === activeLessonSeq) activeLessonRunning = false;
+  }
+}
+
+async function navigateReaderPage(targetPage, {forceTeach = false} = {}) {
+  if (!preview) return;
+  const nextP = Math.min(preview.pages, Math.max(1, Math.trunc(Number(targetPage)) || 1));
+  const wasTeaching = Boolean(
+    forceTeach
+    || activeLessonRunning
+    || conversationLesson
+    || state.speech
+    || (player && !player.paused && !player.ended)
+    || readerHighlightState.speaking
+    || !byId("fullscreenVisualStage")?.hidden
+    || guidedLesson
+  );
+  const mySeq = ++activeLessonSeq;
+  ++passageExplainSeq;
+  activeLessonRunning = false;
+  stopConversationLesson();
+  stopSpeaking();
+  closeFullscreenVisual({stopAudio: false});
+  dismissReaderQuiz();
+  clearReaderHighlight();
+  showReaderVisual(null);
+  await displayPage(nextP);
+  if (mySeq !== activeLessonSeq) return;
+  if (wasTeaching) {
+    await teachPageNow(nextP, mySeq);
+  }
+}
+
 byId("toggleReader").addEventListener("click", () => {
   if (preview) readerLayout(byId("reader").hidden);
 });
-byId("pagePrev").addEventListener("click", () => displayPage(Number(byId("pageNumber").value) - 1));
-byId("pageNext").addEventListener("click", () => displayPage(Number(byId("pageNumber").value) + 1));
-byId("pageNumber").addEventListener("change", () => displayPage(byId("pageNumber").value));
+byId("pagePrev").addEventListener("click", () => void navigateReaderPage(Number(byId("pageNumber").value) - 1));
+byId("pageNext").addEventListener("click", () => void navigateReaderPage(Number(byId("pageNumber").value) + 1));
+byId("pageNumber").addEventListener("change", () => void navigateReaderPage(byId("pageNumber").value));
 byId("pdfZoom").addEventListener("change", () => {
   const zoom = byId("pdfZoom").value;
   byId("pdfImage").dataset.zoom = zoom === "fit" ? "" : zoom.split(" ")[0];
@@ -2228,6 +2507,8 @@ byId("pdfDownload").addEventListener("click", () => run(async () => {
   download(await api("/documents/" + requireDoc() + "/pdf", {output: "blob"}), name);
 }));
 async function loadDocument() {
+  ++activeLessonSeq;
+  activeLessonRunning = false;
   guidedLesson = null;
   quizChapters = [];
   loadingQuizChapters = undefined;
@@ -3184,6 +3465,75 @@ function drawChartIllustration(canvas, visual) {
 }
 
 function illustrationControls(figure, canvas, visual) {
+  const items = Array.isArray(visual?.items) ? visual.items.slice(0, 6) : [];
+  let canvasMount = canvas;
+  if (items.length > 0) {
+    const wrap = node("div", undefined, "interactive-diagram-wrap");
+    canvas.classList.add("is-interactive-canvas");
+    const hoverEl = node("div", undefined, "visual-zone-hover");
+    hoverEl.hidden = true;
+    hoverEl.setAttribute("aria-hidden", "true");
+    const hoverTag = node("span", "", "visual-zone-hover-tag");
+    hoverEl.append(hoverTag);
+
+    const spotEl = node("div", undefined, "visual-zone-spotlight");
+    spotEl.hidden = true;
+    spotEl.setAttribute("aria-hidden", "true");
+    const spotTag = node("span", "", "visual-zone-tag");
+    spotEl.append(spotTag);
+
+    wrap.append(canvas, hoverEl, spotEl);
+    canvasMount = wrap;
+
+    let inlineSvgZones = null;
+    if (visual.image_url && /\.svg(?:$|\?)/i.test(visual.image_url)) {
+      void detectSvgZonesForItems(visual.image_url, items).then(z => { inlineSvgZones = z; });
+    }
+    const getInlineZones = () => {
+      if (canvas._showingAiImage === false && Array.isArray(canvas._zoneBoxes) && canvas._zoneBoxes.length) return canvas._zoneBoxes;
+      if (Array.isArray(inlineSvgZones) && inlineSvgZones.length) return inlineSvgZones;
+      if (Array.isArray(canvas._zoneBoxes) && canvas._zoneBoxes.length) return canvas._zoneBoxes;
+      return computeFallbackVisualZones(items.length);
+    };
+
+    canvas.addEventListener("mousemove", event => {
+      if (canvas._fsInteractiveActive) return;
+      const zones = getInlineZones();
+      const hit = hitTestDiagramZone(canvas, zones, event.clientX, event.clientY);
+      if (hit < 0 || !items[hit]) {
+        hoverEl.hidden = true;
+        return;
+      }
+      const z = mapZoneToCanvasContent(zones[hit], canvas._contentRect);
+      hoverEl.hidden = false;
+      hoverEl.style.left = z.x.toFixed(2) + "%";
+      hoverEl.style.top = z.y.toFixed(2) + "%";
+      hoverEl.style.width = z.w.toFixed(2) + "%";
+      hoverEl.style.height = z.h.toFixed(2) + "%";
+      hoverTag.textContent = t(`💬 Cliquer pour réexpliquer : ${(items[hit].label || "").slice(0, 32)}`, `💬 Click to explain: ${(items[hit].label || "").slice(0, 32)}`);
+      hoverTag.classList.toggle("tag-inside", z.y < 8.5);
+    });
+    canvas.addEventListener("mouseleave", () => { hoverEl.hidden = true; });
+    canvas.addEventListener("click", event => {
+      if (canvas._fsInteractiveActive) return;
+      const zones = getInlineZones();
+      const hit = hitTestDiagramZone(canvas, zones, event.clientX, event.clientY);
+      if (hit < 0 || !items[hit]) return;
+      event.stopPropagation();
+      hoverEl.hidden = true;
+      const z = mapZoneToCanvasContent(zones[hit], canvas._contentRect);
+      spotEl.hidden = false;
+      spotEl.classList.remove("is-complete");
+      spotEl.style.left = z.x.toFixed(2) + "%";
+      spotEl.style.top = z.y.toFixed(2) + "%";
+      spotEl.style.width = z.w.toFixed(2) + "%";
+      spotEl.style.height = z.h.toFixed(2) + "%";
+      spotTag.textContent = `🎯 ${hit + 1}/${items.length} · ${(items[hit].label || "").slice(0, 38)}`;
+      spotTag.classList.toggle("tag-inside", z.y < 8.5);
+      void explainDiagramZone(visual, items[hit], hit);
+    });
+  }
+
   const enlarge = button(t("Agrandir l’illustration", "Enlarge illustration"), () => {
     const full = canvas.cloneNode();
     full.getContext("2d").drawImage(canvas, 0, 0);
@@ -3198,7 +3548,11 @@ function illustrationControls(figure, canvas, visual) {
       if (blob) download(blob, "illustration-professeur.png");
     }, "image/png");
   }));
-  figure.append(canvas, tools, sourceButtons([visual.page]));
+  const hint = items.length
+    ? node("p", t("🖱️ Schéma interactif : cliquez directement sur une zone de l’image pour que le professeur la réexplique.", "🖱️ Interactive diagram: click directly on any zone of the image to have the professor re-explain it."), "interactive-diagram-hint")
+    : null;
+  if (hint) figure.append(canvasMount, hint, tools, sourceButtons([visual.page]));
+  else figure.append(canvasMount, tools, sourceButtons([visual.page]));
   return figure;
 }
 byId("closeIllustration").addEventListener("click", () => byId("illustrationDialog").close());
@@ -5999,7 +6353,7 @@ bind("uploadForm", async () => {
   }
   notice(messages.join(" "));
 }, "submit");
-byId("learnUnits").addEventListener("change", () => displayPage(byId("learnUnits").value));
+byId("learnUnits").addEventListener("change", () => void navigateReaderPage(byId("learnUnits").value));
 function parseYouTubeUrl(rawUrl) {
   if (!rawUrl) return null;
   let u;
@@ -6289,13 +6643,12 @@ function renderCourseRoadmap(chapters, activeIndex = 0) {
     const lbl = node("span", t(`Leçon ${idx + 1} : `, `Lesson ${idx + 1}: `) + title + pageHint, "roadmap-step-label");
     btn.append(num, lbl);
     btn.addEventListener("click", () => {
-      if (state.busy) return;
-      if (guidedLesson) {
+      if (ch?.start && preview) {
+        void navigateReaderPage(ch.start, {forceTeach: Boolean(guidedLesson)});
+      } else if (guidedLesson) {
         guidedLesson.index = idx;
         guidedLesson.firstPage = null;
         void run(teachChapter, t("Préparation de la leçon sélectionnée…", "Preparing selected lesson…"));
-      } else if (preview && ch?.start) {
-        void displayPage(ch.start);
       }
     });
     li.append(btn);
@@ -6336,6 +6689,9 @@ byId("readerShowRoadmapBtn")?.addEventListener("click", () => {
 });
 
 async function teachChapter() {
+  const myLessonSeq = ++activeLessonSeq;
+  activeLessonRunning = true;
+  try {
   const guide = guidedLesson;
   const current = guide.chapters[guide.index];
   if (!current) {
@@ -6372,6 +6728,7 @@ async function teachChapter() {
   clearReaderHighlight();
   showPanel("tutor");
   if (preview) await displayPage(chapter.start);
+  if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
   if (roadmapDock) roadmapDock.hidden = true;
   scrollReaderToTop();
   // If this unit is an interactive Knowledge Check (e.g. MS Learn page 7), launch the REAL official questions instead of lecturing!
@@ -6385,12 +6742,14 @@ async function teachChapter() {
     "Explain only this chapter in plain language, with a concrete example: "
   ) + title, [], false, false, false, undefined, false,
   reply => {
+    if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
     const prefix = roadmapIntro || transitionBrief;
     const fullSpoken = prefix ? `${prefix}\n\n${reply.answer}` : reply.answer;
     audio = playTutorReply({text: fullSpoken, language: reply.language});
   }, chapter, true);
+  if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
   const completedText = await audio;
-  if (guide !== guidedLesson) return;
+  if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
   rememberExplainedChapter(title, chapter.start, lessonReply);
   if (lessonReply?.visual) {
     // Keep the contextual illustration pinned and prominently visible once the live reading finishes
@@ -6401,7 +6760,7 @@ async function teachChapter() {
         language: lessonReply.language || byId("language").value,
         autoExplain: true,
       });
-      if (guide !== guidedLesson) return;
+      if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
       // Re-ensure illustration stays displayed in the reader dock after fullscreen narration finishes
       showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
     }
@@ -6412,13 +6771,16 @@ async function teachChapter() {
     notice(t("Introduction terminée. Cliquez sur « Continuer le cours ▶ » pour démarrer le premier chapitre.", "Introduction finished. Click \"Continue course ▶\" to begin the first chapter."));
     return;
   }
+  if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
   notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
   processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
   try {
     dismissedReaderQuizId = "";
     const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter}, sendRemote: remote()});
+    if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
     state.quiz = guide.quiz = result.id;
     await loadDashboard();
+    if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
     const createdQuiz = state.data?.quizzes.find(q => q.id === result.id);
     showPanel("quiz");
     if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
@@ -6427,7 +6789,12 @@ async function teachChapter() {
     }
     notice(t("Mini-quiz · ", "Mini quiz · ") + title);
   } catch (error) {
-    notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
+    if (myLessonSeq === activeLessonSeq) {
+      notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
+    }
+  }
+  } finally {
+    if (myLessonSeq === activeLessonSeq) activeLessonRunning = false;
   }
 }
 
@@ -6472,6 +6839,9 @@ async function continueFromCenterScreen() {
     return;
   }
   if (preview && selectedPage() < preview.pages) {
+    const myLessonSeq = ++activeLessonSeq;
+    activeLessonRunning = true;
+    try {
     const nextPage = selectedPage() + 1;
     const matchedCh = courseOutlineChapters.find(ch => nextPage >= ch.start && nextPage <= ch.end);
     const pageTitle = matchedCh?.title || preview.units?.[nextPage - 1]?.title || t("Page " + nextPage, "Page " + nextPage);
@@ -6481,6 +6851,7 @@ async function continueFromCenterScreen() {
     closeFullscreenVisual({stopAudio: false});
     clearReaderHighlight();
     await displayPage(nextPage);
+    if (myLessonSeq !== activeLessonSeq) return;
     scrollReaderToTop();
     // If nextPage is an interactive Knowledge Check unit (e.g. MS Learn page 7), launch the REAL official quiz instead of lecturing!
     if (isKnowledgeCheckUnit(nextPage, pageTitle)) {
@@ -6493,11 +6864,14 @@ async function continueFromCenterScreen() {
       t("Explique clairement cette partie du cours en mots simples avec un exemple concret.", "Explain this section of the course clearly with a concrete example."),
       [nextPage], false, false, false, undefined, false,
       reply => {
+        if (myLessonSeq !== activeLessonSeq) return;
         const fullSpoken = transitionBrief ? `${transitionBrief}\n\n${reply.answer}` : reply.answer;
         audio = playTutorReply({text: fullSpoken, language: reply.language});
       }, undefined, true
     );
+    if (myLessonSeq !== activeLessonSeq) return;
     const completedText = await audio;
+    if (myLessonSeq !== activeLessonSeq) return;
     rememberExplainedChapter(pageTitle, nextPage, lessonReply);
     if (lessonReply?.visual) {
       showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
@@ -6507,6 +6881,7 @@ async function continueFromCenterScreen() {
           language: lessonReply.language || byId("language").value,
           autoExplain: true,
         });
+        if (myLessonSeq !== activeLessonSeq) return;
         showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
       }
     }
@@ -6514,13 +6889,16 @@ async function continueFromCenterScreen() {
     const pageChapter = matchedCh
       ? {start: matchedCh.start, end: matchedCh.end, title: pageTitle}
       : {start: nextPage, end: nextPage, title: pageTitle};
+    if (myLessonSeq !== activeLessonSeq) return;
     notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
     processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
     try {
       dismissedReaderQuizId = "";
       const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: pageChapter}, sendRemote: remote()});
+      if (myLessonSeq !== activeLessonSeq) return;
       state.quiz = result.id;
       await loadDashboard();
+      if (myLessonSeq !== activeLessonSeq) return;
       const createdQuiz = state.data?.quizzes.find(q => q.id === result.id);
       showPanel("quiz");
       if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
@@ -6529,7 +6907,12 @@ async function continueFromCenterScreen() {
       }
       notice(t("Mini-quiz · ", "Mini quiz · ") + pageTitle);
     } catch (error) {
-      notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
+      if (myLessonSeq === activeLessonSeq) {
+        notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
+      }
+    }
+    } finally {
+      if (myLessonSeq === activeLessonSeq) activeLessonRunning = false;
     }
     return;
   }
@@ -8442,6 +8825,8 @@ byId("settingsDialog")?.addEventListener("click", event => {
     });
   });
   byId("readerStopAudio")?.addEventListener("click", () => {
+    ++activeLessonSeq;
+    activeLessonRunning = false;
     stopConversationLesson();
     stopSpeaking();
     closeFullscreenVisual({stopAudio: false});

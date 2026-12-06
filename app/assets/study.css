@@ -6047,3 +6047,63 @@ body.avatar-dock-visible #pdfText {
 .reader-selection-pop[hidden] {
   display: none;
 }
+
+/* ───────────────────────── INTERACTIVE CLICKABLE DIAGRAMS & ILLUSTRATIONS ───────────────────────── */
+.interactive-diagram-wrap {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: .9rem;
+}
+.interactive-diagram-wrap canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+canvas.is-interactive-canvas {
+  cursor: pointer;
+}
+.visual-zone-hover {
+  position: absolute;
+  pointer-events: none;
+  border-radius: .85rem;
+  border: 2px dashed rgba(56, 189, 248, 0.92);
+  background: rgba(56, 189, 248, 0.12);
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.35);
+  transition: left .16s ease, top .16s ease, width .16s ease, height .16s ease;
+  z-index: 5;
+}
+.visual-zone-hover[hidden] {
+  display: none;
+}
+.visual-zone-hover-tag {
+  position: absolute;
+  top: -1.65rem;
+  left: .2rem;
+  max-width: calc(100% - .4rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: .16rem .56rem;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #e0f2fe;
+  background: rgba(14, 116, 144, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.72);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+.visual-zone-hover-tag.tag-inside {
+  top: .35rem;
+  left: .4rem;
+}
+.interactive-diagram-hint {
+  margin: .45rem 0 .25rem;
+  text-align: center;
+  font-size: .8rem;
+  color: #7dd3fc;
+  opacity: .92;
+}
