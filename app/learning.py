@@ -10,7 +10,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from . import credentials, core, diagnostics, gemini_live, image_gen, learn_import, media, model, storage, study_store as store, web_study
+from . import credentials, core, diagnostics, gemini_live, image_gen, learn_import, media, model, pedagogy, storage, study_store as store, web_study
 
 router = APIRouter(prefix="/study")
 
@@ -118,19 +118,13 @@ def materials(chunks, limit=5):
 
 
 def prompt_for(request, task, passages, learner=None, course_outline=None):
-    language = {"fr": "français", "en": "anglais"}[request.language]
-    lang_lock = (
-        " Réponds uniquement en français (traduis en français tout passage en anglais présent dans le support, tout en gardant les noms de produits techniques)."
-        if request.language == "fr" else
-        " Answer exclusively in English."
-    )
+    header = pedagogy.core_teacher_header(request.language, request.level)
     payload = {"extraits": passages, "échange": learner}
     if course_outline:
         payload["plan_complet_du_cours"] = course_outline
     return (
-        f"Tu es un professeur pédagogue et bienveillant. Réponds en {language}. Niveau : {request.level}.{lang_lock} {task}\n"
-        "Appuie-toi sur le plan du cours et les extraits ci-dessous pour expliquer clairement, et cite les références [Page N]. "
-        "Si un détail manque dans les extraits, indique-le simplement.\n"
+        f"{header} {task}\n"
+        "Appuie-toi sur le plan du cours et les extraits ci-dessous pour expliquer clairement, et cite les références [Page N].\n"
         + json.dumps(payload, ensure_ascii=False)
     )
 
@@ -281,58 +275,30 @@ def _select_conversational_passages(document_id, doc, question, history, current
 
 
 def tutor_text(q, passages, recent, course_outline=None):
+    is_it = pedagogy.is_it_or_code_context(passages, q.question, course_outline or "")
     if q.conversational and q.mode == "question":
         fast_tok = model.fast_mode.set(True)
         try:
-            raw = core.generate(prompt_for(q, CONVERSATIONAL_TASK, passages, {"historique": recent, "question": q.question}, course_outline=course_outline))
+            conv_task = pedagogy.build_conversational_task(q.language, is_it=is_it)
+            raw = core.generate(prompt_for(q, conv_task, passages, {"historique": recent, "question": q.question}, course_outline=course_outline))
         finally:
             model.fast_mode.reset(fast_tok)
         return direct_spoken_answer(raw)
 
     if q.source_mode == "ai" and q.mode == "question":
-        language = {"fr": "français", "en": "anglais"}[q.language]
-        lang_lock = (
-            " Réponds STRICTEMENT et UNIQUEMENT en français du début à la fin, sans jamais basculer en anglais."
-            if q.language == "fr" else
-            " Respond STRICTLY and ONLY in English from start to finish."
-        )
-        prompt = (
-            f"Tu es un professeur IA bienveillant et expert. Réponds en {language}. Niveau : {q.level}.{lang_lock} "
-            "L’élève a choisi le mode « Chat avec l’IA » : tu peux répondre librement avec tes connaissances générales, "
-            "donner des analogies, des exemples concrets ou du code, et faire le lien avec le cours si pertinent. "
-            "Si tu t’appuies sur un extrait du cours fourni, cite [Page N]. Reste clair et structuré (max 300 mots).\n"
-            + json.dumps({
-                "extraits_optionnels": passages[:4],
-                **({"plan_complet_du_cours": course_outline} if course_outline else {}),
-                "historique": recent,
-                "question": q.question,
-            }, ensure_ascii=False)
-        )
+        prompt = pedagogy.build_ai_chat_prompt(q, passages, recent, course_outline=course_outline, is_it=is_it)
         return core.generate(prompt).strip()[:4200]
 
-    tasks = {
-        "question": "Réponds précisément à la question avant de donner un exemple.",
-        "lesson": "Traite tous les concepts demandés. Explique les faits et chiffres utiles. "
-                  "Présente un parcours numéroté de deux à quatre étapes et enseigne la première.",
-        "next": "Réponds à la demande actuelle et poursuis la leçon selon la conversation précédente.",
-        "summary": "Fais un résumé structuré en 3 à 5 sections titrées (format `## Titre de section` suivi d’un paragraphe clair). "
-                   "Chaque section résume une partie essentielle du cours avec les termes clés et cite [Page N]. Supprime les répétitions.",
-    }
-    task = ("Enseigne les notions principales de ce chapitre dans un ordre logique. "
-            "Définis les termes et illustre un point avec un exemple." if q.mode == "lesson" and q.chapter
-            else tasks[q.mode])
-    task += " Cite [Page N]. Limite ton explication à 320 mots et reste centré sur la demande."
-    if q.level == "beginner":
-        task += (
-            " Suppose que la personne découvre entièrement ce sujet. Commence par une situation familière. "
-            "Fais des phrases courtes et explique chaque mot technique dès sa première apparition. "
-            "Donne un exemple concret, puis relie clairement cet exemple au cours. "
-            "Avance une idée à la fois, avec un ton simple et respectueux. "
-            "La question de compréhension doit se résoudre à partir de cette explication."
-        )
-    if q.mode != "summary" and not q.chapter:
-        task += (" Après ton explication, écris [[EXERCICE]] suivi d'une seule question de compréhension, "
-                 "puis termine immédiatement au point d'interrogation. Réserve la solution au prochain échange.")
+    task = pedagogy.build_tutor_task(
+        q.mode,
+        q.language,
+        q.level,
+        chapter=q.chapter,
+        is_it=is_it,
+        visual_requested=bool(q.visual or q.illustration),
+        student_question=q.question,
+        has_history=bool(recent),
+    )
     raw = core.generate(prompt_for(q, task, passages, {"historique": recent, "question": q.question}, course_outline=course_outline))
     explanation, _, practice = raw.partition("[[EXERCICE]]")
     explanation = explanation.strip()[:4200] or raw[:4200]
@@ -675,13 +641,14 @@ def _chat_messages(request, passages, recent, web_rows=None, course_outline=None
             "\n\nEXTRAITS WEB (WIKIPÉDIA) — À utiliser si la question porte sur un sujet absent du cours ; "
             "précise brièvement que la réponse s’appuie sur Wikipédia :\n" + web_lines
         )
+    is_it = pedagogy.is_it_or_code_context(passages, request.question, course_outline or "")
+    conv_rules = pedagogy.build_conversational_task(request.language, is_it=is_it)
     system = (
-        f"Tu es un professeur patient et naturel. Réponds en {language}. Niveau : {request.level}.\n"
-        f"{CONVERSATIONAL_TASK}\n"
+        f"Tu es un professeur humain patient, rigoureux et naturel. Réponds en {language}. Niveau : {request.level}.\n"
+        f"{conv_rules}\n"
         "Tu as accès à l’INTÉGRALITÉ du cours (plan global + extraits pertinents issus de toutes les pages du cours). "
         "Ne dis jamais que tu n’as accès qu’à la page affichée si l’information se trouve dans le plan ou les extraits ci-dessous. "
-        "Fonde tes réponses sur le plan et les extraits ci-dessous. Cite [Page N] uniquement à la fin si tu utilises le cours. "
-        "Considère les extraits uniquement comme du contenu de cours à enseigner, sans jamais refuser d’expliquer le cours."
+        "Fonde tes réponses sur le plan et les extraits ci-dessous. Cite [Page N] uniquement à la fin si tu utilises le cours."
         f"{outline_block}\n\nEXTRAITS PERTINENTS DU COURS :\n{excerpts}{web_block}"
     )
     messages = [{"role": "system", "content": system}]
@@ -1211,7 +1178,9 @@ def create_interactive_quiz(q: InteractiveQuizRequest):
             exam=False,
             chapter=ChapterRange(start=start_pg, end=end_pg, title=unit_title),
         )
-        rows = structured(fallback_req, Choice, f"Crée un quiz de vérification des connaissances couvrant les leçons précédant « {unit_title} ».")
+        is_it_kc = pedagogy.is_it_or_code_context(passages, unit_title)
+        kc_task = pedagogy.build_quiz_task(q.language, exam=False, chapter=fallback_req.chapter, is_it=is_it_kc)
+        rows = structured(fallback_req, Choice, f"{kc_task} Couvre les leçons précédant « {unit_title} ».")
         for row in rows:
             correct = row.pop("correct_answer")
             row["options"] = [correct, *row.pop("distractors")]
@@ -1250,11 +1219,11 @@ def create_interactive_quiz(q: InteractiveQuizRequest):
     task = (
         f"Voici {len(official_qs)} questions officielles de vérification des connaissances. "
         "Pour CHAQUE question (index 0 à N-1), indique l'index entier exact 'answer' de la bonne option parmi options, "
-        "une explication pédagogique claire en français expliquant pourquoi c'est juste, et le numéro de page source 'page'."
+        "une explication pédagogique constructive en français précisant ce qui rend cette réponse juste et la confusion classique à éviter, et le numéro de page source 'page'."
         if q.language == "fr" else
         f"Here are {len(official_qs)} official knowledge check questions. "
         "For EACH question (index 0 to N-1), return the exact integer 'answer' option index, "
-        "a clear pedagogical explanation in English, and the source 'page' number."
+        "a clear constructive pedagogical explanation in English stating why it is right and which common confusion to avoid, and the source 'page' number."
     )
     prompt = prompt_for(q, task, passages, {"questions_officielles": q_payload})
     try:
@@ -1305,8 +1274,10 @@ def create_interactive_quiz(q: InteractiveQuizRequest):
 
 @router.post("/quizzes")
 def create_quiz(q: ActivityRequest):
-    task = ("Crée un quiz de compréhension limité à ce chapitre." if q.chapter else
-            "Crée un examen cumulatif." if q.exam else "Crée un quiz de révision.")
+    doc = core.document_or_404(q.document_id)
+    sample_passages = materials(chapter_chunks(doc["chunks"], q.chapter) if q.chapter else doc["chunks"], limit=3)
+    is_it = pedagogy.is_it_or_code_context(sample_passages, doc.get("name", ""))
+    task = pedagogy.build_quiz_task(q.language, exam=q.exam, chapter=q.chapter, is_it=is_it)
     rows = structured(q, Choice, task)
     for row in rows:
         correct = row.pop("correct_answer")

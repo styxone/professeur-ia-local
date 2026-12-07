@@ -1750,28 +1750,47 @@ function buildVisualNarration(visual, language = "fr") {
   if (!visual) return "";
   const title = (visual.title || "").trim();
   const items = Array.isArray(visual.items) ? visual.items : [];
+  const isChart = visual.kind === "bars";
   if (language === "en") {
     const intro = title
-      ? `Now let's look closely at the illustration "${title}".`
-      : "Now let's look closely at this illustration.";
+      ? (isChart
+        ? `Let us read this chart together: it compares the key values of "${title}". Look at each bar and its value step by step.`
+        : `Let us read this diagram together: it shows how "${title}" works from start to finish. Follow each highlighted zone as we trace the flow.`)
+      : "Let us read this visual together step by step and follow what each highlighted element shows.";
     const parts = items.slice(0, 6).map((item, idx) => {
       const label = (item.label || "").trim();
       const detail = (item.detail || "").trim();
-      const lead = idx === 0 ? "First," : idx === items.length - 1 ? "Finally," : "Next,";
-      return label && detail ? `${lead} ${label}: ${detail}.` : (label || detail);
+      const lead = idx === 0
+        ? "First, look at"
+        : idx === items.length - 1
+        ? "Finally, look at"
+        : "Next, follow the flow to";
+      return label && detail ? `${lead} ${label}: here we observe ${detail}.` : (label || detail);
     }).filter(Boolean);
-    return [intro, ...parts].join(" ");
+    const outro = items.length >= 2
+      ? "In conclusion, trace how these elements depend on one another, and click any zone on the diagram if you want to explore what changes if that part behaves differently."
+      : "";
+    return [intro, ...parts, outro].filter(Boolean).join(" ");
   }
   const intro = title
-    ? `Regardons maintenant en détail l’illustration « ${title} ».`
-    : "Regardons maintenant en détail cette illustration.";
+    ? (isChart
+      ? `Observons ensemble ce graphique : il compare les repères clés de « ${title} ». Regardons chaque barre et sa valeur étape par étape.`
+      : `Observons ensemble ce schéma : il montre comment fonctionne « ${title} » de bout en bout. Suivez chaque zone illuminée à l’écran.`)
+    : "Observons ensemble ce visuel étape par étape en suivant chaque zone illuminée.";
   const parts = items.slice(0, 6).map((item, idx) => {
     const label = (item.label || "").trim();
     const detail = (item.detail || "").trim();
-    const lead = idx === 0 ? "Tout d’abord," : idx === items.length - 1 ? "Enfin," : "Ensuite,";
-    return label && detail ? `${lead} ${label} : ${detail}.` : (label || detail);
+    const lead = idx === 0
+      ? "Regardez d’abord"
+      : idx === items.length - 1
+      ? "Enfin, regardez"
+      : "Suivez ensuite le trajet vers";
+    return label && detail ? `${lead} ${label} : on y observe ${detail}.` : (label || detail);
   }).filter(Boolean);
-  return [intro, ...parts].join(" ");
+  const outro = items.length >= 2
+    ? "En conclusion, retenez comment ces éléments s’enchaînent — et cliquez sur n’importe quelle zone du schéma si vous voulez voir ce qui changerait si ce composant répondait autrement."
+    : "";
+  return [intro, ...parts, outro].filter(Boolean).join(" ");
 }
 
 function closeFullscreenVisual({stopAudio = false} = {}) {
