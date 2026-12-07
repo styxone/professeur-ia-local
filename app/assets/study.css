@@ -6511,3 +6511,30 @@ header.top .bg-cycle-btn.is-bg-off {
   flex: 0 0 auto;
 }
 .settings-update-dot[hidden] { display: none; }
+
+/* === 100% Interactive Visuals (inline zone pills, interactive concept cards & bar charts) === */
+.inline-visual-zone-pills {
+  margin-top: .55rem;
+  justify-content: center;
+}
+.concept-ask-row {
+  margin: .45rem 0 .35rem;
+}
+.visual-items.bars li.is-interactive-bar {
+  cursor: pointer;
+  padding: .38rem .58rem;
+  border-radius: .65rem;
+  border: 1px solid transparent;
+  transition: background .18s ease, border-color .18s ease, transform .15s ease;
+}
+.visual-items.bars li.is-interactive-bar:hover,
+.visual-items.bars li.is-interactive-bar.is-active-bar {
+  background: rgba(56, 217, 255, 0.12);
+  border-color: rgba(56, 217, 255, 0.45);
+  transform: translateX(2px);
+}
+.visual-items.bars .bar-ask-ico {
+  font-size: .86rem;
+  opacity: .75;
+  margin-left: .25rem;
+}

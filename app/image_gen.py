@@ -152,13 +152,75 @@ def sanitize_svg(raw_text: str) -> str:
     return ET.tostring(cleaned_root, encoding="unicode")
 
 
+def extract_interactive_items(
+    title: str,
+    context_text: str,
+    items: list[dict] | None,
+    language: str = "fr",
+    max_items: int = 4,
+) -> list[dict]:
+    """Guarantee 2..4 distinct, concise, titled interactive items for every generated illustration."""
+    cleaned: list[dict] = []
+    seen_labels: set[str] = set()
+    for raw in (items or []):
+        lbl = re.sub(r"\s+", " ", str(raw.get("label") or "")).strip()[:64]
+        det = re.sub(r"\s+", " ", str(raw.get("detail") or "")).strip()[:190]
+        if not lbl and not det:
+            continue
+        key = lbl.casefold()
+        if key and key in seen_labels:
+            continue
+        if key:
+            seen_labels.add(key)
+        cleaned.append({"label": lbl or det[:42], "detail": det or lbl})
+        if len(cleaned) >= max_items:
+            break
+    if len(cleaned) >= 2:
+        return cleaned
+
+    # Extract distinct key ideas from context_text (headings, bullets, colon definitions, or sentences)
+    text = str(context_text or "").strip()
+    candidates: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        ln = re.sub(r"^[\s•\-\*\d.)]+", "", line).strip()
+        if len(ln) < 18:
+            continue
+        if ":" in ln and 4 <= ln.index(":") <= 58:
+            head, rest = ln.split(":", 1)
+            head, rest = head.strip(), rest.strip()
+            if len(head) >= 3 and len(rest) >= 12:
+                candidates.append((head[:56], rest[:180]))
+                continue
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", ln) if len(s.strip()) >= 22]
+        for s in sentences:
+            words = [w for w in re.findall(r"[A-Za-zÀ-ÿ0-9_-]{3,}", s) if len(w) >= 4]
+            short_lbl = " ".join(s.split()[:5]).rstrip(".,;:")
+            if len(short_lbl) < 6 and words:
+                short_lbl = " ".join(words[:3])
+            candidates.append((short_lbl[:52], s[:180]))
+
+    for lbl, det in candidates:
+        key = lbl.casefold()
+        if key in seen_labels or any(det[:40].casefold() in (c["detail"] or "").casefold() for c in cleaned):
+            continue
+        seen_labels.add(key)
+        cleaned.append({"label": lbl, "detail": det})
+        if len(cleaned) >= max_items:
+            break
+
+    if not cleaned:
+        safe_title = (title or ("Illustration du cours" if language == "fr" else "Course Illustration")).strip()[:58]
+        cleaned.append({"label": safe_title, "detail": (text or safe_title)[:180]})
+    return cleaned[:max_items]
+
+
 def _svg_prompt(title: str, context_text: str, question: str, items: list[dict] | None, language: str) -> str:
     lang_name = "français" if language == "fr" else "English"
-    bullet_lines = ""
-    if items:
-        bullet_lines = "\nKey elements to illustrate:\n" + "\n".join(
-            f"- {item.get('label', '')}: {item.get('detail', '')}" for item in items[:6]
-        )
+    structured_items = extract_interactive_items(title, context_text, items, language, max_items=4)
+    bullet_lines = "\nKey interactive zones to illustrate (MUST each be a distinct clickable zone <g id=\"zone-N\">):\n" + "\n".join(
+        f"- zone-{i}: {item.get('label', '')} — {item.get('detail', '')}"
+        for i, item in enumerate(structured_items, 1)
+    )
     return (
         f"You are an expert studio visual designer and educational illustrator for an AI professor app.\n"
         f"Design a breathtaking, ultra-clean 1280x720 SVG editorial illustration in {lang_name} that visually teaches the concept below.\n\n"
@@ -169,7 +231,7 @@ def _svg_prompt(title: str, context_text: str, question: str, items: list[dict] 
         "DESIGN & TECHNICAL RULES (STRICT):\n"
         "1. Output ONLY raw <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1280 720\" width=\"1280\" height=\"720\">...</svg> with zero markdown fences or commentary.\n"
         "2. Visual palette: deep midnight slate background (#0a1020 to #111c38 radial/linear gradient), subtle blueprint grid or soft ambient glow orbs, crisp luminous accents (sky cyan #38bdf8, indigo #818cf8, emerald #34d399, warm amber #fbbf24).\n"
-        "3. Create a TRUE contextual visual scene with recognizable domain artwork (e.g., laptops, cloud hubs, shields, databases, gears, people, cells, molecules, charts, timelines, architecture layers, directional flow arrows with arrowheads) — NOT plain empty text rectangles.\n"
+        "3. INTERACTIVE ZONE STRUCTURE (CRITICAL): Wrap EACH of the numbered key zones above inside its own <g id=\"zone-1\">, <g id=\"zone-2\">, ... group containing a crisp non-overlapping outer <rect> card (with generous spacing between cards), a numbered badge (1, 2, 3...), recognizable vector artwork (laptops, cloud hubs, shields, databases, gears, charts, architecture layers, directional labeled flow arrows), and clear concise text.\n"
         "4. Layout discipline: top header bar (y=36..106), spacious main visual composition (y=130..595) with generous padding and NO overlapping text or clipped labels, and a clean bottom takeaway/workflow ribbon (y=620..682).\n"
         f"5. ALL visible labels must be concise, crisp, properly spelled in {lang_name}, using font-family=\"system-ui, -apple-system, Segoe UI, sans-serif\" and high contrast (#f8fafc / #cbd5e1).\n"
         "6. NEVER use <script>, <foreignObject>, <style>, <image>, <a>, external URLs, or event attributes (onclick/onload). Use inline fill/stroke/font attributes only. Always escape '&' as '&amp;'."
@@ -378,7 +440,7 @@ def fallback_editorial_svg(title: str, context_text: str, items: list[dict] | No
         emblem_cx = cx + card_w / 2
         emblem_cy = cy + 56
         card_svg.append(
-            f'<g>'
+            f'<g id="zone-{idx + 1}">'
             f'<rect x="{cx}" y="{cy}" width="{card_w}" height="{ch}" rx="22" fill="#101b36" fill-opacity="0.92" stroke="{accent}" stroke-opacity="0.55" stroke-width="1.8"/>'
             f'<rect x="{cx}" y="{cy}" width="{card_w}" height="6" rx="3" fill="{accent}"/>'
             f'<circle cx="{emblem_cx:.1f}" cy="{emblem_cy}" r="34" fill="{tint}" fill-opacity="0.7" stroke="{accent}" stroke-width="2"/>'
@@ -445,14 +507,15 @@ def generate_contextual_image(
     allow_remote: bool = True,
     force_refresh: bool = False,
 ) -> dict:
-    """Generate (or retrieve cached) contextual educational image and return metadata + local URL."""
+    """Generate (or retrieve cached) contextual educational image and return metadata + local URL + interactive items."""
+    rich_items = extract_interactive_items(title, context_text, items, language, max_items=4)
     key_material = json.dumps(
         {
-            "v": 2,
+            "v": 3,
             "title": (title or "").strip()[:140],
             "context": (context_text or "").strip()[:1200],
             "question": (question or "").strip()[:240],
-            "items": [(i.get("label", ""), i.get("detail", "")[:120]) for i in (items or [])[:6]],
+            "items": [(i.get("label", ""), i.get("detail", "")[:120]) for i in rich_items[:6]],
             "language": language,
             "style": style,
         },
@@ -473,6 +536,7 @@ def generate_contextual_image(
                     "image_engine": "Cache local",
                     "image_format": ext,
                     "cached": True,
+                    "items": rich_items,
                 }
 
     # 1. Optional raster photo/art engines when explicitly requested or configured with paid keys
@@ -487,20 +551,21 @@ def generate_contextual_image(
                 "image_engine": engine,
                 "image_format": ext,
                 "cached": False,
+                "items": rich_items,
             }
 
     # 2. Primary 100%-free Studio AI Contextual SVG Illustration (Gemini -> Groq)
     svg = ""
     engine = ""
     if allow_remote:
-        prompt = _svg_prompt(title, context_text, question, items, language)
+        prompt = _svg_prompt(title, context_text, question, rich_items, language)
         svg, engine = _call_gemini_svg(prompt)
         if not svg:
             svg, engine = _call_groq_svg(prompt)
 
     # 3. Deterministic offline fallback (never fails)
     if not svg:
-        svg = fallback_editorial_svg(title, context_text, items, language)
+        svg = fallback_editorial_svg(title, context_text, rich_items, language)
         engine = "Studio local (hors ligne)" if language == "fr" else "Local Studio (offline)"
 
     image_id = _save_image(digest, "svg", svg.encode("utf-8"))
@@ -510,4 +575,5 @@ def generate_contextual_image(
         "image_engine": engine,
         "image_format": "svg",
         "cached": False,
+        "items": rich_items,
     }

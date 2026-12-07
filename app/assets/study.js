@@ -1951,6 +1951,25 @@ async function detectSvgZonesForItems(imageUrl, items) {
     const vbW = vbParts[2] > 0 ? vbParts[2] : (parseFloat(svg.getAttribute("width") || "1280") || 1280);
     const vbH = vbParts[3] > 0 ? vbParts[3] : (parseFloat(svg.getAttribute("height") || "720") || 720);
 
+    // Priority 1: Exact explicit <g id="zone-1">, <g id="zone-2">, ... containers emitted by Studio SVG generator
+    const explicitZones = items.map((_, idx) => {
+      const grp = doc.getElementById("zone-" + (idx + 1));
+      if (!grp) return null;
+      const gRects = [...grp.querySelectorAll("rect")].filter(el => !isInsideSvgDefs(el)).map(el => {
+        const rx = parseFloat(el.getAttribute("x") || "0") || 0;
+        const ry = parseFloat(el.getAttribute("y") || "0") || 0;
+        const rw = parseFloat(el.getAttribute("width") || "0") || 0;
+        const rh = parseFloat(el.getAttribute("height") || "0") || 0;
+        if (rw <= 12 || rh <= 12) return null;
+        const tf = svgCumulativeTransform(el);
+        return {x: tf.tx + rx * tf.sx, y: tf.ty + ry * tf.sy, w: rw * tf.sx, h: rh * tf.sy, area: rw * tf.sx * rh * tf.sy};
+      }).filter(Boolean).sort((a, b) => b.area - a.area);
+      return gRects[0] ? rectToZonePct(gRects[0], vbX, vbY, vbW, vbH) : null;
+    });
+    if (explicitZones.filter(Boolean).length >= Math.min(2, items.length)) {
+      return explicitZones.map((z, i) => z || fallback[i] || fallback[0]);
+    }
+
     const textNodes = [...doc.querySelectorAll("text")].filter(el => !isInsideSvgDefs(el)).map(el => {
       const txt = (el.textContent || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
       const rawX = parseFloat(el.getAttribute("x") || "0") || 0;
@@ -3580,12 +3599,17 @@ function renderIllustration(visual) {
         if (res?.image_url) {
           safeVisual.image_url = res.image_url + "?t=" + Date.now();
           safeVisual.image_engine = res.image_engine || safeVisual.image_engine;
+          if (Array.isArray(res.items) && res.items.length) {
+            safeVisual.items = res.items;
+            visual.items = res.items;
+          }
           visual.image_url = safeVisual.image_url;
           visual.image_engine = safeVisual.image_engine;
           badge.textContent = "✨ " + t("Image contextuelle IA", "Contextual AI image") + (safeVisual.image_engine ? " · " + safeVisual.image_engine : "");
           showingAiImage = true;
           modeToggle.textContent = t("📊 Voir schéma", "📊 View diagram");
           drawCurrent();
+          canvas.dispatchEvent(new CustomEvent("svgurlupdated"));
         }
       } catch (err) {
         notice(t("Impossible de régénérer l’image : ", "Could not regenerate image: ") + (err?.message || ""));
@@ -3687,14 +3711,32 @@ function illustrationControls(figure, canvas, visual) {
     canvasMount = wrap;
 
     let inlineSvgZones = null;
-    if (visual.image_url && /\.svg(?:$|\?)/i.test(visual.image_url)) {
-      void detectSvgZonesForItems(visual.image_url, items).then(z => { inlineSvgZones = z; });
-    }
+    const refreshInlineSvgZones = () => {
+      const curItems = Array.isArray(visual?.items) ? visual.items.slice(0, 6) : items;
+      if (visual.image_url && /\.svg(?:$|\?)/i.test(visual.image_url)) {
+        void detectSvgZonesForItems(visual.image_url, curItems).then(z => { inlineSvgZones = z; });
+      }
+    };
+    refreshInlineSvgZones();
+    canvas.addEventListener("svgurlupdated", refreshInlineSvgZones);
     const getInlineZones = () => {
       if (canvas._showingAiImage === false && Array.isArray(canvas._zoneBoxes) && canvas._zoneBoxes.length) return canvas._zoneBoxes;
       if (Array.isArray(inlineSvgZones) && inlineSvgZones.length) return inlineSvgZones;
       if (Array.isArray(canvas._zoneBoxes) && canvas._zoneBoxes.length) return canvas._zoneBoxes;
       return computeFallbackVisualZones(items.length);
+    };
+    const highlightInlineZone = hit => {
+      const zones = getInlineZones();
+      if (hit < 0 || !items[hit] || !zones[hit]) return;
+      const z = mapZoneToCanvasContent(zones[hit], canvas._contentRect);
+      spotEl.hidden = false;
+      spotEl.classList.remove("is-complete");
+      spotEl.style.left = z.x.toFixed(2) + "%";
+      spotEl.style.top = z.y.toFixed(2) + "%";
+      spotEl.style.width = z.w.toFixed(2) + "%";
+      spotEl.style.height = z.h.toFixed(2) + "%";
+      spotTag.textContent = `🎯 ${hit + 1}/${items.length} · ${(items[hit].label || "").slice(0, 38)}`;
+      spotTag.classList.toggle("tag-inside", z.y < 8.5);
     };
 
     canvas.addEventListener("mousemove", event => {
@@ -3722,25 +3764,30 @@ function illustrationControls(figure, canvas, visual) {
       if (hit < 0 || !items[hit]) return;
       event.stopPropagation();
       hoverEl.hidden = true;
-      const z = mapZoneToCanvasContent(zones[hit], canvas._contentRect);
-      spotEl.hidden = false;
-      spotEl.classList.remove("is-complete");
-      spotEl.style.left = z.x.toFixed(2) + "%";
-      spotEl.style.top = z.y.toFixed(2) + "%";
-      spotEl.style.width = z.w.toFixed(2) + "%";
-      spotEl.style.height = z.h.toFixed(2) + "%";
-      spotTag.textContent = `🎯 ${hit + 1}/${items.length} · ${(items[hit].label || "").slice(0, 38)}`;
-      spotTag.classList.toggle("tag-inside", z.y < 8.5);
+      highlightInlineZone(hit);
       void explainDiagramZone(visual, items[hit], hit);
     });
   }
 
+  const inlinePillsRow = items.length > 0 ? node("div", undefined, "fs-visual-zone-pills inline-visual-zone-pills") : null;
+  if (inlinePillsRow) {
+    items.forEach((item, idx) => {
+      const b = button(`${idx + 1}. ${(item.label || t("Zone " + (idx + 1), "Zone " + (idx + 1))).slice(0, 34)}`, () => {
+        void explainDiagramZone(visual, item, idx);
+      });
+      b.className = "fs-zone-pill";
+      b.title = t("Cliquer pour faire expliquer cette zone par le professeur", "Click to have the professor explain this zone");
+      inlinePillsRow.append(b);
+    });
+  }
+
   const enlarge = button(t("Agrandir l’illustration", "Enlarge illustration"), () => {
-    const full = canvas.cloneNode();
-    full.getContext("2d").drawImage(canvas, 0, 0);
-    byId("illustrationDialogTitle").textContent = visual.title;
-    byId("illustrationDialogBody").replaceChildren(full);
-    byId("illustrationDialog").showModal();
+    void presentFullscreenVisual(visual, {
+      isIllustration: true,
+      language: byId("language")?.value || "fr",
+      autoExplain: false,
+      keepOpen: true,
+    });
   });
   enlarge.classList.add("mindmap-window", "mindmap-maximize");
   const tools = node("div", undefined, "actions");
@@ -3750,9 +3797,10 @@ function illustrationControls(figure, canvas, visual) {
     }, "image/png");
   }));
   const hint = items.length
-    ? node("p", t("🖱️ Schéma interactif : cliquez directement sur une zone de l’image pour que le professeur la réexplique.", "🖱️ Interactive diagram: click directly on any zone of the image to have the professor re-explain it."), "interactive-diagram-hint")
+    ? node("p", t("🖱️ Schéma interactif : cliquez directement sur une zone de l’image ou sur un bouton numéroté pour que le professeur l’explique.", "🖱️ Interactive diagram: click directly on any zone or numbered button below to have the professor explain it."), "interactive-diagram-hint")
     : null;
-  if (hint) figure.append(canvasMount, hint, tools, sourceButtons([visual.page]));
+  if (hint && inlinePillsRow) figure.append(canvasMount, inlinePillsRow, hint, tools, sourceButtons([visual.page]));
+  else if (hint) figure.append(canvasMount, hint, tools, sourceButtons([visual.page]));
   else figure.append(canvasMount, tools, sourceButtons([visual.page]));
   return figure;
 }
@@ -3845,11 +3893,20 @@ function renderConceptCards(visual, expanded = false, initial = 0) {
   panel.setAttribute("aria-live", "polite");
   const title = node("h3");
   const explanation = node("p");
+  const askRow = node("div", undefined, "actions concept-ask-row");
+  const askProfBtn = button(t("💬 Faire réexpliquer cette partie par le professeur", "💬 Ask the professor to explain this part"), () => {
+    const item = visual.items[selected];
+    if (item) void explainDiagramZone(visual, item, selected);
+  });
+  askProfBtn.className = "para-ask-btn primary";
+  askRow.append(askProfBtn);
   const references = node("div");
-  panel.append(title, explanation, references);
+  panel.append(title, explanation, askRow, references);
   const buttons = visual.items.map((item, index) => {
     const control = button("", () => select(index));
     control.classList.add("concept-card");
+    control.title = t("Cliquer pour inspecter · Double-cliquer pour faire expliquer par le professeur", "Click to inspect · Double-click to ask the professor");
+    control.addEventListener("dblclick", () => void explainDiagramZone(visual, item, index));
     const icon = courseIconImage(item);
     control.append(icon, node("span", item.label));
     return control;
@@ -3895,16 +3952,32 @@ function renderVisual(visual) {
   figure.append(node("figcaption", visual.title));
   const list = node("ul", undefined, "visual-items bars");
   const maximum = Math.max(1, ...visual.items.map(item => Number(item.detail.replace(",", "."))));
-  visual.items.forEach(item => {
-    const row = node("li");
+  visual.items.forEach((item, index) => {
+    const row = node("li", undefined, "is-interactive-bar");
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    row.title = t("Cliquer pour que le professeur explique cette donnée", "Click to have the professor explain this item");
     const bar = node("meter");
     bar.max = maximum;
     bar.value = Number(item.detail.replace(",", "."));
     bar.setAttribute("aria-label", item.label);
-    row.append(node("span", item.label), bar, node("strong", item.detail));
+    const askBadge = node("span", "💬", "bar-ask-ico");
+    askBadge.setAttribute("aria-hidden", "true");
+    row.append(node("span", item.label), bar, node("strong", item.detail), askBadge);
+    const trigger = () => {
+      list.querySelectorAll("li.is-active-bar").forEach(el => el.classList.remove("is-active-bar"));
+      row.classList.add("is-active-bar");
+      void explainDiagramZone(visual, item, index);
+    };
+    row.addEventListener("click", trigger);
+    row.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); trigger(); } });
     list.append(row);
   });
-  figure.append(list, sourceButtons([visual.page]));
+  figure.append(
+    list,
+    node("p", t("🖱️ Graphique interactif : cliquez sur une barre pour que le professeur explique cette valeur.", "🖱️ Interactive chart: click any bar to have the professor explain that value."), "interactive-diagram-hint"),
+    sourceButtons([visual.page])
+  );
   return figure;
 }
 

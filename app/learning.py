@@ -882,10 +882,19 @@ def tutor(q: TutorRequest):
                     "kind": "diagram",
                     "title": vis_title[:100],
                     "page": passages[0]["page"] if passages else 1,
-                    "items": [{"label": vis_title[:65], "detail": (answer or ctx_text)[:200]}],
+                    "items": img_meta.get("items") or [{"label": vis_title[:65], "detail": (answer or ctx_text)[:200]}],
                 }
             turn["visual"].update(img_meta)
             turn["illustration"] = True
+        elif turn.get("visual") and len(turn["visual"].get("items") or []) < 2 and q.mode != "mindmap":
+            ctx_text = "\n\n".join(p["text"][:800] for p in passages[:3])
+            turn["visual"]["items"] = image_gen.extract_interactive_items(
+                turn["visual"].get("title") or doc.get("name", "Cours"),
+                ctx_text or answer,
+                turn["visual"].get("items"),
+                q.language,
+                max_items=4,
+            )
     key = _persist_turn(q.document_id, q.session, turn)
     return {**turn, "session": key}
 
@@ -942,18 +951,24 @@ def generate_study_image(req: ContextualImageRequest):
             {"label": title[:65], "detail": (ctx_text[:200] or title)},
         ],
     }
+    rich_items = image_gen.extract_interactive_items(
+        title, ctx_text, (base_visual or {}).get("items"), req.language, max_items=4
+    )
+    base_visual["items"] = rich_items
     base_visual["title"] = title[:100]
     img_meta = image_gen.generate_contextual_image(
         title=title,
         context_text=ctx_text,
         question=req.prompt or (f"Illustre {title}" if req.language == "fr" else f"Illustrate {title}"),
-        items=base_visual.get("items"),
+        items=rich_items,
         language=req.language,
         style=req.style,
         allow_remote=True,
         force_refresh=req.force_refresh,
     )
     base_visual.update(img_meta)
+    if img_meta.get("items"):
+        base_visual["items"] = img_meta["items"]
     caption = (
         f"Voici une illustration contextuelle pour « {title} » (page {page_num})."
         if req.language == "fr" else
