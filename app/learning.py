@@ -279,7 +279,12 @@ def tutor_text(q, passages, recent, course_outline=None):
     if q.conversational and q.mode == "question":
         fast_tok = model.fast_mode.set(True)
         try:
-            conv_task = pedagogy.build_conversational_task(q.language, is_it=is_it)
+            conv_task = pedagogy.build_conversational_task(
+                q.language,
+                is_it=is_it,
+                student_question=q.question,
+                has_web_access=bool(q.web_fallback),
+            )
             raw = core.generate(prompt_for(q, conv_task, passages, {"historique": recent, "question": q.question}, course_outline=course_outline))
         finally:
             model.fast_mode.reset(fast_tok)
@@ -298,6 +303,7 @@ def tutor_text(q, passages, recent, course_outline=None):
         visual_requested=bool(q.visual or q.illustration),
         student_question=q.question,
         has_history=bool(recent),
+        has_web_access=bool(q.web_fallback),
     )
     raw = core.generate(prompt_for(q, task, passages, {"historique": recent, "question": q.question}, course_outline=course_outline))
     explanation, _, practice = raw.partition("[[EXERCICE]]")
@@ -642,7 +648,12 @@ def _chat_messages(request, passages, recent, web_rows=None, course_outline=None
             "précise brièvement que la réponse s’appuie sur Wikipédia :\n" + web_lines
         )
     is_it = pedagogy.is_it_or_code_context(passages, request.question, course_outline or "")
-    conv_rules = pedagogy.build_conversational_task(request.language, is_it=is_it)
+    conv_rules = pedagogy.build_conversational_task(
+        request.language,
+        is_it=is_it,
+        student_question=request.question,
+        has_web_access=bool(request.web_fallback),
+    )
     system = (
         f"Tu es un professeur humain patient, rigoureux et naturel. Réponds en {language}. Niveau : {request.level}.\n"
         f"{conv_rules}\n"

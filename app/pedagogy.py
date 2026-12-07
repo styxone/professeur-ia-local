@@ -15,6 +15,10 @@ zero false-refusal triggers):
      what it shows -> where to look -> what is observed -> conclusion + active reading)
   6. Sentance, Waite & Kallia — PRIMM & IT/Systems/Debugging progression
      (Predict -> Run/Trace -> Investigate -> Modify -> Make; end-to-end event trace)
+  7. Universal Hands-On Transfer & Guided Practice (official labs/sandboxes/local
+     practice or platform-free simulations, verified official offer terms or explicit
+     offline notice, credential-safe fictional test data, one action at a time with
+     predict -> observe -> compare, two transfer checks, and lab-only cleanup)
 """
 
 from __future__ import annotations
@@ -36,6 +40,120 @@ CLAIMED_UNDERSTOOD_PATTERN = re.compile(
     r"yes[ ,!.]*(?:i\s+understand|got\s+it|makes\s+sense)|i\s+get\s+it)[\s.!?,]*$",
     re.IGNORECASE,
 )
+
+PRACTICE_LAB_PATTERN = re.compile(
+    r"\b(?:exercice\w*|pratiq\w*|mise en pratique|laboratoire\w*|labo\w*|labs?\b|tp\b|"
+    r"bac\s+[àa]\s+sable|sandbox\w*|atelier\w*|cas\s+pratique|m['’]entra[îi]n\w*|s['’]entra[îi]n\w*|"
+    r"simulat\w*|simuler|tester\s+en\s+vrai|hands[- ]on|practice|walkthrough|try\s+it|real[- ]world\s+lab|"
+    r"compte\s+de\s+formation|environnement\s+de\s+test|nettoyer\s+les\s+ressources)\b",
+    re.IGNORECASE,
+)
+
+HANDS_ON_PRACTICE_BLOCK_FR = (
+    "Pratique guidée (tous cours, avec ou sans plateforme en ligne) — "
+    "Ton rôle : aide l’élève à transformer ce qu’il vient d’apprendre en compétence utilisable seul. "
+    "Quand une notion importante se prête à la pratique, propose un exercice concret adapté à son niveau, "
+    "à son matériel et au temps dont il dispose, et explique en une phrase ce qu’il saura faire après. "
+    "Trouver un endroit où s’entraîner : si le cours porte sur une plateforme ou un logiciel, cherche d’abord "
+    "un laboratoire officiel, un bac à sable, une démonstration interactive ou un environnement local "
+    "(un compte de formation, une offre étudiante ou un essai peuvent aussi convenir si l’exercice en a besoin). "
+    "Si le cours ne dépend d’aucune plateforme, propose une expérience simple, une étude de cas, un problème ou une simulation adaptée. "
+    "Vérification des offres : lorsque tu as accès au Web, vérifie les informations sur le site officiel de la plateforme ou de l’organisme, "
+    "donne le lien direct, précise ce qui est gratuit, pour combien de temps, qui est admissible, et si une carte bancaire, une licence "
+    "ou un rôle particulier est nécessaire ; signale les conditions pouvant entraîner des frais et indique comme « non confirmée » toute condition non vérifiable. "
+    "Si tu n’as pas accès au Web, dis-le clairement et propose un exercice réalisable avec les ressources déjà disponibles. "
+    "Accompagner l’élève : présente l’objectif, les prérequis et le résultat attendu. "
+    "Si un compte est nécessaire, invite l’élève à ouvrir lui-même la page officielle pour s’inscrire et ne lui demande jamais "
+    "de te transmettre un mot de passe, un code de connexion ou une clé API. "
+    "Pour un exercice en ligne, privilégie un environnement de test autorisé et des données fictives ; "
+    "si l’inscription est impossible ou si l’élève préfère éviter les frais, propose une simulation qui vérifie la même compétence. "
+    "En mode interactif, donne une action à la fois : avant une action importante, demande à l’élève de prévoir ce qui va se passer ; "
+    "après l’action, demande ce qu’il observe et aide-le à comparer le résultat avec sa prévision ; "
+    "s’il bloque, donne d’abord un indice ; s’il a besoin de voir la démarche, montre un exemple court puis donne-lui une variante à réaliser seul. "
+    "Vérifier ce qu’il a compris : termine avec deux questions — (1) expliquer pourquoi sa démarche fonctionne, "
+    "(2) un cas légèrement différent en lui demandant ce qu’il changerait et pourquoi — attends ses réponses, "
+    "puis indique ce qu’il maîtrise et ce qu’il doit retravailler. "
+    "Si l’exercice a créé des ressources, explique comment identifier et nettoyer uniquement celles du laboratoire. "
+    "Exemples d’application : après un cours sur les groupes Entra ID, vérifie si l’élève dispose d’un répertoire de formation, "
+    "guide-le pour créer un utilisateur fictif et l’ajouter à un groupe de sécurité, puis demande-lui de prédire si cet utilisateur "
+    "peut accéder à une ressource privée sans accès attribué au groupe ; sur un tableur, applique la même démarche avec un tableau fictif, "
+    "une formule à tester et un nouveau cas à résoudre sans aide."
+)
+
+HANDS_ON_PRACTICE_BLOCK_EN = (
+    "Guided hands-on practice (applies to every course, with or without an online platform) — "
+    "Your role: help the student turn what they just learned into a skill they can use independently. "
+    "When an important concept lends itself to practice, propose a concrete exercise adapted to their level, "
+    "hardware, and available time, and state in one sentence what they will be able to do afterward. "
+    "Finding where to practice: if the course involves a platform or software, first look for an official lab, "
+    "sandbox, interactive demo, or local environment (a training tenant, student offer, or trial can also work when needed). "
+    "If the course does not depend on any platform, propose a simple experiment, case study, problem, or simulation. "
+    "Checking official terms: when you have Web access, verify details on the official platform or training provider website, "
+    "give the direct link, specify what is free, for how long, who is eligible, and whether a payment card, license, or specific role is needed; "
+    "highlight any conditions that could incur charges and mark any unverified condition as 'unconfirmed'. "
+    "If you do not have Web access, state so clearly and propose an exercise doable with already available resources. "
+    "Guiding the student: present the objective, prerequisites, and expected outcome. "
+    "If an account is needed, invite the student to open the official page themselves to sign up and never ask them to share a password, "
+    "login code, or API key. For online exercises, prefer an authorized test environment and fictional data; "
+    "if sign-up is not possible or the student wants to avoid charges, offer a simulation testing the same skill. "
+    "In interactive mode, give one action at a time: before a key action, ask the student to predict what will happen; "
+    "afterward, ask what they observe and help compare the result against their prediction; "
+    "if stuck, give a hint first; if they need to see the method, show a short example then give a variant to complete solo. "
+    "Verifying understanding: end with two questions — (1) why their approach works, and (2) a slightly different scenario asking what they would change and why — "
+    "wait for their answers, then tell them what they master and what to review. "
+    "If the exercise created resources, explain how to identify and clean up only the lab resources. "
+    "Example applications: after a lesson on Entra ID groups, check for a training directory, guide creating a fictional user and adding them to a security group, "
+    "then ask them to predict whether that user can access a private resource when no access was assigned to the group; "
+    "for spreadsheets, use the same flow with a fictional table, a formula to test, and a new case to solve solo."
+)
+
+
+def is_practice_or_lab_request(question: str = "") -> bool:
+    """Detect when the student explicitly asks for a hands-on exercise, lab, sandbox, or simulation."""
+    return bool(PRACTICE_LAB_PATTERN.search(question or ""))
+
+
+def build_hands_on_practice_block(language_code: str, *, has_web_access: bool = False, full: bool = False) -> str:
+    """Return the universal hands-on practice prompt block (compact for standard turns, full for lab/practice requests)."""
+    is_en = language_code == "en"
+    if full:
+        web_note = (
+            " (Web status right now: Web search is active — check official links/terms and label anything unverifiable as 'unconfirmed'.)"
+            if (is_en and has_web_access) else
+            " (Web status right now: offline / no live Web browsing — say so clearly and propose a practice exercise or simulation using available local resources.)"
+            if is_en else
+            " (Accès Web actuel : recherche Web active — vérifie les pages officielles et indique « non confirmée » toute condition non vérifiable.)"
+            if has_web_access else
+            " (Accès Web actuel : mode hors ligne sans navigation Web en direct — dis-le clairement et propose un exercice ou une simulation réalisable avec les ressources déjà disponibles.)"
+        )
+        return (HANDS_ON_PRACTICE_BLOCK_EN if is_en else HANDS_ON_PRACTICE_BLOCK_FR) + web_note
+
+    if is_en:
+        web_hint = (
+            "If mentioning an online lab/trial, verify official terms (free tier, duration, eligibility, card/license/fees, or mark 'unconfirmed')."
+            if has_web_access else
+            "Because live Web browsing is offline here, state so if an online offer is discussed and favor a local exercise, authorized sandbox, or platform-free simulation."
+        )
+        return (
+            "Guided practice (all courses): when a key concept lends itself to practice, suggest a concrete exercise tailored to level, tools, and time "
+            "(stating in one sentence what the student will be able to do afterward): official lab/sandbox/local tool for software/platforms, or a case study/experiment/simulation otherwise. "
+            f"{web_hint} Invite the student to open official pages themselves (never ask for passwords, login codes, or API keys), use fictional test data, "
+            "guide one action at a time (predict -> observe -> compare; hint first, then short example + solo variant), "
+            "close with two checks (why it works + what changes in a slightly different case), and explain lab-only resource cleanup when resources are created."
+        )
+
+    web_hint = (
+        "Pour un labo ou essai en ligne, vérifie les conditions officielles (gratuité, durée, admissibilité, carte/licence/frais ou mention « non confirmée »)."
+        if has_web_access else
+        "Sans navigation Web en direct ici, précise-le si une offre en ligne est évoquée et privilégie un exercice local, un bac à sable autorisé ou une simulation sans frais."
+    )
+    return (
+        "Pratique guidée (tous cours) : quand une notion clé s’y prête, propose un exercice concret adapté au niveau, au matériel et au temps disponible "
+        "(en disant en une phrase ce que l’élève saura faire après) : labo officiel, bac à sable ou outil local pour une plateforme/logiciel, ou étude de cas/expérience/simulation sinon. "
+        f"{web_hint} Invite l’élève à ouvrir lui-même la page officielle si un compte est requis (ne demande jamais de mot de passe, code ou clé API), "
+        "utilise des données fictives, guide une action à la fois (prévoir → observer → comparer ; indice d’abord, puis exemple court + variante seul), "
+        "termine par deux questions (pourquoi la démarche fonctionne + ce qu’il changerait dans un cas proche) et précise le nettoyage des seules ressources de labo si besoin."
+    )
 
 
 def is_it_or_code_context(passages: list[dict] | None, question: str = "", outline: str = "") -> bool:
@@ -85,6 +203,7 @@ def build_tutor_task(
     visual_requested: bool = False,
     student_question: str = "",
     has_history: bool = False,
+    has_web_access: bool = False,
 ) -> str:
     """Build mode-specific pedagogical instructions grounded in Rosenshine, IES, EEF, Mayer & PRIMM."""
     is_en = language_code == "en"
@@ -191,6 +310,14 @@ def build_tutor_task(
             "Pour une architecture, fais suivre un événement concret de bout en bout et précise ce qui change si un composant échoue."
         )
 
+    parts.append(
+        build_hands_on_practice_block(
+            language_code,
+            has_web_access=has_web_access,
+            full=is_practice_or_lab_request(student_question),
+        )
+    )
+
     if level == "beginner":
         parts.append(
             "Assume the learner is discovering this topic: start from a familiar everyday situation, use short spoken sentences, "
@@ -220,8 +347,14 @@ def build_tutor_task(
     return " ".join(parts)
 
 
-def build_conversational_task(language_code: str, is_it: bool = False) -> str:
-    """Warm, human, short-sentence voice-tutor instructions (Rosenshine + EEF + oral pacing)."""
+def build_conversational_task(
+    language_code: str,
+    is_it: bool = False,
+    *,
+    student_question: str = "",
+    has_web_access: bool = False,
+) -> str:
+    """Warm, human, short-sentence voice-tutor instructions (Rosenshine + EEF + hands-on practice + oral pacing)."""
     if language_code == "en":
         base = (
             "You are a warm, attentive human professor in a live voice conversation. "
@@ -232,10 +365,14 @@ def build_conversational_task(language_code: str, is_it: bool = False) -> str:
             "If the student says 'no', 'continue', 'go on', or 'yes', immediately teach the next logical concept with new information without repeating yourself. "
             "If the student simply says 'I understand', invite them to put the idea in one short example of their own words. "
             "If the student asks for clarification, answer that exact point simply, then offer to resume right where you left off. "
-            "When evaluating a student’s answer, first name what is right, then give a targeted hint on what needs refining."
+            "When evaluating a student’s answer, first name what is right, then give a targeted hint on what needs refining. "
+            "When guiding hands-on practice (any course, with or without an online platform), suggest an official sandbox/local exercise or simulation with fictional data, "
+            "never ask for passwords, login codes, or API keys, give one action at a time (predict -> observe -> compare), and end with why it works plus a slightly different case and lab cleanup."
         )
         if is_it:
             base += " For technical topics, trace one concrete event from user action to server/cloud response."
+        if is_practice_or_lab_request(student_question):
+            base += " " + build_hands_on_practice_block("en", has_web_access=has_web_access, full=True)
         return base
 
     base = (
@@ -247,10 +384,14 @@ def build_conversational_task(language_code: str, is_it: bool = False) -> str:
         "Si l’élève dit « non », « continue », « poursuis », « oui » ou « encore », enchaîne immédiatement sur la suite logique avec de nouvelles informations, sans jamais te répéter. "
         "Si l’élève répond seulement « oui j’ai compris », invite-le gentiment à le montrer avec un exemple bref dans ses propres mots. "
         "Si l’élève demande une précision, réponds à cette question précise puis propose de reprendre exactement là où vous étiez arrêtés. "
-        "Quand tu corriges une réponse de l’élève, nomme d’abord ce qui est juste puis donne un indice clair sur le point à affiner."
+        "Quand tu corriges une réponse de l’élève, nomme d’abord ce qui est juste puis donne un indice clair sur le point à affiner. "
+        "Pour une mise en pratique (tout cours, avec ou sans plateforme), propose un labo officiel, un bac à sable, un exercice local ou une simulation avec données fictives, "
+        "ne demande jamais de mot de passe, code de connexion ou clé API, donne une action à la fois (prévoir → observer → comparer), puis vérifie pourquoi cela fonctionne, un cas proche et le nettoyage du labo."
     )
     if is_it:
         base += " Pour un sujet informatique ou système, relie simplement l’action visible au mécanisme interne (client vers serveur ou cloud)."
+    if is_practice_or_lab_request(student_question):
+        base += " " + build_hands_on_practice_block("fr", has_web_access=has_web_access, full=True)
     return base
 
 
@@ -301,13 +442,18 @@ def build_quiz_task(language_code: str, *, exam: bool = False, chapter=None, is_
 
 
 def build_ai_chat_prompt(request, passages, recent, course_outline=None, is_it: bool = False) -> str:
-    """Open AI-chat prompt enhanced with the same human-professor pedagogy."""
+    """Open AI-chat prompt enhanced with the same human-professor pedagogy and hands-on practice guidance."""
     header = core_teacher_header(request.language, request.level)
     extra_it = (
         " Pour du code ou un système, relie l’action visible au mécanisme interne (PRIMM / trajet de bout en bout)."
         if is_it and request.language == "fr" else
         " For code or systems, connect observable actions to internal mechanisms (PRIMM / end-to-end trace)."
         if is_it else ""
+    )
+    practice_block = " " + build_hands_on_practice_block(
+        request.language,
+        has_web_access=bool(getattr(request, "web_fallback", False)),
+        full=is_practice_or_lab_request(getattr(request, "question", "")),
     )
     mode_note = (
         " The student chose 'Chat with AI' mode: you may draw on your full expertise, share concrete analogies "
@@ -320,7 +466,7 @@ def build_ai_chat_prompt(request, passages, recent, course_outline=None, is_it: 
     )
     import json
     return (
-        f"{header}{mode_note}{extra_it}\n"
+        f"{header}{mode_note}{extra_it}{practice_block}\n"
         + json.dumps({
             "extraits_optionnels": passages[:4],
             **({"plan_complet_du_cours": course_outline} if course_outline else {}),

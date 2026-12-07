@@ -71,3 +71,56 @@ def test_quiz_three_axes_and_conversational_prompts():
     _assert_no_refusal_triggers(conv_fr)
     assert "phrases courtes" in conv_fr.lower()
     assert "oui j’ai compris" in conv_fr.lower()
+
+
+def test_hands_on_practice_block_universal_and_full_lab_mode():
+    assert pedagogy.is_practice_or_lab_request("Propose-moi un exercice pratique sur les groupes Entra ID")
+    assert pedagogy.is_practice_or_lab_request("Où trouver un bac à sable pour m'entraîner ?")
+    assert pedagogy.is_practice_or_lab_request("Give me a hands-on lab for spreadsheets")
+    assert not pedagogy.is_practice_or_lab_request("Explique simplement ce qu'est DNS.")
+
+    # Compact practice guidance is ALWAYS active (even on non-IT, platform-free courses)
+    lesson_bio = pedagogy.build_tutor_task("lesson", "fr", "beginner", is_it=False, has_web_access=False)
+    _assert_no_refusal_triggers(lesson_bio)
+    assert "pratique guidée" in lesson_bio.lower()
+    assert "données fictives" in lesson_bio.lower()
+    assert "mot de passe" in lesson_bio.lower()
+
+    # Full detailed hands-on block triggers on practice/lab requests (offline vs online)
+    lab_offline_fr = pedagogy.build_tutor_task(
+        "question", "fr", "beginner", is_it=True,
+        student_question="Donne-moi un exercice pratique Entra ID",
+        has_web_access=False,
+    )
+    _assert_no_refusal_triggers(lab_offline_fr)
+    for expected in (
+        "laboratoire officiel",
+        "bac à sable",
+        "non confirmée",
+        "hors ligne",
+        "une action à la fois",
+        "prévoir",
+        "deux questions",
+        "nettoyer uniquement celles du laboratoire",
+        "entra id",
+        "tableur",
+    ):
+        assert expected in lab_offline_fr.lower(), f"Missing {expected!r} in French hands-on prompt"
+
+    lab_online_en = pedagogy.build_tutor_task(
+        "question", "en", "intermediate", is_it=True,
+        student_question="Give me a hands-on sandbox exercise",
+        has_web_access=True,
+    )
+    _assert_no_refusal_triggers(lab_online_en)
+    for expected in (
+        "official lab",
+        "sandbox",
+        "unconfirmed",
+        "web search is active",
+        "one action at a time",
+        "predict",
+        "two questions",
+        "clean up only the lab resources",
+    ):
+        assert expected in lab_online_en.lower(), f"Missing {expected!r} in English hands-on prompt"
