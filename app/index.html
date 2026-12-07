@@ -388,6 +388,13 @@
           <h2 data-en="Think you master it? Prove it.">Vous pensez maîtriser ? Prouvez-le.</h2>
           <p data-en="Professeur IA analyzes your course and builds targeted quizzes with cited explanations.">Professeur IA analyse votre support et crée un quiz adapté avec explications citées.</p>
         </div>
+        <div class="builder-group scope-picker-row">
+          <span class="builder-label" data-en="Target chapters">Chapitres ciblés</span>
+          <details id="quizScopePicker" class="chapter-picker">
+            <summary id="quizScopeSummary" data-en="Entire source">Toute la source</summary>
+            <div id="quizScopeList" class="chapter-checklist"></div>
+          </details>
+        </div>
         <div class="actions">
           <button id="createQuiz" class="primary" data-en="New quiz">Nouveau quiz</button>
           <button id="createExam" class="exam-launch-btn" data-en="🎓 Exam Mode (Avatar debrief)">🎓 Mode Examen (débriefing Avatar)</button>
@@ -412,6 +419,13 @@
             <strong id="cardsCoveragePct">0 %</strong>
           </div>
           <div class="coverage-bar"><span id="cardsCoverageFill"></span></div>
+        </div>
+        <div class="builder-group scope-picker-row">
+          <span class="builder-label" data-en="Generate flashcards on">Générer des fiches sur</span>
+          <details id="cardsScopePicker" class="chapter-picker">
+            <summary id="cardsScopeSummary" data-en="Entire source">Toute la source</summary>
+            <div id="cardsScopeList" class="chapter-checklist"></div>
+          </details>
         </div>
         <div class="cards-cta-stack">
           <button id="reviewCardsBtn" type="button" class="primary cards-big-cta" data-en="Review flashcards">Réviser (0 à revoir)</button>
@@ -448,6 +462,13 @@
             <label class="check"><input type="checkbox" id="summaryIllustration"><span data-en="Include an illustration">Inclure une illustration</span></label>
             <button id="generateSummary" class="primary" data-en="Generate summary">Générer un résumé</button>
           </div>
+        </div>
+        <div class="builder-group scope-picker-row">
+          <span class="builder-label" data-en="Summarize chapters">Résumer sur</span>
+          <details id="summaryScopePicker" class="chapter-picker">
+            <summary id="summaryScopeSummary" data-en="Entire source">Toute la source</summary>
+            <div id="summaryScopeList" class="chapter-checklist"></div>
+          </details>
         </div>
         <div id="summaryProgress" class="summary-progress" hidden>
           <div class="progress-orbit-ring" aria-hidden="true"></div>
@@ -512,6 +533,14 @@
           </div>
           <button id="convertNoteToCards" type="button" class="primary" data-en="Convert to cards">Créer des fiches</button>
         </div>
+        <div class="builder-group scope-picker-row notes-scope-row">
+          <span class="builder-label" data-en="Source chapters">Chapitres de la source</span>
+          <details id="notesScopePicker" class="chapter-picker">
+            <summary id="notesScopeSummary" data-en="Entire source">Toute la source</summary>
+            <div id="notesScopeList" class="chapter-checklist"></div>
+          </details>
+          <button id="applyNotesScopeBtn" type="button" data-en="📌 Insert chapters">📌 Insérer chapitres</button>
+        </div>
         <input id="noteTitle" class="note-title-input" type="text" maxlength="240" placeholder="Le titre va ici…">
         <div class="note-templates" role="group" aria-label="Modèles de notes">
           <span class="templates-label" data-en="Start from a template">Partir d’un modèle</span>
@@ -532,6 +561,13 @@
       </section>
       <section id="mindmap" class="panel" hidden>
         <h2 data-en="Mind map">Carte mentale</h2>
+        <div class="builder-group scope-picker-row">
+          <span class="builder-label" data-en="Generate mind map on">Générer la carte mentale sur</span>
+          <details id="mindmapScopePicker" class="chapter-picker">
+            <summary id="mindmapScopeSummary" data-en="Entire source">Toute la source</summary>
+            <div id="mindmapScopeList" class="chapter-checklist"></div>
+          </details>
+        </div>
         <button id="generateMindmap" class="primary" data-en="Generate mind map">Créer une carte mentale</button>
         <div id="mindmapResults"></div>
       </section>
@@ -1126,6 +1162,7 @@
         <button id="avatarCompactBtn" type="button" title="Réduire / agrandir l’avatar">−</button>
         <button id="avatarStyleBtn" type="button" title="Changer d’avatar">🎭</button>
         <button id="avatarUploadBtn" type="button" title="Importer une vidéo (.mp4) ou photo d’avatar">🎬</button>
+        <button id="avatarMicBtn" type="button" class="avatar-mic-btn" title="Interrompre le professeur et poser une question au micro" aria-label="Poser une question au micro">🎤</button>
         <button id="avatarPlayPauseBtn" type="button" title="Pause / Reprendre">⏸</button>
         <button id="avatarStopBtn" type="button" title="Arrêter">⏹</button>
       </div>

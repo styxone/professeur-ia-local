@@ -2770,7 +2770,7 @@ async function loadDocument() {
     readerLayout(true);
     void displayPage(1);
     void loadCourseOutlineSommaire();
-    if (!byId("quiz").hidden || !byId("audio").hidden) void loadQuizChapters();
+    void loadQuizChapters();
     if (!byId("cards").hidden) void loadPdfFigures();
   }
 }
@@ -3035,9 +3035,11 @@ function setSummaryProgressStep(step) {
 
 async function generateStudyAid(mode) {
   const illustration = mode === "summary" && byId("summaryIllustration").checked;
+  const scope = selectedScopeInfo(mode === "summary" ? "summaryScopeList" : "mindmapScopeList");
+  const scopeLabel = scope.titles.length ? ` (${scope.titles.slice(0, 3).join(", ")}${scope.titles.length > 3 ? "…" : ""})` : "";
   const question = mode === "summary" ?
-    t("Résume les idées principales de ce document.", "Summarize this source’s main ideas.") :
-    t("Organise les idées principales de ce document en carte mentale.", "Organize this source’s main ideas into a mind map.");
+    t("Résume les idées principales de ce document" + scopeLabel + ".", "Summarize this source’s main ideas" + scopeLabel + ".") :
+    t("Organise les idées principales de ce document" + scopeLabel + " en carte mentale.", "Organize this source’s main ideas" + scopeLabel + " into a mind map.");
   let stepTimer;
   if (mode === "summary" && byId("summaryProgress")) {
     let step = 1;
@@ -3048,7 +3050,9 @@ async function generateStudyAid(mode) {
     }, 1100);
   }
   try {
-    const result = await api("/study/tutor", {data: {...context(), mode, question, illustration}, sendRemote: remote()});
+    const payload = {...context(), mode, question, illustration};
+    if (scope.pages.length) payload.pages = scope.pages;
+    const result = await api("/study/tutor", {data: payload, sendRemote: remote()});
     activeSummaryIndex = 0;
     await loadDashboard();
     if (illustration && !result.visual) notice(t("Résumé disponible. Aucune illustration adaptée trouvée.",
@@ -5212,34 +5216,74 @@ function renderQuizChapters() {
   renderPodcastChapters();
 }
 
-function updatePodcastChapterSummary() {
-  const list = byId("podcastChapterList");
-  const summary = byId("podcastChapterSummary");
+const CHAPTER_SCOPE_PICKERS = [
+  ["podcastChapterList", "podcastChapterSummary"],
+  ["quizScopeList", "quizScopeSummary"],
+  ["cardsScopeList", "cardsScopeSummary"],
+  ["summaryScopeList", "summaryScopeSummary"],
+  ["mindmapScopeList", "mindmapScopeSummary"],
+  ["notesScopeList", "notesScopeSummary"],
+];
+
+function updateChapterScopeSummary(listId, summaryId) {
+  const list = byId(listId);
+  const summary = byId(summaryId);
   if (!list || !summary) return;
-  const checked = [...list.querySelectorAll("input:checked")];
+  const checked = [...list.querySelectorAll('input[type="checkbox"]:checked')];
   summary.textContent = checked.length
     ? t(checked.length + " chapitre(s) sélectionné(s)", checked.length + " chapter(s) selected")
     : t("Toute la source", "Entire source");
 }
 
-function renderPodcastChapters() {
-  const list = byId("podcastChapterList");
-  if (!list) return;
-  if (!quizChapters.length) {
-    list.replaceChildren(node("small", t("Aucun chapitre détecté (la source entière sera utilisée).", "No chapters detected (entire source will be used).")));
-    updatePodcastChapterSummary();
-    return;
+function selectedScopeInfo(listId) {
+  const list = byId(listId);
+  if (!list) return {chapters: [], pages: [], titles: []};
+  const checked = [...list.querySelectorAll('input[type="checkbox"]:checked')]
+    .map(input => quizChapters[Number(input.value)])
+    .filter(Boolean);
+  const pageSet = new Set();
+  const maxPage = preview?.pages || 9999;
+  for (const ch of checked) {
+    const start = Math.max(1, Number(ch.start) || 1);
+    const end = Math.min(maxPage, Math.max(start, Number(ch.end) || start));
+    for (let p = start; p <= end; p++) pageSet.add(p);
   }
-  list.replaceChildren(...quizChapters.map((chapter, index) => {
-    const label = node("label");
-    const box = node("input");
-    box.type = "checkbox";
-    box.value = String(index);
-    box.addEventListener("change", updatePodcastChapterSummary);
-    label.append(box, node("span", chapterQuizLabel(chapter, index)));
-    return label;
-  }));
-  updatePodcastChapterSummary();
+  const titles = checked.map(ch => ch.title || (t("Pages ", "Pages ") + ch.start + "–" + ch.end));
+  return {chapters: checked, pages: [...pageSet].sort((a, b) => a - b), titles};
+}
+
+function updatePodcastChapterSummary() {
+  updateChapterScopeSummary("podcastChapterList", "podcastChapterSummary");
+}
+
+function renderPodcastChapters() {
+  CHAPTER_SCOPE_PICKERS.forEach(([listId, summaryId]) => {
+    const list = byId(listId);
+    if (!list) return;
+    if (!quizChapters.length) {
+      list.replaceChildren(node("small", t("Aucun chapitre détecté (la source entière sera utilisée).", "No chapters detected (entire source will be used).")));
+      updateChapterScopeSummary(listId, summaryId);
+      return;
+    }
+    const resetRow = node("div", undefined, "scope-reset-row");
+    const resetBtn = button(t("↺ Toute la source", "↺ Entire source"), () => {
+      list.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+      updateChapterScopeSummary(listId, summaryId);
+    });
+    resetBtn.type = "button";
+    resetBtn.className = "scope-reset-btn";
+    resetRow.append(resetBtn);
+    list.replaceChildren(resetRow, ...quizChapters.map((chapter, index) => {
+      const label = node("label");
+      const box = node("input");
+      box.type = "checkbox";
+      box.value = String(index);
+      box.addEventListener("change", () => updateChapterScopeSummary(listId, summaryId));
+      label.append(box, node("span", chapterQuizLabel(chapter, index)));
+      return label;
+    }));
+    updateChapterScopeSummary(listId, summaryId);
+  });
 }
 
 async function loadQuizChapters() {
@@ -5511,7 +5555,7 @@ function showPanel(name) {
   });
   const navGoogle = byId("navGoogleLearn");
   if (navGoogle) navGoogle.setAttribute("aria-pressed", String(name === "msLearn" && learnCatalog.platform === "google"));
-  if (name === "quiz" || name === "audio") void loadQuizChapters();
+  if (["quiz", "audio", "cards", "summaryPane", "mindmap", "notesPane"].includes(name)) void loadQuizChapters();
   if (name === "cards") void loadPdfFigures();
   if (name === "msLearn") void ensureLearnCatalog();
   if (name === "servicenowPane") void ensureServiceNowPanel();
@@ -5817,7 +5861,7 @@ function setProfessorAvatar(mode) {
   if (mode === "hidden") {
     dock.hidden = true;
     document.body.classList.remove("avatar-dock-visible");
-    dock.classList.remove("is-speaking", "is-paused");
+    dock.classList.remove("is-speaking", "is-paused", "is-listening");
     dock.style.setProperty("--voice-lvl", "0");
     setAvatarPoseLayer(0);
     mouths.forEach(m => { m.style.transform = "scaleY(0.35)"; });
@@ -5827,6 +5871,29 @@ function setProfessorAvatar(mode) {
   }
   dock.hidden = false;
   document.body.classList.add("avatar-dock-visible");
+  if (mode === "listening") {
+    dock.classList.remove("is-speaking", "is-paused");
+    dock.classList.add("is-listening");
+    dock.style.setProperty("--voice-lvl", "0.28");
+    setAvatarPoseLayer(0);
+    if (badge) badge.textContent = t("🎤 Je vous écoute…", "🎤 Listening…");
+    if (ppBtn) ppBtn.textContent = "▶";
+    mouths.forEach(m => { m.style.transform = "scaleY(0.32)"; });
+    if (vid && !vid.hidden) vid.pause();
+    const kList = resolvedAvatarKind();
+    if (isAnimeAvatarKind(kList)) {
+      ensureAnimeEngine()?.updateAndDraw({
+        style: isDuoAvatarKind(kList) ? "duo" : "anime",
+        gender: animeAvatarGender(kList),
+        language: byId("language")?.value || "fr",
+        speaking: false,
+        paused: false,
+        level: 0.12,
+      });
+    }
+    return;
+  }
+  dock.classList.remove("is-listening");
   if (mode === "paused") {
     dock.classList.remove("is-speaking");
     dock.classList.add("is-paused");
@@ -5957,6 +6024,111 @@ function openAvatarDialog() {
   byId("avatarPickerDialog")?.showModal();
 }
 
+let avatarMicState = null;
+
+async function toggleAvatarMicQuestion() {
+  const micBtn = byId("avatarMicBtn");
+  if (!micBtn) return;
+
+  // Second click: finish recording and send the spoken question
+  if (avatarMicState?.recorder && avatarMicState.recorder.state === "recording") {
+    avatarMicState.recorder.stop();
+    return;
+  }
+  if (!state.doc) {
+    notice(t("Sélectionnez d’abord un cours pour poser une question.", "Select a course first to ask a question."));
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    notice(t("Le micro n’est pas disponible dans ce navigateur.", "Microphone is not available in this browser."));
+    return;
+  }
+
+  // Immediately interrupt the professor so he stops explaining and listens to the student!
+  const wasTeachingBeforeMic = Boolean(
+    activeLessonRunning
+    || state.speech
+    || conversationLesson
+    || readerHighlightState.speaking
+    || !byId("fullscreenVisualStage")?.hidden
+  );
+  ++activeLessonSeq;
+  ++passageExplainSeq;
+  activeLessonRunning = false;
+  stopConversationLesson();
+  stopSpeaking();
+  closeFullscreenVisual({stopAudio: false});
+  setProfessorAvatar("listening");
+
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const recorder = new MediaRecorder(stream);
+    const chunks = [];
+    micBtn.classList.add("is-recording");
+    micBtn.textContent = "⏹";
+    micBtn.title = t("Cliquer pour envoyer votre question au professeur", "Click to send your question to the professor");
+    notice(t("🎤 Le professeur vous écoute… Parlez, puis cliquez sur ⏹ sur l’avatar pour envoyer.", "🎤 Professor is listening… Speak, then click ⏹ on the avatar to send."));
+
+    recorder.addEventListener("dataavailable", event => { if (event.data.size) chunks.push(event.data); });
+    const safetyTimer = setTimeout(() => {
+      if (recorder.state === "recording") recorder.stop();
+    }, 25000);
+
+    recorder.addEventListener("stop", async () => {
+      clearTimeout(safetyTimer);
+      stream.getTracks().forEach(track => track.stop());
+      avatarMicState = null;
+      micBtn.classList.remove("is-recording");
+      micBtn.textContent = "🎤";
+      micBtn.title = t("Interrompre le professeur et poser une question au micro", "Interrupt professor and ask a question with the microphone");
+      const blob = new Blob(chunks, {type: recorder.mimeType || "audio/webm"});
+      if (!blob.size) {
+        setProfessorAvatar("hidden");
+        return;
+      }
+      const badge = byId("avatarStateBadge");
+      if (badge) badge.textContent = t("🧠 Transcription…", "🧠 Transcribing…");
+      try {
+        const fd = new FormData();
+        const ext = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : "webm";
+        fd.append("file", blob, "avatar-question." + ext);
+        fd.append("language", byId("language")?.value || "fr");
+        if (state.doc) fd.append("document_id", state.doc);
+        const {text} = await api("/transcribe", {data: fd});
+        const heard = String(text || "").trim();
+        if (!heard) {
+          notice(t("Aucune parole détectée. Cliquez sur 🎤 pour réessayer.", "No speech detected. Click 🎤 to try again."));
+          setProfessorAvatar("hidden");
+          return;
+        }
+        if (byId("question")) byId("question").value = heard;
+        await explainSelectedPassage(heard, {
+          customPrompt: heard,
+          customNotice: t(`🎙️ Question posée : « ${heard.slice(0, 72)} »…`, `🎙️ Question asked: "${heard.slice(0, 72)}"…`),
+        });
+        if (wasTeachingBeforeMic) {
+          notice(t("💬 Réponse terminée — cliquez sur « Continuer le cours ▶ » pour reprendre la leçon.", "💬 Answer finished — click \"Continue course ▶\" to resume the lesson."));
+        }
+      } catch (err) {
+        setProfessorAvatar("hidden");
+        notice(err?.message || t("Impossible de transcrire la question.", "Could not transcribe your question."));
+      }
+    });
+
+    avatarMicState = {recorder, stream};
+    recorder.start();
+  } catch (err) {
+    stream?.getTracks().forEach(track => track.stop());
+    avatarMicState = null;
+    micBtn.classList.remove("is-recording");
+    micBtn.textContent = "🎤";
+    setProfessorAvatar("hidden");
+    notice(err?.message || t("Accès au micro refusé ou indisponible.", "Microphone access denied or unavailable."));
+  }
+}
+
+byId("avatarMicBtn")?.addEventListener("click", () => { void toggleAvatarMicQuestion(); });
 byId("openAvatarPicker")?.addEventListener("click", openAvatarDialog);
 byId("closeAvatarDialog")?.addEventListener("click", () => byId("avatarPickerDialog")?.close());
 byId("avatarStyleBtn")?.addEventListener("click", openAvatarDialog);
@@ -7546,13 +7718,19 @@ bind("continueLesson", nextChapter);
 bind("generateSummary", () => generateStudyAid("summary"));
 bind("generateMindmap", () => generateStudyAid("mindmap"));
 bind("summary", () => sendTutor("summary", t("Fais une fiche de synthèse.", "Create a study summary.")));
-bind("createQuiz", () => newQuiz(false));
+bind("createQuiz", () => {
+  const scope = selectedScopeInfo("quizScopeList");
+  return newQuiz(false, {pages: scope.pages.length ? scope.pages : null});
+});
 bind("createChapterQuiz", () => newChapterQuiz(Number(byId("quizChapter").value)));
 bind("nextChapterQuiz", async () => {
   const index = chapterQuizIds.get(state.quiz);
   if (index !== undefined) await newChapterQuiz(index + 1);
 });
-bind("createExam", () => newQuiz(true));
+bind("createExam", () => {
+  const scope = selectedScopeInfo("quizScopeList");
+  return newQuiz(true, {pages: scope.pages.length ? scope.pages : null});
+});
 bind("quizForm", async () => {
   stopExamTimers();
   const submittedId = state.quiz;
@@ -7568,8 +7746,14 @@ bind("quizForm", async () => {
   }
 }, "submit");
 bind("createCards", async () => {
-  await api("/study/cards", {data: {...context(), count: 4}, sendRemote: remote()});
+  const scope = selectedScopeInfo("cardsScopeList");
+  const payload = {...context(), count: 4};
+  if (scope.pages.length) payload.pages = scope.pages;
+  await api("/study/cards", {data: payload, sendRemote: remote()});
   await loadDashboard();
+  if (scope.titles.length) {
+    notice(t(`✅ Fiches générées sur ${scope.titles.length} chapitre(s) sélectionné(s) !`, `✅ Flashcards generated for ${scope.titles.length} selected chapter(s)!`));
+  }
 });
 for (const [id, format] of [["createPodcast", "podcast"], ["createAudioLesson", "lesson"]]) {
   bind(id, async () => {
@@ -9222,6 +9406,24 @@ byId("newNoteBtn")?.addEventListener("click", () => {
   byId("deleteNoteBtn").hidden = true;
   byId("noteStatus").textContent = "";
   byId("noteTitle").focus();
+});
+
+byId("applyNotesScopeBtn")?.addEventListener("click", () => {
+  const scope = selectedScopeInfo("notesScopeList");
+  if (!scope.chapters.length) {
+    notice(t("Cochez un ou plusieurs chapitres dans la liste pour les insérer dans votre note.", "Check one or more chapters in the list to insert them into your note."));
+    return;
+  }
+  if (!byId("noteTitle").value.trim()) {
+    byId("noteTitle").value = scope.titles.slice(0, 2).join(" · ").slice(0, 180);
+  }
+  const block = scope.chapters.map(ch =>
+    `## ${ch.title || t("Chapitre", "Chapter")} (p. ${ch.start}${ch.end > ch.start ? "–" + ch.end : ""})\n- `
+  ).join("\n\n");
+  const area = byId("noteContent");
+  area.value = area.value.trim() ? area.value.trim() + "\n\n" + block : block;
+  area.focus();
+  notice(t(`📌 ${scope.chapters.length} chapitre(s) inséré(s) dans votre note.`, `📌 ${scope.chapters.length} chapter(s) inserted into your note.`));
 });
 
 document.querySelectorAll("[data-note-tpl]").forEach(btn => {
