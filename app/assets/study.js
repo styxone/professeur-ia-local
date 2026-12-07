@@ -1750,18 +1750,20 @@ function scrollReaderToTop() {
   });
 }
 
-function buildVisualNarration(visual, language = "fr") {
-  if (!visual) return "";
+function buildVisualNarrationSegments(visual, language = "fr") {
+  if (!visual) return [];
   const title = (visual.title || "").trim();
-  const items = Array.isArray(visual.items) ? visual.items : [];
+  const items = Array.isArray(visual.items) ? visual.items.slice(0, 6) : [];
   const isChart = visual.kind === "bars";
+  const segments = [];
   if (language === "en") {
     const intro = title
       ? (isChart
         ? `Let us read this chart together: it compares the key values of "${title}". Look at each bar and its value step by step.`
         : `Let us read this diagram together: it shows how "${title}" works from start to finish. Follow each highlighted zone as we trace the flow.`)
       : "Let us read this visual together step by step and follow what each highlighted element shows.";
-    const parts = items.slice(0, 6).map((item, idx) => {
+    if (intro) segments.push({text: intro, zoneIdx: items.length ? 0 : -1, phase: "intro"});
+    items.forEach((item, idx) => {
       const label = (item.label || "").trim();
       const detail = (item.detail || "").trim();
       const lead = idx === 0
@@ -1769,19 +1771,25 @@ function buildVisualNarration(visual, language = "fr") {
         : idx === items.length - 1
         ? "Finally, look at"
         : "Next, follow the flow to";
-      return label && detail ? `${lead} ${label}: here we observe ${detail}.` : (label || detail);
-    }).filter(Boolean);
-    const outro = items.length >= 2
-      ? "In conclusion, trace how these elements depend on one another, and click any zone on the diagram if you want to explore what changes if that part behaves differently."
-      : "";
-    return [intro, ...parts, outro].filter(Boolean).join(" ");
+      const line = label && detail ? `${lead} ${label}: here we observe ${detail}.` : (label || detail);
+      if (line) segments.push({text: line, zoneIdx: idx, phase: "item"});
+    });
+    if (items.length >= 2) {
+      segments.push({
+        text: "In conclusion, trace how these elements depend on one another, and click any zone on the diagram if you want to explore what changes if that part behaves differently.",
+        zoneIdx: -1,
+        phase: "outro",
+      });
+    }
+    return segments;
   }
   const intro = title
     ? (isChart
       ? `Observons ensemble ce graphique : il compare les repères clés de « ${title} ». Regardons chaque barre et sa valeur étape par étape.`
       : `Observons ensemble ce schéma : il montre comment fonctionne « ${title} » de bout en bout. Suivez chaque zone illuminée à l’écran.`)
     : "Observons ensemble ce visuel étape par étape en suivant chaque zone illuminée.";
-  const parts = items.slice(0, 6).map((item, idx) => {
+  if (intro) segments.push({text: intro, zoneIdx: items.length ? 0 : -1, phase: "intro"});
+  items.forEach((item, idx) => {
     const label = (item.label || "").trim();
     const detail = (item.detail || "").trim();
     const lead = idx === 0
@@ -1789,12 +1797,21 @@ function buildVisualNarration(visual, language = "fr") {
       : idx === items.length - 1
       ? "Enfin, regardez"
       : "Suivez ensuite le trajet vers";
-    return label && detail ? `${lead} ${label} : on y observe ${detail}.` : (label || detail);
-  }).filter(Boolean);
-  const outro = items.length >= 2
-    ? "En conclusion, retenez comment ces éléments s’enchaînent — et cliquez sur n’importe quelle zone du schéma si vous voulez voir ce qui changerait si ce composant répondait autrement."
-    : "";
-  return [intro, ...parts, outro].filter(Boolean).join(" ");
+    const line = label && detail ? `${lead} ${label} : on y observe ${detail}.` : (label || detail);
+    if (line) segments.push({text: line, zoneIdx: idx, phase: "item"});
+  });
+  if (items.length >= 2) {
+    segments.push({
+      text: "En conclusion, retenez comment ces éléments s’enchaînent — et cliquez sur n’importe quelle zone du schéma si vous voulez voir ce qui changerait si ce composant répondait autrement.",
+      zoneIdx: -1,
+      phase: "outro",
+    });
+  }
+  return segments;
+}
+
+function buildVisualNarration(visual, language = "fr") {
+  return buildVisualNarrationSegments(visual, language).map(s => s.text).filter(Boolean).join(" ");
 }
 
 function closeFullscreenVisual({stopAudio = false} = {}) {
@@ -2055,17 +2072,19 @@ async function detectSvgZonesForItems(imageUrl, items) {
 
     if (primaryCards.length > 0) {
       const usedRects = new Set();
-      return items.map((item, idx) => {
+      const assigned = items.map((item, idx) => {
         const labelKws = extractZoneKeywords(item.label);
         const detailKws = extractZoneKeywords(item.detail);
+        const hasUnusedPrimary = primaryCards.some(c => !usedRects.has(c));
 
         let bestPrimary = null;
-        let bestPrimaryEff = -1;
+        let bestPrimaryEff = -Infinity;
         let bestPrimaryRaw = 0;
         for (const card of primaryCards) {
+          if (hasUnusedPrimary && usedRects.has(card)) continue;
           const {score} = scoreZoneText(card.fullText, labelKws, detailKws);
           if (score <= 0) continue;
-          const eff = score - (usedRects.has(card) ? 1.8 : 0);
+          const eff = score - (usedRects.has(card) ? 100 : 0);
           if (eff > bestPrimaryEff) {
             bestPrimaryEff = eff;
             bestPrimaryRaw = score;
@@ -2074,13 +2093,14 @@ async function detectSvgZonesForItems(imageUrl, items) {
         }
 
         let bestSub = null;
-        let bestSubEff = -1;
+        let bestSubEff = -Infinity;
         let bestSubLabelHits = 0;
         let bestSubRaw = 0;
         for (const sub of subCards) {
+          if (usedRects.has(sub)) continue;
           const {score, labelHits} = scoreZoneText(sub.fullText, labelKws, detailKws);
           if (score <= 0) continue;
-          const eff = score - (usedRects.has(sub) ? 1.8 : 0);
+          const eff = score;
           if (eff > bestSubEff) {
             bestSubEff = eff;
             bestSubRaw = score;
@@ -2105,6 +2125,13 @@ async function detectSvgZonesForItems(imageUrl, items) {
         }
         usedRects.add(chosen);
         return rectToZonePct(chosen, vbX, vbY, vbW, vbH);
+      });
+      // Guarantee every item gets a distinct visual region so the spotlight always moves visibly
+      return assigned.map((z, idx) => {
+        const dupEarlier = assigned.slice(0, idx).some(prev =>
+          Math.hypot(prev.x - z.x, prev.y - z.y) < 3 && Math.abs(prev.w - z.w) < 4
+        );
+        return dupEarlier ? (fallback[idx] || z) : z;
       });
     }
 
@@ -2345,7 +2372,9 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
 
   body.replaceChildren(el);
   if (titleEl) titleEl.textContent = visual.title || t("Illustration du cours", "Course illustration");
-  const speakText = (narration && narration.trim()) || buildVisualNarration(visual, language);
+  const customNarration = (narration && narration.trim()) || "";
+  const narrationSegments = customNarration ? null : buildVisualNarrationSegments(visual, language);
+  const speakText = customNarration || narrationSegments.map(s => s.text).join(" ");
   if (capEl) capEl.textContent = initialCaption || speakText;
   if (pauseBtn) pauseBtn.textContent = t("⏸ Pause", "⏸ Pause");
   if (!autoExplain && !keepOpen) {
@@ -2362,7 +2391,7 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
     focusVisualZone(initialZoneIdx);
   }
 
-  const cards = [...body.querySelectorAll(".concept-card, .visual-items li")];
+  const cards = [...body.querySelectorAll(".concept-card, .visual-items li, .bar-row")];
   let closedManually = false;
   fullscreenVisualCloser = () => { closedManually = true; };
 
@@ -2371,36 +2400,69 @@ async function presentFullscreenVisual(visual, {isIllustration = true, narration
     return true;
   }
 
+  // Precompute keyword document frequency for smart fallback when custom narration is used
+  const kwFreq = new Map();
+  const itemKws = items.map(it => {
+    const uniq = [...new Set([...extractZoneKeywords(it.label), ...extractZoneKeywords(it.detail)])];
+    uniq.forEach(kw => kwFreq.set(kw, (kwFreq.get(kw) || 0) + 1));
+    return {labelKws: extractZoneKeywords(it.label), detailKws: extractZoneKeywords(it.detail)};
+  });
+
   try {
     const audioStatus = byId("tutorAudioStatus");
     const completed = await play(
-      {text: speakText, language, continuous: false, oneSentenceClips: true, mount: byId("tutorAudio"), audioStatus},
-      (clipText, clipIdx) => {
+      {
+        text: speakText,
+        segments: narrationSegments,
+        language,
+        continuous: false,
+        oneSentenceClips: true,
+        mount: byId("tutorAudio"),
+        audioStatus,
+      },
+      (clipText, clipIdx, totalClips, _allClips, _timing, meta) => {
         if (closedManually || stage.hidden) return;
         frame.classList.add("is-illuminated");
         if (capEl && clipText) capEl.textContent = clipText;
-        if (items.length) {
-          // Match exact explained item by keywords in clipText, else progress sequentially after intro
+        let targetIdx = -1;
+        if (meta && meta.phase === "outro") {
+          if (spotlightEl) spotlightEl.classList.add("is-complete");
+          pillBtns.forEach(btn => btn.classList.remove("is-active"));
+          cards.forEach(c => c.classList.remove("is-highlighted-item"));
+          return;
+        }
+        if (meta && Number.isInteger(meta.zoneIdx) && meta.zoneIdx >= 0 && items.length) {
+          // Deterministic lockstep sync: each narration segment explicitly names its visual zone!
+          targetIdx = Math.max(0, Math.min(items.length - 1, meta.zoneIdx));
+        } else if (items.length) {
+          // Smart fallback for custom free-text narration: distinctive keyword matching + monotonic progression
           const normClip = String(clipText || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-          let matchedIdx = -1;
-          let bestHits = 0;
-          items.forEach((it, idx) => {
-            const kws = extractZoneKeywords(it.label);
-            let hits = 0;
-            for (const kw of kws) if (normClip.includes(kw)) hits++;
-            if (hits > bestHits) {
-              bestHits = hits;
-              matchedIdx = idx;
+          let bestScore = 0;
+          items.forEach((_, idx) => {
+            const {labelKws, detailKws} = itemKws[idx] || {labelKws: [], detailKws: []};
+            let score = 0;
+            for (const kw of labelKws) {
+              if (normClip.includes(kw)) score += 3 / (kwFreq.get(kw) || 1);
+            }
+            for (const kw of detailKws) {
+              if (normClip.includes(kw)) score += 1 / (kwFreq.get(kw) || 1);
+            }
+            if (score > 0 && idx >= Math.max(0, currentZoneIdx)) score += 0.25;
+            if (score > bestScore) {
+              bestScore = score;
+              targetIdx = idx;
             }
           });
-          if (matchedIdx < 0) {
-            matchedIdx = clipIdx > 0 ? Math.min(items.length - 1, clipIdx - 1) : 0;
+          if (targetIdx < 0) {
+            targetIdx = Math.min(items.length - 1, Math.floor((clipIdx / Math.max(1, totalClips)) * items.length));
           }
-          focusVisualZone(matchedIdx);
         }
-        if (cards.length) {
-          const cardIdx = Math.max(0, Math.min(cards.length - 1, clipIdx > 0 ? clipIdx - 1 : 0));
-          cards.forEach((c, i) => c.classList.toggle("is-highlighted-item", i === cardIdx));
+        if (targetIdx >= 0) {
+          focusVisualZone(targetIdx);
+          if (cards.length) {
+            const cardIdx = Math.max(0, Math.min(cards.length - 1, targetIdx));
+            cards.forEach((c, i) => c.classList.toggle("is-highlighted-item", i === cardIdx));
+          }
         }
       }
     );
@@ -6494,16 +6556,33 @@ function speechClips(text, language, maxChunkChars = 160) {
   return clips;
 }
 async function play(entry, onClip = null) {
-  if (!entry?.text) return;
-  const text = spokenText(entry.text);
+  const hasSegments = Array.isArray(entry?.segments) && entry.segments.length > 0;
+  if (!hasSegments && !entry?.text) return;
+  const text = hasSegments
+    ? entry.segments.map(s => spokenText(s.text || "")).filter(Boolean).join(" ")
+    : spokenText(entry.text);
   if (!text) return;
   stopSpeaking();
   const controller = new AbortController();
   state.speech = controller;
   const {engine, sendRemote, remoteVoice} = readingOptions();
-  const clips = (engine === "local" || entry.oneSentenceClips)
-    ? speechClips(text, entry.language, 160)
-    : speechClips(text, entry.language, 480);
+  const maxClipChars = (engine === "local" || entry.oneSentenceClips) ? 160 : 480;
+  const clips = [];
+  const clipMetas = [];
+  if (hasSegments) {
+    for (const seg of entry.segments) {
+      const segText = spokenText(seg?.text || "");
+      if (!segText) continue;
+      const segClips = speechClips(segText, entry.language, maxClipChars);
+      for (const c of segClips) {
+        clips.push(c);
+        clipMetas.push({zoneIdx: seg.zoneIdx, phase: seg.phase});
+      }
+    }
+  } else {
+    clips.push(...speechClips(text, entry.language, maxClipChars));
+  }
+  if (!clips.length) return;
   const allClips = [...clips];
   let clipIndex = 0;
   const voice = remoteVoice !== undefined ? remoteVoice : selectedVoice(entry.language);
@@ -6527,6 +6606,7 @@ async function play(entry, onClip = null) {
       }
       if (controller.signal.aborted) break;
       const currentIndex = clipIndex++;
+      const currentMeta = clipMetas[currentIndex] || null;
       if (currentIndex === 0) {
         processingBar.done(t("🎙️ Lecture prête", "🎙️ Audio ready"));
       }
@@ -6558,7 +6638,7 @@ async function play(entry, onClip = null) {
       });
       try {
         if (entry.audioStatus) entry.audioStatus.textContent = "";
-        onClip?.(clipText, currentIndex, allClips.length, allClips, timing);
+        onClip?.(clipText, currentIndex, allClips.length, allClips, timing, currentMeta);
         await player.play();
         updateKaraokeProgress();
         startKaraokeLoop();
@@ -6568,7 +6648,7 @@ async function play(entry, onClip = null) {
           "Audio ready. Press Play in the player.");
         player.addEventListener("playing", () => {
           entry.audioStatus.textContent = "";
-          onClip?.(clipText, currentIndex, allClips.length, allClips, timing);
+          onClip?.(clipText, currentIndex, allClips.length, allClips, timing, currentMeta);
           updateKaraokeProgress();
           startKaraokeLoop();
         }, {once: true, signal: controller.signal});
