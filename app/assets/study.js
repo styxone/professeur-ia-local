@@ -99,6 +99,7 @@ let lessonStarting = false;
 let courseOutlineChapters = [];
 let activeLessonSeq = 0;
 let activeLessonRunning = false;
+let activeLessonContext = null;
 
 const processingAvgSec = {
   general: 8,
@@ -1271,12 +1272,15 @@ function hideReaderSelectionPop() {
 
 let passageExplainSeq = 0;
 
-async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl = null, customPrompt = "", customNotice = "", fullscreenVisual = null, fullscreenZoneIdx = -1} = {}) {
+async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl = null, customPrompt = "", customNotice = "", fullscreenVisual = null, fullscreenZoneIdx = -1, preserveLessonSeq = false} = {}) {
   const clean = String(excerpt || "").replace(/\s+/g, " ").trim().slice(0, 1200);
   if (!clean || !state.doc) return;
   const mySeq = ++passageExplainSeq;
-  ++activeLessonSeq;
-  activeLessonRunning = false;
+  if (!preserveLessonSeq) {
+    ++activeLessonSeq;
+    activeLessonRunning = false;
+    activeLessonContext = null;
+  }
   stopConversationLesson();
   const page = selectedPage();
   const box = byId("pdfText");
@@ -2200,6 +2204,7 @@ function explainDiagramZone(visual, item, idx) {
     customNotice,
     fullscreenVisual: visual,
     fullscreenZoneIdx: idx,
+    preserveLessonSeq: true,
   });
 }
 
@@ -2527,6 +2532,62 @@ async function displayPage(page) {
   }
 }
 
+async function launchEndOfChapterQuiz(chapterSpec, pageTitle, myLessonSeq, guide = null) {
+  if (!state.doc || myLessonSeq !== activeLessonSeq) return false;
+  if (guide && guide !== guidedLesson) return false;
+  const rawPageText = (byId("pdfText")?.textContent || "").trim();
+  const isBareTocOnly = preview && preview.pages > 2
+    && Number(chapterSpec?.start) === 1
+    && rawPageText.length < 140
+    && /^(?:\d+[.\s)-]+)?(?:sommaire|table\s+des\s+mati|table\s+of\s+contents)\b/i.test(String(pageTitle || ""));
+  if (isBareTocOnly) {
+    notice(t("Sommaire parcouru. Cliquez sur « Continuer le cours ▶ » pour démarrer le premier chapitre.", "Table of contents reviewed. Click \"Continue course ▶\" to begin the first chapter."));
+    return false;
+  }
+  if (activeLessonContext && activeLessonContext.seq === myLessonSeq) {
+    activeLessonContext.quizLaunched = true;
+  }
+  notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
+  processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
+  try {
+    dismissedReaderQuizId = "";
+    let result;
+    try {
+      result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: chapterSpec}, sendRemote: remote()});
+    } catch (remoteErr) {
+      if (myLessonSeq !== activeLessonSeq) return false;
+      if (remote()) {
+        // Automatic fallback to local/extractive quiz generation when online AI hits quota/429/502
+        result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: chapterSpec}, sendRemote: false});
+      } else {
+        throw remoteErr;
+      }
+    }
+    if (myLessonSeq !== activeLessonSeq || (guide && guide !== guidedLesson)) return false;
+    state.quiz = result.id;
+    if (guide) guide.quiz = result.id;
+    await loadDashboard();
+    if (myLessonSeq !== activeLessonSeq || (guide && guide !== guidedLesson)) return false;
+    const createdQuiz = state.data?.quizzes.find(q => q.id === result.id) || result;
+    showQuiz(createdQuiz);
+    showPanel("quiz");
+    if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
+    if (!byId("readerQuizDock")?.hidden) {
+      byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
+    }
+    processingBar.done(t("Mini-quiz prêt", "Mini quiz ready"));
+    notice(t("Mini-quiz · ", "Mini quiz · ") + (pageTitle || chapterSpec?.title || ""));
+    if (createdQuiz) announceQuizStart(createdQuiz);
+    return true;
+  } catch (error) {
+    processingBar.stop();
+    if (myLessonSeq === activeLessonSeq) {
+      notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + (error?.message || ""));
+    }
+    return false;
+  }
+}
+
 async function teachPageNow(targetPage, myLessonSeq) {
   if (!preview || !state.doc || myLessonSeq !== activeLessonSeq) return;
   activeLessonRunning = true;
@@ -2564,6 +2625,18 @@ async function teachPageNow(targetPage, myLessonSeq) {
     processingBar.start(label, "lesson", 10);
 
     const chapterSpec = {start: targetPage, end: targetPage, title: pageTitle};
+    activeLessonContext = {
+      seq: myLessonSeq,
+      chapterSpec,
+      page: targetPage,
+      title: pageTitle,
+      language: lang,
+      guide: guidedLesson || null,
+      visual: null,
+      isIllustration: false,
+      fullSpoken: "",
+      quizLaunched: false,
+    };
     const prompt = t(
       "Explique uniquement cette page du cours en mots simples, avec un exemple concret : ",
       "Explain only this page of the course in plain language, with a concrete example: "
@@ -2574,6 +2647,10 @@ async function teachPageNow(targetPage, myLessonSeq) {
     const onReply = reply => {
       if (myLessonSeq !== activeLessonSeq) return;
       const fullSpoken = transitionBrief ? `${transitionBrief}\n\n${reply.answer}` : reply.answer;
+      if (activeLessonContext && activeLessonContext.seq === myLessonSeq) {
+        activeLessonContext.fullSpoken = fullSpoken;
+        activeLessonContext.language = reply.language || lang;
+      }
       audio = playTutorReply({text: fullSpoken, language: reply.language || lang});
     };
 
@@ -2585,6 +2662,10 @@ async function teachPageNow(targetPage, myLessonSeq) {
       lessonReply = await sendTutor("lesson", prompt, [targetPage], false, true, false, undefined, false, onReply, chapterSpec, true);
     }
     if (myLessonSeq !== activeLessonSeq) return;
+    if (activeLessonContext && activeLessonContext.seq === myLessonSeq && lessonReply?.visual) {
+      activeLessonContext.visual = lessonReply.visual;
+      activeLessonContext.isIllustration = Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars");
+    }
     processingBar.done(t("Leçon prête", "Lesson ready"));
 
     const completedText = await audio;
@@ -2604,46 +2685,17 @@ async function teachPageNow(targetPage, myLessonSeq) {
       }
     }
 
-    const isTocIntro = preview && preview.pages > 2 && targetPage === 1
-      && /^(?:\d+[.\s)-]+)?(?:introduction|sommaire|table\s+des\s+mati|avant-propos|overview)\b/i.test(pageTitle);
-    if (isTocIntro) {
-      notice(t("Introduction terminée. Cliquez sur « Page suivante » ou « Continuer le cours ▶ » pour la suite.", "Introduction finished. Click \"Next page\" or \"Continue course ▶\" to move on."));
-      return;
-    }
-
-    if (myLessonSeq !== activeLessonSeq) return;
-    notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
-    processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
-    try {
-      dismissedReaderQuizId = "";
-      const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: chapterSpec}, sendRemote: remote()});
-      if (myLessonSeq !== activeLessonSeq) return;
-      state.quiz = result.id;
-      if (guidedLesson) guidedLesson.quiz = result.id;
-      await loadDashboard();
-      if (myLessonSeq !== activeLessonSeq) return;
-      const createdQuiz = state.data?.quizzes.find(q => q.id === result.id);
-      showPanel("quiz");
-      if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
-      if (!byId("readerQuizDock")?.hidden) {
-        byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
-      }
-      processingBar.done(t("Mini-quiz prêt", "Mini quiz ready"));
-      notice(t("Mini-quiz · ", "Mini quiz · ") + pageTitle);
-      if (createdQuiz) announceQuizStart(createdQuiz);
-    } catch (error) {
-      processingBar.stop();
-      if (myLessonSeq === activeLessonSeq) {
-        notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
-      }
-    }
+    await launchEndOfChapterQuiz(chapterSpec, pageTitle, myLessonSeq, guidedLesson || null);
   } catch (error) {
     processingBar.stop();
     if (myLessonSeq === activeLessonSeq) {
       notice(error?.message || t("Impossible de lancer l’explication de cette page.", "Could not start explaining this page."));
     }
   } finally {
-    if (myLessonSeq === activeLessonSeq) activeLessonRunning = false;
+    if (myLessonSeq === activeLessonSeq) {
+      activeLessonRunning = false;
+      if (activeLessonContext?.seq === myLessonSeq) activeLessonContext = null;
+    }
   }
 }
 
@@ -6025,16 +6077,78 @@ function openAvatarDialog() {
 }
 
 let avatarMicState = null;
+let avatarMicStarting = false;
+let avatarMicPointerDown = false;
+let avatarMicPressStartedAt = 0;
 
-async function toggleAvatarMicQuestion() {
-  const micBtn = byId("avatarMicBtn");
-  if (!micBtn) return;
+async function resumeInterruptedLesson(resumePlan, myLessonSeq) {
+  if (!resumePlan || !state.doc || myLessonSeq !== activeLessonSeq) return;
+  const lessonCtx = resumePlan.lessonCtx ? {...resumePlan.lessonCtx, seq: myLessonSeq} : null;
+  if (lessonCtx?.guide && lessonCtx.guide !== guidedLesson) return;
+  activeLessonRunning = true;
+  activeLessonContext = lessonCtx
+    ? {...lessonCtx, fullSpoken: resumePlan.remainingText || lessonCtx.fullSpoken || ""}
+    : {
+        seq: myLessonSeq,
+        chapterSpec: null,
+        page: selectedPage(),
+        title: "",
+        language: resumePlan.language || byId("language")?.value || "fr",
+        guide: guidedLesson || null,
+        visual: null,
+        isIllustration: false,
+        fullSpoken: resumePlan.remainingText || "",
+        quizLaunched: false,
+      };
+  try {
+    let completedResume = true;
+    const rem = String(resumePlan.remainingText || "").trim();
+    if (rem) {
+      const lang = resumePlan.language || byId("language")?.value || "fr";
+      const isEn = lang === "en";
+      const lead = isEn
+        ? "Now let us continue the lesson right where we left off."
+        : "Reprenons maintenant le cours exactement là où nous nous étions arrêtés.";
+      notice(t("▶️ Le professeur reprend le cours là où il s’était arrêté…", "▶️ Professor is resuming the lesson right where he left off…"));
+      completedResume = await playTutorReply({
+        text: `${lead}\n\n${rem}`,
+        language: lang,
+      });
+      if (myLessonSeq !== activeLessonSeq) return;
+    }
+    if (completedResume && lessonCtx?.visual) {
+      showReaderVisual(lessonCtx.visual, Boolean(lessonCtx.isIllustration));
+      await presentFullscreenVisual(lessonCtx.visual, {
+        isIllustration: Boolean(lessonCtx.isIllustration),
+        language: lessonCtx.language || byId("language")?.value || "fr",
+        autoExplain: true,
+      });
+      if (myLessonSeq !== activeLessonSeq) return;
+      showReaderVisual(lessonCtx.visual, Boolean(lessonCtx.isIllustration));
+    }
+    if (lessonCtx?.chapterSpec && !lessonCtx.quizLaunched) {
+      await launchEndOfChapterQuiz(lessonCtx.chapterSpec, lessonCtx.title, myLessonSeq, lessonCtx.guide || null);
+    }
+  } finally {
+    if (myLessonSeq === activeLessonSeq) {
+      activeLessonRunning = false;
+      if (activeLessonContext?.seq === myLessonSeq) activeLessonContext = null;
+    }
+  }
+}
 
-  // Second click: finish recording and send the spoken question
+function stopAvatarMicRecording() {
   if (avatarMicState?.recorder && avatarMicState.recorder.state === "recording") {
     avatarMicState.recorder.stop();
-    return;
+    return true;
   }
+  return false;
+}
+
+async function startAvatarMicRecording({pressStartedAt = performance.now(), holdMode = false} = {}) {
+  const micBtn = byId("avatarMicBtn");
+  if (!micBtn || avatarMicStarting) return;
+  if (stopAvatarMicRecording()) return;
   if (!state.doc) {
     notice(t("Sélectionnez d’abord un cours pour poser une question.", "Select a course first to ask a question."));
     return;
@@ -6044,7 +6158,8 @@ async function toggleAvatarMicQuestion() {
     return;
   }
 
-  // Immediately interrupt the professor so he stops explaining and listens to the student!
+  avatarMicStarting = true;
+  // Snapshot active lesson state BEFORE interrupting audio so the professor can resume automatically!
   const wasTeachingBeforeMic = Boolean(
     activeLessonRunning
     || state.speech
@@ -6052,9 +6167,28 @@ async function toggleAvatarMicQuestion() {
     || readerHighlightState.speaking
     || !byId("fullscreenVisualStage")?.hidden
   );
-  ++activeLessonSeq;
+  const activeClips = Array.isArray(readerHighlightState.clips) ? readerHighlightState.clips : [];
+  const activeIdx = Math.max(0, Number(readerHighlightState.activeClip) || 0);
+  let remainingText = activeClips.slice(activeIdx).join(" ").trim();
+  const savedCtx = activeLessonContext && activeLessonContext.seq === activeLessonSeq
+    ? {...activeLessonContext}
+    : null;
+  if (!remainingText && savedCtx?.fullSpoken) {
+    remainingText = String(savedCtx.fullSpoken).trim();
+  }
+  const resumePlan = wasTeachingBeforeMic && (remainingText || (savedCtx && !savedCtx.quizLaunched))
+    ? {
+        remainingText,
+        language: savedCtx?.language || byId("language")?.value || "fr",
+        lessonCtx: savedCtx,
+      }
+    : null;
+
+  // Immediately interrupt the professor so he stops explaining and listens to the student!
+  const micResumeSeq = ++activeLessonSeq;
   ++passageExplainSeq;
   activeLessonRunning = false;
+  activeLessonContext = null;
   stopConversationLesson();
   stopSpeaking();
   closeFullscreenVisual({stopAudio: false});
@@ -6067,8 +6201,10 @@ async function toggleAvatarMicQuestion() {
     const chunks = [];
     micBtn.classList.add("is-recording");
     micBtn.textContent = "⏹";
-    micBtn.title = t("Cliquer pour envoyer votre question au professeur", "Click to send your question to the professor");
-    notice(t("🎤 Le professeur vous écoute… Parlez, puis cliquez sur ⏹ sur l’avatar pour envoyer.", "🎤 Professor is listening… Speak, then click ⏹ on the avatar to send."));
+    micBtn.title = t("Relâcher (ou cliquer) pour envoyer votre question au professeur", "Release (or click) to send your question to the professor");
+    notice(holdMode
+      ? t("🎤 Le professeur vous écoute… Parlez, puis relâchez 🎤 pour envoyer.", "🎤 Professor is listening… Speak, then release 🎤 to send.")
+      : t("🎤 Le professeur vous écoute… Parlez, puis cliquez sur ⏹ pour envoyer.", "🎤 Professor is listening… Speak, then click ⏹ to send."));
 
     recorder.addEventListener("dataavailable", event => { if (event.data.size) chunks.push(event.data); });
     const safetyTimer = setTimeout(() => {
@@ -6078,13 +6214,22 @@ async function toggleAvatarMicQuestion() {
     recorder.addEventListener("stop", async () => {
       clearTimeout(safetyTimer);
       stream.getTracks().forEach(track => track.stop());
+      const wasCancelled = Boolean(avatarMicState?.cancelled);
       avatarMicState = null;
       micBtn.classList.remove("is-recording");
       micBtn.textContent = "🎤";
-      micBtn.title = t("Interrompre le professeur et poser une question au micro", "Interrupt professor and ask a question with the microphone");
+      micBtn.title = t("Maintenir pour poser une question (ou cliquer) — le professeur s’arrête, répond puis reprend le cours", "Hold to ask a question (or click) — professor stops, answers, then resumes the lesson");
+      if (wasCancelled) {
+        setProfessorAvatar("hidden");
+        return;
+      }
       const blob = new Blob(chunks, {type: recorder.mimeType || "audio/webm"});
       if (!blob.size) {
-        setProfessorAvatar("hidden");
+        if (resumePlan && micResumeSeq === activeLessonSeq) {
+          await resumeInterruptedLesson(resumePlan, micResumeSeq);
+        } else {
+          setProfessorAvatar("hidden");
+        }
         return;
       }
       const badge = byId("avatarStateBadge");
@@ -6098,26 +6243,40 @@ async function toggleAvatarMicQuestion() {
         const {text} = await api("/transcribe", {data: fd});
         const heard = String(text || "").trim();
         if (!heard) {
-          notice(t("Aucune parole détectée. Cliquez sur 🎤 pour réessayer.", "No speech detected. Click 🎤 to try again."));
-          setProfessorAvatar("hidden");
+          notice(t("Aucune parole détectée. Maintenez 🎤 pour poser votre question.", "No speech detected. Hold 🎤 to ask your question."));
+          if (resumePlan && micResumeSeq === activeLessonSeq) {
+            await resumeInterruptedLesson(resumePlan, micResumeSeq);
+          } else {
+            setProfessorAvatar("hidden");
+          }
           return;
         }
         if (byId("question")) byId("question").value = heard;
         await explainSelectedPassage(heard, {
           customPrompt: heard,
           customNotice: t(`🎙️ Question posée : « ${heard.slice(0, 72)} »…`, `🎙️ Question asked: "${heard.slice(0, 72)}"…`),
+          preserveLessonSeq: true,
         });
-        if (wasTeachingBeforeMic) {
-          notice(t("💬 Réponse terminée — cliquez sur « Continuer le cours ▶ » pour reprendre la leçon.", "💬 Answer finished — click \"Continue course ▶\" to resume the lesson."));
+        if (resumePlan && micResumeSeq === activeLessonSeq) {
+          await resumeInterruptedLesson(resumePlan, micResumeSeq);
         }
       } catch (err) {
         setProfessorAvatar("hidden");
         notice(err?.message || t("Impossible de transcrire la question.", "Could not transcribe your question."));
+        if (resumePlan && micResumeSeq === activeLessonSeq) {
+          await resumeInterruptedLesson(resumePlan, micResumeSeq);
+        }
       }
     });
 
-    avatarMicState = {recorder, stream};
-    recorder.start();
+    avatarMicState = {recorder, stream, pressStartedAt, holdMode, micResumeSeq};
+    recorder.start(100);
+    // If user held & released while getUserMedia was initializing, flush cleanly after a short capture buffer
+    if (holdMode && !avatarMicPointerDown && (performance.now() - pressStartedAt) >= 320) {
+      setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop();
+      }, 220);
+    }
   } catch (err) {
     stream?.getTracks().forEach(track => track.stop());
     avatarMicState = null;
@@ -6125,10 +6284,49 @@ async function toggleAvatarMicQuestion() {
     micBtn.textContent = "🎤";
     setProfessorAvatar("hidden");
     notice(err?.message || t("Accès au micro refusé ou indisponible.", "Microphone access denied or unavailable."));
+  } finally {
+    avatarMicStarting = false;
   }
 }
 
-byId("avatarMicBtn")?.addEventListener("click", () => { void toggleAvatarMicQuestion(); });
+const avatarMicBtnEl = byId("avatarMicBtn");
+if (avatarMicBtnEl) {
+  avatarMicBtnEl.addEventListener("pointerdown", event => {
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    if (avatarMicState?.recorder?.state === "recording") {
+      stopAvatarMicRecording();
+      return;
+    }
+    avatarMicPointerDown = true;
+    avatarMicPressStartedAt = performance.now();
+    try { avatarMicBtnEl.setPointerCapture?.(event.pointerId); } catch {}
+    void startAvatarMicRecording({pressStartedAt: avatarMicPressStartedAt, holdMode: true});
+  });
+  const onMicPointerRelease = () => {
+    if (!avatarMicPointerDown) return;
+    avatarMicPointerDown = false;
+    const heldMs = performance.now() - avatarMicPressStartedAt;
+    if (heldMs >= 320) {
+      // Push-to-Talk: releasing after holding immediately sends the question!
+      stopAvatarMicRecording();
+    } else if (avatarMicState?.recorder?.state === "recording") {
+      // Quick tap (<320ms): stay in toggle recording mode until a 2nd click
+      notice(t("🎤 Micro ouvert — parlez puis cliquez sur ⏹ pour envoyer (ou maintenez 🎤 pour parler).", "🎤 Mic open — speak then click ⏹ to send (or hold 🎤 to talk)."));
+    }
+  };
+  avatarMicBtnEl.addEventListener("pointerup", onMicPointerRelease);
+  avatarMicBtnEl.addEventListener("pointercancel", onMicPointerRelease);
+  avatarMicBtnEl.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    if (avatarMicState?.recorder?.state === "recording") {
+      stopAvatarMicRecording();
+    } else {
+      void startAvatarMicRecording({pressStartedAt: performance.now(), holdMode: false});
+    }
+  });
+}
 byId("openAvatarPicker")?.addEventListener("click", openAvatarDialog);
 byId("closeAvatarDialog")?.addEventListener("click", () => byId("avatarPickerDialog")?.close());
 byId("avatarStyleBtn")?.addEventListener("click", openAvatarDialog);
@@ -6202,8 +6400,17 @@ byId("avatarPlayPauseBtn")?.addEventListener("click", () => {
   else player.pause();
 });
 byId("avatarStopBtn")?.addEventListener("click", () => {
+  ++activeLessonSeq;
+  ++passageExplainSeq;
+  activeLessonRunning = false;
+  activeLessonContext = null;
+  if (avatarMicState?.recorder && avatarMicState.recorder.state === "recording") {
+    avatarMicState.cancelled = true;
+    avatarMicState.recorder.stop();
+  }
   stopConversationLesson();
   stopSpeaking();
+  closeFullscreenVisual({stopAudio: false});
 });
 byId("toggleTeachingBanner")?.addEventListener("click", () => {
   const banner = byId("readerTeachingBanner");
@@ -7471,18 +7678,47 @@ async function teachChapter() {
     await launchInteractiveKnowledgeCheck(chapter.start, title, {announce: true, guide});
     return;
   }
+  const lang = byId("language")?.value || "fr";
+  activeLessonContext = {
+    seq: myLessonSeq,
+    chapterSpec: chapter,
+    page: chapter.start,
+    title,
+    language: lang,
+    guide,
+    visual: null,
+    isIllustration: false,
+    fullSpoken: "",
+    quizLaunched: false,
+  };
   let audio;
-  const lessonReply = await sendTutor("lesson", t(
+  let lessonReply = null;
+  const lessonPrompt = t(
     "Explique uniquement ce chapitre en mots simples, avec un exemple concret : ",
     "Explain only this chapter in plain language, with a concrete example: "
-  ) + title, [], false, false, false, undefined, false,
-  reply => {
+  ) + title;
+  const onReply = reply => {
     if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
     const prefix = roadmapIntro || transitionBrief;
     const fullSpoken = prefix ? `${prefix}\n\n${reply.answer}` : reply.answer;
-    audio = playTutorReply({text: fullSpoken, language: reply.language});
-  }, chapter, true);
+    if (activeLessonContext && activeLessonContext.seq === myLessonSeq) {
+      activeLessonContext.fullSpoken = fullSpoken;
+      activeLessonContext.language = reply.language || lang;
+    }
+    audio = playTutorReply({text: fullSpoken, language: reply.language || lang});
+  };
+  try {
+    lessonReply = await sendTutor("lesson", lessonPrompt, [], false, false, false, undefined, false, onReply, chapter, true);
+  } catch {
+    if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
+    // Automatic fallback to local AI if online provider fails (502/503/429)
+    lessonReply = await sendTutor("lesson", lessonPrompt, [], false, true, false, undefined, false, onReply, chapter, true);
+  }
   if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
+  if (activeLessonContext && activeLessonContext.seq === myLessonSeq && lessonReply?.visual) {
+    activeLessonContext.visual = lessonReply.visual;
+    activeLessonContext.isIllustration = Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars");
+  }
   const completedText = await audio;
   if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
   rememberExplainedChapter(title, chapter.start, lessonReply);
@@ -7492,7 +7728,7 @@ async function teachChapter() {
     if (completedText) {
       await presentFullscreenVisual(lessonReply.visual, {
         isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
-        language: lessonReply.language || byId("language").value,
+        language: lessonReply.language || lang,
         autoExplain: true,
       });
       if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
@@ -7500,37 +7736,12 @@ async function teachChapter() {
       showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
     }
   }
-  const isTocIntro = preview && preview.pages > 2 && chapter.start === 1
-    && /^(?:\d+[.\s)-]+)?(?:introduction|sommaire|table\s+des\s+mati|avant-propos|overview)\b/i.test(title);
-  if (isTocIntro) {
-    notice(t("Introduction terminée. Cliquez sur « Continuer le cours ▶ » pour démarrer le premier chapitre.", "Introduction finished. Click \"Continue course ▶\" to begin the first chapter."));
-    return;
-  }
-  if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
-  notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
-  processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
-  try {
-    dismissedReaderQuizId = "";
-    const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter}, sendRemote: remote()});
-    if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
-    state.quiz = guide.quiz = result.id;
-    await loadDashboard();
-    if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
-    const createdQuiz = state.data?.quizzes.find(q => q.id === result.id);
-    showPanel("quiz");
-    if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
-    if (!byId("readerQuizDock")?.hidden) {
-      byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
-    }
-    notice(t("Mini-quiz · ", "Mini quiz · ") + title);
-    if (createdQuiz) announceQuizStart(createdQuiz);
-  } catch (error) {
-    if (myLessonSeq === activeLessonSeq) {
-      notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
-    }
-  }
+  await launchEndOfChapterQuiz(chapter, title, myLessonSeq, guide);
   } finally {
-    if (myLessonSeq === activeLessonSeq) activeLessonRunning = false;
+    if (myLessonSeq === activeLessonSeq) {
+      activeLessonRunning = false;
+      if (activeLessonContext?.seq === myLessonSeq) activeLessonContext = null;
+    }
   }
 }
 
@@ -7594,18 +7805,46 @@ async function continueFromCenterScreen() {
       await launchInteractiveKnowledgeCheck(nextPage, pageTitle, {announce: true});
       return;
     }
+    const pageChapter = matchedCh
+      ? {start: matchedCh.start, end: matchedCh.end, title: pageTitle}
+      : {start: nextPage, end: nextPage, title: pageTitle};
+    const lang = byId("language")?.value || "fr";
+    activeLessonContext = {
+      seq: myLessonSeq,
+      chapterSpec: pageChapter,
+      page: nextPage,
+      title: pageTitle,
+      language: lang,
+      guide: null,
+      visual: null,
+      isIllustration: false,
+      fullSpoken: "",
+      quizLaunched: false,
+    };
     let audio;
-    const lessonReply = await sendTutor(
-      "lesson",
-      t("Explique clairement cette partie du cours en mots simples avec un exemple concret.", "Explain this section of the course clearly with a concrete example."),
-      [nextPage], false, false, false, undefined, false,
-      reply => {
-        if (myLessonSeq !== activeLessonSeq) return;
-        const fullSpoken = transitionBrief ? `${transitionBrief}\n\n${reply.answer}` : reply.answer;
-        audio = playTutorReply({text: fullSpoken, language: reply.language});
-      }, undefined, true
-    );
+    let lessonReply = null;
+    const continuePrompt = t("Explique clairement cette partie du cours en mots simples avec un exemple concret.", "Explain this section of the course clearly with a concrete example.");
+    const onReply = reply => {
+      if (myLessonSeq !== activeLessonSeq) return;
+      const fullSpoken = transitionBrief ? `${transitionBrief}\n\n${reply.answer}` : reply.answer;
+      if (activeLessonContext && activeLessonContext.seq === myLessonSeq) {
+        activeLessonContext.fullSpoken = fullSpoken;
+        activeLessonContext.language = reply.language || lang;
+      }
+      audio = playTutorReply({text: fullSpoken, language: reply.language || lang});
+    };
+    try {
+      lessonReply = await sendTutor("lesson", continuePrompt, [nextPage], false, false, false, undefined, false, onReply, undefined, true);
+    } catch {
+      if (myLessonSeq !== activeLessonSeq) return;
+      // Automatic fallback to local AI if online provider fails (502/503/429)
+      lessonReply = await sendTutor("lesson", continuePrompt, [nextPage], false, true, false, undefined, false, onReply, undefined, true);
+    }
     if (myLessonSeq !== activeLessonSeq) return;
+    if (activeLessonContext && activeLessonContext.seq === myLessonSeq && lessonReply?.visual) {
+      activeLessonContext.visual = lessonReply.visual;
+      activeLessonContext.isIllustration = Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars");
+    }
     const completedText = await audio;
     if (myLessonSeq !== activeLessonSeq) return;
     rememberExplainedChapter(pageTitle, nextPage, lessonReply);
@@ -7614,7 +7853,7 @@ async function continueFromCenterScreen() {
       if (completedText) {
         await presentFullscreenVisual(lessonReply.visual, {
           isIllustration: Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"),
-          language: lessonReply.language || byId("language").value,
+          language: lessonReply.language || lang,
           autoExplain: true,
         });
         if (myLessonSeq !== activeLessonSeq) return;
@@ -7622,34 +7861,12 @@ async function continueFromCenterScreen() {
       }
     }
     // Automatically show end-of-chapter mini-quiz after explaining the chapter/page
-    const pageChapter = matchedCh
-      ? {start: matchedCh.start, end: matchedCh.end, title: pageTitle}
-      : {start: nextPage, end: nextPage, title: pageTitle};
-    if (myLessonSeq !== activeLessonSeq) return;
-    notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
-    processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
-    try {
-      dismissedReaderQuizId = "";
-      const result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: pageChapter}, sendRemote: remote()});
-      if (myLessonSeq !== activeLessonSeq) return;
-      state.quiz = result.id;
-      await loadDashboard();
-      if (myLessonSeq !== activeLessonSeq) return;
-      const createdQuiz = state.data?.quizzes.find(q => q.id === result.id);
-      showPanel("quiz");
-      if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
-      if (!byId("readerQuizDock")?.hidden) {
-        byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
-      }
-      notice(t("Mini-quiz · ", "Mini quiz · ") + pageTitle);
-      if (createdQuiz) announceQuizStart(createdQuiz);
-    } catch (error) {
-      if (myLessonSeq === activeLessonSeq) {
-        notice(t("Quiz du chapitre indisponible. Tu peux passer à la suite. ", "Chapter quiz unavailable. You can continue. ") + error.message);
-      }
-    }
+    await launchEndOfChapterQuiz(pageChapter, pageTitle, myLessonSeq, null);
     } finally {
-      if (myLessonSeq === activeLessonSeq) activeLessonRunning = false;
+      if (myLessonSeq === activeLessonSeq) {
+        activeLessonRunning = false;
+        if (activeLessonContext?.seq === myLessonSeq) activeLessonContext = null;
+      }
     }
     return;
   }
@@ -9750,7 +9967,9 @@ byId("settingsDialog")?.addEventListener("click", event => {
   });
   byId("readerStopAudio")?.addEventListener("click", () => {
     ++activeLessonSeq;
+    ++passageExplainSeq;
     activeLessonRunning = false;
+    activeLessonContext = null;
     stopConversationLesson();
     stopSpeaking();
     closeFullscreenVisual({stopAudio: false});
