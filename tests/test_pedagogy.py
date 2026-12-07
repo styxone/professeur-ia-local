@@ -124,3 +124,25 @@ def test_hands_on_practice_block_universal_and_full_lab_mode():
         "clean up only the lab resources",
     ):
         assert expected in lab_online_en.lower(), f"Missing {expected!r} in English hands-on prompt"
+
+
+def test_official_practice_platform_lookup_offline_safe():
+    from app import web_study
+
+    azure_res = web_study.lookup_official_practice_resources("Formation AZ-900 Microsoft Azure", language="fr", allow_live_fetch=False)
+    assert len(azure_res) >= 2
+    assert any("azure.microsoft.com" in r["url"] for r in azure_res)
+    assert all(r["live_verified"] is False for r in azure_res)
+    assert any("non confirmée" in r["snippet"].lower() for r in azure_res)
+
+    entra_res = web_study.lookup_official_practice_resources("MD-102 Microsoft Intune et Entra ID", language="fr", allow_live_fetch=False)
+    assert any("microsoft.com" in r["url"] for r in entra_res)
+
+    aws_res = web_study.lookup_official_practice_resources("AWS Cloud Practitioner EC2 S3", language="en", allow_live_fetch=False)
+    assert any("aws.amazon.com" in r["url"] for r in aws_res)
+
+    sn_res = web_study.lookup_official_practice_resources("ServiceNow CSA PDI", language="fr", allow_live_fetch=False)
+    assert any("developer.servicenow.com" in r["url"] for r in sn_res)
+
+    sheet_res = web_study.lookup_official_practice_resources("Formation Tableur Excel formules SOMME.SI", language="fr", allow_live_fetch=False)
+    assert any("libreoffice.org" in r["url"] for r in sheet_res)

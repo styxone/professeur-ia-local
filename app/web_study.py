@@ -3,10 +3,11 @@ import html
 import json
 import os
 import re
+import time
 import urllib.request
 from html.parser import HTMLParser
 from typing import Literal
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -124,6 +125,357 @@ def wiki_fallback(question, language="fr"):
     except Exception:
         return []
     return rows[:3]
+
+
+_OFFICIAL_PAGE_CACHE: dict[str, tuple[float, dict]] = {}
+_CACHE_TTL_SEC = 1800.0
+
+OFFICIAL_PRACTICE_PLATFORMS = (
+    {
+        "id": "azure",
+        "pattern": re.compile(r"\b(?:azure|az-900|az-104|az-204|az-305|az-500|aks|azure\s+portal|resource\s+group|groupe\s+de\s+ressources|blob\s+storage|app\s+service)\b", re.IGNORECASE),
+        "resources": {
+            "fr": [
+                {
+                    "title": "Compte gratuit Microsoft Azure (Site officiel)",
+                    "url": "https://azure.microsoft.com/fr-fr/pricing/purchase-options/azure-account",
+                    "notes": "Compte gratuit officiel Azure (crédit de démarrage + services toujours gratuits ; vérification d’identité / carte bancaire généralement demandée sans débit automatique sans mise à niveau — vérifier les conditions actuelles sur la page officielle).",
+                },
+                {
+                    "title": "Azure for Students — Offre étudiante sans carte bancaire (Site officiel)",
+                    "url": "https://azure.microsoft.com/fr-fr/free/students",
+                    "notes": "Offre officielle pour étudiants admissibles avec adresse scolaire vérifiée (crédit gratuit sans carte bancaire — vérifier l’admissibilité et la durée sur la page officielle).",
+                },
+                {
+                    "title": "Bac à sable Microsoft Learn (Sandbox gratuit officiel)",
+                    "url": "https://learn.microsoft.com/fr-fr/training/support/faq?pivots=sandbox",
+                    "notes": "Environnement temporaire gratuit fourni dans certains modules Microsoft Learn sans carte bancaire (disponibilité variable selon le module).",
+                },
+            ],
+            "en": [
+                {
+                    "title": "Microsoft Azure Free Account (Official)",
+                    "url": "https://azure.microsoft.com/en-us/pricing/purchase-options/azure-account",
+                    "notes": "Official Azure free account (starter credit + always-free services; identity/card check usually required without automatic upgrade — verify current terms on the official page).",
+                },
+                {
+                    "title": "Azure for Students — No Credit Card Required (Official)",
+                    "url": "https://azure.microsoft.com/en-us/free/students",
+                    "notes": "Official offer for eligible students with verified academic email (no payment card required — verify eligibility and duration on the official page).",
+                },
+                {
+                    "title": "Microsoft Learn Sandbox FAQ (Official)",
+                    "url": "https://learn.microsoft.com/en-us/training/support/faq?pivots=sandbox",
+                    "notes": "Temporary free sandbox provided in supported Microsoft Learn modules without a credit card.",
+                },
+            ],
+        },
+    },
+    {
+        "id": "entra_intune",
+        "pattern": re.compile(r"\b(?:entra\s*id|azure\s*ad|intune|md-102|ms-900|endpoint\s+manager|gpm|mdm|mam|microsoft\s+365|m365|autopilot|conditional\s+access|acc[eè]s\s+conditionnel)\b", re.IGNORECASE),
+        "resources": {
+            "fr": [
+                {
+                    "title": "Microsoft 365 Developer Program — Bac à sable (Site officiel)",
+                    "url": "https://developer.microsoft.com/fr-fr/microsoft-365/dev-program",
+                    "notes": "Programme développeur officiel Microsoft 365 permettant d’accéder à un environnement de test (conditions d’admissibilité à vérifier sur la page officielle).",
+                },
+                {
+                    "title": "Microsoft Intune — Essai officiel et présentation",
+                    "url": "https://www.microsoft.com/fr-fr/security/business/endpoint-management/microsoft-intune",
+                    "notes": "Page officielle Microsoft Intune présentant les licences, essais gratuits temporaires et prérequis d’administration.",
+                },
+                {
+                    "title": "Microsoft Learn — Modules interactifs Entra ID & Intune",
+                    "url": "https://learn.microsoft.com/fr-fr/training/",
+                    "notes": "Parcours gratuits officiels avec exercices guidés et simulations interactives.",
+                },
+            ],
+            "en": [
+                {
+                    "title": "Microsoft 365 Developer Program Sandbox (Official)",
+                    "url": "https://developer.microsoft.com/en-us/microsoft-365/dev-program",
+                    "notes": "Official Microsoft 365 Developer Program offering test sandboxes for eligible accounts (verify current eligibility on the official page).",
+                },
+                {
+                    "title": "Microsoft Intune Official Trial & Licensing",
+                    "url": "https://www.microsoft.com/en-us/security/business/endpoint-management/microsoft-intune",
+                    "notes": "Official Microsoft Intune page detailing trial duration, required roles, and licensing terms.",
+                },
+                {
+                    "title": "Microsoft Learn Interactive Training",
+                    "url": "https://learn.microsoft.com/en-us/training/",
+                    "notes": "Official free modules with guided exercises and interactive walkthroughs.",
+                },
+            ],
+        },
+    },
+    {
+        "id": "aws",
+        "pattern": re.compile(r"\b(?:aws|amazon\s+web\s+services|ec2|s3\s+bucket|iam\s+aws|aws\s+lambda|cloud\s+practitioner|bedrock|sagemaker|cloudformation)\b", re.IGNORECASE),
+        "resources": {
+            "fr": [
+                {
+                    "title": "Offre gratuite AWS (AWS Free Tier — Site officiel)",
+                    "url": "https://aws.amazon.com/fr/free/",
+                    "notes": "Compte officiel AWS Free Tier (carte bancaire requise à l’inscription ; attention aux dépassements hors quota gratuit — toujours nettoyer les ressources de labo).",
+                },
+                {
+                    "title": "AWS Skill Builder (Site officiel)",
+                    "url": "https://skillbuilder.aws/",
+                    "notes": "Plateforme officielle AWS avec cours gratuits et laboratoires guidés (certains labs exigent un abonnement payant).",
+                },
+            ],
+            "en": [
+                {
+                    "title": "AWS Free Tier (Official)",
+                    "url": "https://aws.amazon.com/free/",
+                    "notes": "Official AWS Free Tier account (payment card required; watch usage limits to avoid charges and clean up lab resources).",
+                },
+                {
+                    "title": "AWS Skill Builder (Official)",
+                    "url": "https://skillbuilder.aws/",
+                    "notes": "Official AWS learning platform with free courses and guided labs (some labs require a paid tier).",
+                },
+            ],
+        },
+    },
+    {
+        "id": "gcp",
+        "pattern": re.compile(r"\b(?:google\s+cloud|gcp|bigquery|cloud\s+run|vertex\s+ai|gke|skills\s+boost)\b", re.IGNORECASE),
+        "resources": {
+            "fr": [
+                {
+                    "title": "Google Cloud Free Tier (Site officiel)",
+                    "url": "https://cloud.google.com/free?hl=fr",
+                    "notes": "Essai gratuit officiel Google Cloud + produits toujours gratuits (carte bancaire demandée pour vérification d’identité — vérifier la durée et les plafonds).",
+                },
+                {
+                    "title": "Google Cloud Skills Boost (Laboratoires officiels)",
+                    "url": "https://www.cloudskillsboost.google/",
+                    "notes": "Laboratoires temporaires dans un environnement cloud isolé (certains gratuits, d’autres via crédits).",
+                },
+            ],
+            "en": [
+                {
+                    "title": "Google Cloud Free Tier (Official)",
+                    "url": "https://cloud.google.com/free",
+                    "notes": "Official Google Cloud free trial + always-free tier (billing/card verification required — check current duration and limits).",
+                },
+                {
+                    "title": "Google Cloud Skills Boost (Official Labs)",
+                    "url": "https://www.cloudskillsboost.google/",
+                    "notes": "Temporary sandboxed cloud labs (mix of free and credit-based labs).",
+                },
+            ],
+        },
+    },
+    {
+        "id": "servicenow",
+        "pattern": re.compile(r"\b(?:servicenow|pdi\b|cmdb|itsm|flow\s+designer|glide\w*)\b", re.IGNORECASE),
+        "resources": {
+            "fr": [
+                {
+                    "title": "ServiceNow Developer Program — Instance personnelle PDI gratuite (Site officiel)",
+                    "url": "https://developer.servicenow.com/",
+                    "notes": "Instance personnelle gratuite (PDI) officielle sans carte bancaire pour s’entraîner (se met en veille après inactivité).",
+                },
+            ],
+            "en": [
+                {
+                    "title": "ServiceNow Developer Program — Free Personal Developer Instance (Official)",
+                    "url": "https://developer.servicenow.com/",
+                    "notes": "Free official Personal Developer Instance (PDI) with no payment card required (hibernates when idle).",
+                },
+            ],
+        },
+    },
+    {
+        "id": "kubernetes_docker",
+        "pattern": re.compile(r"\b(?:kubernetes|k8s|kubectl|docker|conteneur|container|pod\b|helm)\b", re.IGNORECASE),
+        "resources": {
+            "fr": [
+                {
+                    "title": "Killercoda — Bacs à sable Kubernetes & Linux gratuits dans le navigateur",
+                    "url": "https://killercoda.com/",
+                    "notes": "Environnements interactifs gratuits dans le navigateur pour pratiquer Kubernetes, Docker et Linux sans installation locale.",
+                },
+            ],
+            "en": [
+                {
+                    "title": "Killercoda — Interactive Kubernetes & Linux Sandboxes",
+                    "url": "https://killercoda.com/",
+                    "notes": "Free browser-based interactive sandboxes for Kubernetes, Docker, and Linux.",
+                },
+            ],
+        },
+    },
+    {
+        "id": "spreadsheets",
+        "pattern": re.compile(r"\b(?:tableur|excel|google\s+sheets|libreoffice\s+calc|formule\s+somme|tableau\s+crois[eé]|vlookup|recherchev|xlookup)\b", re.IGNORECASE),
+        "resources": {
+            "fr": [
+                {
+                    "title": "LibreOffice Calc (Tableur gratuit hors ligne — Site officiel)",
+                    "url": "https://www.libreoffice.org/",
+                    "notes": "Logiciel libre 100 % gratuit installable localement sans compte ni carte bancaire, idéal pour pratiquer formules et tableaux fictifs.",
+                },
+                {
+                    "title": "Google Sheets (Tableur gratuit en ligne — Site officiel)",
+                    "url": "https://workspace.google.com/products/sheets/",
+                    "notes": "Tableur gratuit dans le navigateur avec un compte Google personnel, sans frais.",
+                },
+            ],
+            "en": [
+                {
+                    "title": "LibreOffice Calc (Free Offline Spreadsheet — Official)",
+                    "url": "https://www.libreoffice.org/",
+                    "notes": "100% free local open-source spreadsheet requiring no account or payment card.",
+                },
+                {
+                    "title": "Google Sheets (Free Online Spreadsheet — Official)",
+                    "url": "https://workspace.google.com/products/sheets/",
+                    "notes": "Free browser-based spreadsheet with a personal Google account.",
+                },
+            ],
+        },
+    },
+)
+
+
+def _verify_official_url(url: str) -> dict:
+    """Fetch official page title & meta description over HTTPS (cached 30 min). Never raises."""
+    now = time.monotonic()
+    cached = _OFFICIAL_PAGE_CACHE.get(url)
+    if cached and (now - cached[0]) < _CACHE_TTL_SEC:
+        return dict(cached[1])
+    info = {"live_verified": False, "live_title": "", "live_excerpt": ""}
+    if not https_link(url):
+        return info
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ProfesseurIA-local/1.0",
+            "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+        },
+    )
+    try:
+        with model.opener.open(req, timeout=4.5) as resp:
+            raw = resp.read(90_000).decode("utf-8", errors="ignore")
+            title_m = re.search(r"<title[^>]*>(.*?)</title>", raw, re.IGNORECASE | re.DOTALL)
+            desc_m = re.search(
+                r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']{10,360})["\']',
+                raw,
+                re.IGNORECASE,
+            ) or re.search(
+                r'<meta[^>]+content=["\']([^"\']{10,360})["\'][^>]+name=["\']description["\']',
+                raw,
+                re.IGNORECASE,
+            )
+            info["live_verified"] = True
+            if title_m:
+                info["live_title"] = " ".join(html.unescape(re.sub(r"<[^>]+>", "", title_m.group(1))).split())[:140]
+            if desc_m:
+                info["live_excerpt"] = " ".join(html.unescape(desc_m.group(1)).split())[:280]
+    except Exception:
+        info["live_verified"] = False
+    _OFFICIAL_PAGE_CACHE[url] = (now, info)
+    return dict(info)
+
+
+def live_web_search(question: str, language: str = "fr", limit: int = 3) -> list[dict]:
+    """Public live Web search via DuckDuckGo HTML (zero API key) with Wikipedia fallback. Never raises."""
+    cleaned = re.sub(
+        r"\b(?:cherche(?:r)?|recherche(?:r)?|regarde(?:r)?|trouve(?:r)?|peux[- ]tu|"
+        r"sur le web|sur internet|s['’]il te pla[îi]t|professeur|search the web)\b",
+        " ", question or "", flags=re.IGNORECASE,
+    )
+    query = " ".join(cleaned.split())[:180] or (question or "").strip()[:180]
+    if len(query) < 2:
+        return []
+    results: list[dict] = []
+    try:
+        params = urlencode({"q": query, "kl": "fr-fr" if language == "fr" else "us-en"})
+        req = urllib.request.Request(
+            f"https://html.duckduckgo.com/html/?{params}",
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ProfesseurIA-local/1.0"},
+        )
+        with model.opener.open(req, timeout=6) as resp:
+            body = resp.read(220_000).decode("utf-8", errors="ignore")
+        blocks = re.findall(
+            r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>.*?'
+            r'(?:<a[^>]+class="result__snippet"[^>]*>(.*?)</a>|<div[^>]+class="result__snippet"[^>]*>(.*?)</div>)',
+            body,
+            re.IGNORECASE | re.DOTALL,
+        )
+        seen_urls: set[str] = set()
+        for raw_href, raw_title, sn1, sn2 in blocks:
+            href = html.unescape(raw_href)
+            if "uddg=" in href:
+                qs = parse_qs(urlsplit(href).query)
+                href = unquote(qs.get("uddg", [""])[0])
+            if not https_link(href) or href in seen_urls:
+                continue
+            seen_urls.add(href)
+            title = " ".join(html.unescape(re.sub(r"<[^>]+>", "", raw_title)).split())[:140]
+            snippet = " ".join(html.unescape(re.sub(r"<[^>]+>", "", sn1 or sn2 or "")).split())[:300]
+            if title:
+                results.append({"title": title, "url": href, "snippet": snippet, "live_verified": True})
+            if len(results) >= limit:
+                break
+    except Exception:
+        pass
+    if not results:
+        return wiki_fallback(query, language)[:limit]
+    return results
+
+
+def lookup_official_practice_resources(
+    topic_text: str,
+    question: str = "",
+    language: str = "fr",
+    *,
+    allow_live_fetch: bool = True,
+    limit: int = 3,
+) -> list[dict]:
+    """Find and optionally live-verify official free accounts, labs, and sandboxes for the current course."""
+    lang = "en" if language == "en" else "fr"
+    haystack = f"{topic_text or ''} {question or ''}"
+    matched: list[dict] = []
+    seen_urls: set[str] = set()
+    for platform in OFFICIAL_PRACTICE_PLATFORMS:
+        if platform["pattern"].search(haystack):
+            for entry in platform["resources"].get(lang, []):
+                if entry["url"] in seen_urls:
+                    continue
+                seen_urls.add(entry["url"])
+                verified = _verify_official_url(entry["url"]) if allow_live_fetch else {
+                    "live_verified": False, "live_title": "", "live_excerpt": ""
+                }
+                live_snippet = verified["live_excerpt"]
+                status_tag = (
+                    ("Vérifié en ligne sur le site officiel" if lang == "fr" else "Live-verified on official site")
+                    if verified["live_verified"] else
+                    ("Condition exacte non confirmée hors ligne — vérifier sur le lien officiel" if lang == "fr"
+                     else "Exact terms unconfirmed offline — verify on the official link")
+                )
+                snippet_parts = [status_tag, entry["notes"]]
+                if live_snippet:
+                    snippet_parts.append(f"Page officielle : {live_snippet}" if lang == "fr" else f"Official page: {live_snippet}")
+                matched.append({
+                    "title": verified["live_title"] or entry["title"],
+                    "url": entry["url"],
+                    "snippet": " — ".join(snippet_parts),
+                    "live_verified": verified["live_verified"],
+                    "platform": platform["id"],
+                })
+                if len(matched) >= limit:
+                    return matched
+    if not matched and allow_live_fetch and question:
+        lab_query = f"{question[:110]} official free lab sandbox account"
+        return live_web_search(lab_query, lang, limit=min(2, limit))
+    return matched
 
 
 @router.post("/study/web")

@@ -642,10 +642,13 @@ def _chat_messages(request, passages, recent, web_rows=None, course_outline=None
     outline_block = f"\n\nPLAN COMPLET DU COURS (tu connais l’ensemble du cours, pas uniquement la page affichée) :\n{course_outline}" if course_outline else ""
     web_block = ""
     if web_rows:
-        web_lines = "\n\n".join(f"[Web: {r['title']}] {r['snippet']}" for r in web_rows)
+        web_lines = "\n\n".join(
+            f"[Web: {r['title']} | {r.get('url', '')}] {r['snippet']}" for r in web_rows
+        )
         web_block = (
-            "\n\nEXTRAITS WEB (WIKIPÉDIA) — À utiliser si la question porte sur un sujet absent du cours ; "
-            "précise brièvement que la réponse s’appuie sur Wikipédia :\n" + web_lines
+            "\n\nRESSOURCES WEB VÉRIFIÉES (sites officiels de pratique, labos gratuits et Web public) — "
+            "Appuie-toi sur ces liens officiels vérifiés pour conseiller à l’élève où s’entraîner, "
+            "préciser les conditions gratuites/essai ou indiquer « non confirmée » si non vérifié en direct :\n" + web_lines
         )
     is_it = pedagogy.is_it_or_code_context(passages, request.question, course_outline or "")
     conv_rules = pedagogy.build_conversational_task(
@@ -730,7 +733,35 @@ def tutor(q: TutorRequest):
         course_outline = _course_outline(q.document_id, doc, q.question)
     if not passages:
         passages = materials(doc["chunks"])
-    web_rows = web_study.wiki_fallback(q.question, q.language) if _should_web_fallback(q, doc["chunks"]) else []
+    web_rows = []
+    seen_web_urls = set()
+    if q.web_fallback and q.mode in {"lesson", "question", "next"}:
+        topic_sample = " ".join([
+            doc.get("name", ""),
+            (q.chapter.title if q.chapter and getattr(q.chapter, "title", None) else ""),
+            " ".join((p.get("text") or "")[:320] for p in passages[:2]),
+        ])
+        want_lab_search = (
+            pedagogy.is_practice_or_lab_request(q.question)
+            or q.mode == "lesson"
+            or bool(WEB_INTENT.search(q.question or ""))
+        )
+        if want_lab_search:
+            for row in web_study.lookup_official_practice_resources(
+                topic_sample,
+                q.question if pedagogy.is_practice_or_lab_request(q.question) else "",
+                q.language,
+                allow_live_fetch=True,
+                limit=3,
+            ):
+                if row["url"] not in seen_web_urls:
+                    seen_web_urls.add(row["url"])
+                    web_rows.append(row)
+        if _should_web_fallback(q, doc["chunks"]):
+            for row in web_study.live_web_search(q.question, q.language, limit=3):
+                if row["url"] not in seen_web_urls:
+                    seen_web_urls.add(row["url"])
+                    web_rows.append(row)
     web_sources = [{"title": row["title"], "url": row["url"]} for row in web_rows]
     if q.conversational and q.mode == "question":
         passages = _compact_passages(passages)
@@ -830,8 +861,11 @@ def tutor(q: TutorRequest):
 
         return StreamingResponse(event_stream(), media_type="application/x-ndjson")
 
-    if web_rows and q.mode == "question":
-        web_passages = [*passages, *[{"page": 0, "text": f"[Web: {r['title']}] {r['snippet']}"} for r in web_rows]]
+    if web_rows and q.mode in {"lesson", "question", "next"}:
+        web_passages = [
+            *passages,
+            *[{"page": 0, "text": f"[Ressource Web officielle : {r['title']} ({r.get('url', '')})] {r['snippet']}"} for r in web_rows[:3]],
+        ]
         answer = tutor_text(q, web_passages, recent, course_outline=course_outline)
     else:
         answer = tutor_text(q, passages, recent, course_outline=course_outline) if q.mode != "mindmap" else ""
