@@ -6583,3 +6583,27 @@ header.top .bg-cycle-btn.is-bg-off {
   border-color: rgba(56, 217, 255, 0.78);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 26px rgba(56, 217, 255, 0.42);
 }
+.mindmap-tools .mindmap-delete-btn {
+  border-color: rgba(248, 113, 113, 0.48);
+  color: #fecaca;
+}
+.mindmap-tools .mindmap-delete-btn:hover {
+  border-color: #f87171;
+  background: rgba(220, 38, 38, 0.24);
+  color: #ffffff;
+}
+.app-author-credit {
+  color: var(--muted, #94a3b8);
+  font-size: .76rem;
+  letter-spacing: .01em;
+  opacity: .86;
+  white-space: nowrap;
+}
+.app-author-credit a {
+  color: var(--accent, #38bdf8);
+  font-weight: 600;
+  text-decoration: none;
+}
+.app-author-credit a:hover {
+  text-decoration: underline;
+}

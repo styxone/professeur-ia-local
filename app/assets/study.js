@@ -2906,7 +2906,7 @@ async function loadDashboard() {
   showStudyAids(sessions);
 }
 
-function renderMindmap(visual, expanded = false) {
+function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
   const frame = node("div", undefined, "mindmap-frame");
   const toolbar = node("div", undefined, "mindmap-tools");
   const viewport = node("div", undefined, "mindmap-viewport");
@@ -2940,7 +2940,14 @@ function renderMindmap(visual, expanded = false) {
   toolbar.append(smaller, zoomValue, larger);
   if (!expanded) {
     const expand = button(t("Agrandir", "Expand"), () => {
-      byId("mindmapDialogBody").replaceChildren(renderMindmap(visual, true));
+      const dialogDelete = onDelete
+        ? async () => {
+            const deleted = await onDelete();
+            if (deleted) byId("mindmapDialog")?.close();
+            return deleted;
+          }
+        : null;
+      byId("mindmapDialogBody").replaceChildren(renderMindmap(visual, true, {onDelete: dialogDelete}));
       byId("mindmapDialog").showModal();
     });
     expand.classList.add("mindmap-window", "mindmap-maximize");
@@ -2980,6 +2987,14 @@ function renderMindmap(visual, expanded = false) {
   }
   branchDetails.forEach(detail => detail.addEventListener("toggle", updateToggle));
   toolbar.append(toggleAll);
+  if (typeof onDelete === "function") {
+    const delBtn = button(t("Supprimer", "Delete"), () => {
+      void run(async () => { await onDelete(); });
+    });
+    delBtn.className = "danger mindmap-delete-btn";
+    delBtn.title = t("Supprimer cette carte mentale", "Delete this mind map");
+    toolbar.append(delBtn);
+  }
   const visualCanvas = node("canvas", undefined, "mindmap-visual-canvas");
   visualCanvas.setAttribute("role", "img");
   visualCanvas.setAttribute("aria-label", visual.title);
@@ -3129,8 +3144,22 @@ function showStudyAids(sessions) {
     if (turn.visual) article.append(turn.illustration ? renderIllustration(turn.visual) : renderVisual(turn.visual));
     summaryBox.replaceChildren(article);
   }
-  byId("mindmapResults").replaceChildren(...turns.filter(turn => turn.mode === "mindmap" && turn.visual)
-    .map(turn => renderMindmap(turn.visual)));
+  const mindmapEntries = sessions
+    .flatMap(session => (session.turns || []).map((turn, turnIndex) => ({sessionId: session.id, turnIndex, turn})))
+    .reverse()
+    .filter(entry => entry.turn.mode === "mindmap" && entry.turn.visual);
+  byId("mindmapResults").replaceChildren(...mindmapEntries.map(entry => renderMindmap(entry.turn.visual, false, {
+    onDelete: async () => {
+      const title = entry.turn.visual?.title || t("cette carte mentale", "this mind map");
+      if (!window.confirm(t(`Supprimer définitivement la carte mentale « ${title} » ?`, `Permanently delete mind map "${title}"?`))) {
+        return false;
+      }
+      await api(`/study/${requireDoc()}/sessions/${entry.sessionId}/turns/${entry.turnIndex}`, {method: "DELETE"});
+      await loadDashboard();
+      notice(t("🗑️ Carte mentale supprimée.", "🗑️ Mind map deleted."));
+      return true;
+    },
+  })));
 }
 
 function setSummaryProgressStep(step) {

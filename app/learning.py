@@ -1406,6 +1406,22 @@ def delete_note(document_id: str, key: str):
     return None
 
 
+@router.delete("/{document_id}/sessions/{session_id}/turns/{turn_index}", status_code=204)
+def delete_session_turn(document_id: str, session_id: str, turn_index: int):
+    core.document_or_404(document_id)
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        turns = store.read_item(db, document_id, "session", session_id)
+        if turns is None or turn_index < 0 or turn_index >= len(turns):
+            raise HTTPException(404, "Élément introuvable")
+        turns.pop(turn_index)
+        if turns:
+            store.update_item(db, session_id, turns)
+        else:
+            db.execute("DELETE FROM study_items WHERE id=? AND document_id=? AND kind='session'", (session_id, document_id))
+    return None
+
+
 def _extract_note_cards(title, content):
     cards = []
     lines = [line.strip() for line in content.splitlines() if line.strip()]

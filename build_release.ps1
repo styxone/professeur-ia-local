@@ -40,7 +40,7 @@ $include = @(
     'setup-professeur-ia-mac.sh', 'INSTALLER_PROFESSEUR_IA_MAC.command', 'LANCER_PROFESSEUR_IA_MAC.command', 'METTRE_A_JOUR_PROFESSEUR_IA_MAC.command',
     'install.ps1', 'start.ps1', 'install.sh', 'start.sh', 'build_release.ps1',
     'requirements.txt', 'requirements-voice.txt', 'requirements-ocr.txt',
-    'README.md', 'INSTALL.md', 'GUIDE_INSTALLATION_ET_COMPILATION.md', 'VALIDATION.md',
+    'README.md', 'LICENSE', 'INSTALL.md', 'GUIDE_INSTALLATION_ET_COMPILATION.md', 'VALIDATION.md',
     '.gitignore', 'pocket.json', 'supertonic.json'
 )
 try {
@@ -56,6 +56,9 @@ try {
         if ($sha) {
             $verObj = [ordered]@{
                 repo = 'styxone/professeur-ia-local'
+                author = 'styxone'
+                author_url = 'https://github.com/styxone'
+                license = 'MIT'
                 branch = 'main'
                 commit = $sha
                 short_commit = $sha.Substring(0, [Math]::Min(7, $sha.Length))

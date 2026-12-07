@@ -192,3 +192,11 @@ professeur-ia-local/
 
 - **Never commit** `%LOCALAPPDATA%\ProfesseurIA\*.dpapi` (your encrypted API keys) or `%USERPROFILE%\.professeur_ia\` (your personal courses, SQLite DB, notes, logs, and generated image cache).
 - Rotating runtime logs are stored locally at `%USERPROFILE%\.professeur_ia\professeur-ia.log` and inspectable via `GET http://127.0.0.1:8000/diagnostics/logs`.
+
+---
+
+## Author & License
+
+- **Author**: **[@styxone](https://github.com/styxone)**
+- **Repository**: [github.com/styxone/professeur-ia-local](https://github.com/styxone/professeur-ia-local)
+- **License**: Released freely under the **[MIT License](./LICENSE)** — Copyright © 2026 **styxone**.
