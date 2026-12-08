@@ -19,7 +19,7 @@ app = FastAPI(title='Professeur IA local', version='1.0.0rc1')
 @app.middleware("http")
 async def diagnostic_request_logger(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/assets/") or path in {"/health", "/diagnostics/logs", "/diagnostics/client-log"}:
+    if path.startswith("/assets/") or path.startswith("/cloudbench") or path in {"/health", "/diagnostics/logs", "/diagnostics/client-log"}:
         return await call_next(request)
     t0 = time.monotonic()
     try:
@@ -181,4 +181,7 @@ app.include_router(learning.router)
 app.include_router(library.router)
 app.include_router(web_study.router)
 app.mount('/assets', StaticFiles(directory=Path(__file__).parent / 'assets'), name='assets')
+_cloudbench_dir = Path(__file__).parent / 'assets' / 'cloudbench'
+if _cloudbench_dir.is_dir():
+    app.mount('/cloudbench', StaticFiles(directory=_cloudbench_dir, html=True), name='cloudbench')
 app.add_middleware(LocalAccess)

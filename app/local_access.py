@@ -48,16 +48,26 @@ class LocalAccess:
             provider_token = model.remote_provider.set(provider)
             remote_token = model.remote_consent.set(headers.get(b"x-study-remote-consent") == b"yes")
 
+            is_cloudbench = scope["path"].startswith("/cloudbench")
+
             async def secure_send(message):
                 if message["type"] == "http.response.start":
-                    message["headers"] += [
-                        (b"cache-control", b"no-store"), (b"x-content-type-options", b"nosniff"),
-                        (b"x-frame-options", b"DENY"), (b"referrer-policy", b"strict-origin-when-cross-origin"),
-                        (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self'; "
-                         b"img-src 'self' blob: https://i.ytimg.com; media-src 'self' blob:; "
-                         b"frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com; "
-                         b"object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
-                    ]
+                    if is_cloudbench:
+                        message["headers"] += [
+                            (b"cache-control", b"no-store"), (b"x-content-type-options", b"nosniff"),
+                            (b"x-frame-options", b"SAMEORIGIN"), (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                            (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                             b"img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"),
+                        ]
+                    else:
+                        message["headers"] += [
+                            (b"cache-control", b"no-store"), (b"x-content-type-options", b"nosniff"),
+                            (b"x-frame-options", b"DENY"), (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                            (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self'; "
+                             b"img-src 'self' blob: https://i.ytimg.com; media-src 'self' blob:; "
+                             b"frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com; "
+                             b"object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
+                        ]
                 await send(message)
 
             try:

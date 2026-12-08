@@ -1322,8 +1322,14 @@ async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl =
   let reply = null;
   const speakAnswer = r => {
     if (mySeq !== passageExplainSeq) return;
+    const cleanReply = spokenText(r.answer || "");
     if (byId("fsVisualCaption") && !byId("fullscreenVisualStage")?.hidden) {
-      byId("fsVisualCaption").textContent = spokenText(r.answer || "");
+      byId("fsVisualCaption").textContent = cleanReply;
+    }
+    const cbCap = byId("cloudbenchCoachCaption");
+    if (cbCap && byId("cloudbenchLabOverlay") && !byId("cloudbenchLabOverlay").hidden && cleanReply) {
+      cbCap.textContent = "🎓 " + cleanReply;
+      cbCap.hidden = false;
     }
     audio = playTutorReply({text: r.answer, language: r.language || (isEn ? "en" : "fr")});
   };
@@ -2639,6 +2645,7 @@ async function launchEndOfChapterQuiz(chapterSpec, pageTitle, myLessonSeq, guide
     }
     processingBar.done(t("Mini-quiz prêt", "Mini quiz ready"));
     notice(t("Mini-quiz · ", "Mini quiz · ") + (pageTitle || chapterSpec?.title || ""));
+    maybeOfferCloudbenchLabForCurrentCourse({title: pageTitle || chapterSpec?.title || ""});
     if (createdQuiz) announceQuizStart(createdQuiz);
     return true;
   } catch (error) {
@@ -6001,10 +6008,14 @@ function setProfessorAvatar(mode) {
     cancelAnimationFrame(avatarRaf);
     avatarRaf = 0;
   }
+  const labOverlayOpen = Boolean(byId("cloudbenchLabOverlay") && !byId("cloudbenchLabOverlay").hidden);
+  if (mode === "hidden" && labOverlayOpen && avatarStyle !== "off") {
+    mode = "lab-ready";
+  }
   if (mode === "hidden") {
     dock.hidden = true;
     document.body.classList.remove("avatar-dock-visible");
-    dock.classList.remove("is-speaking", "is-paused", "is-listening");
+    dock.classList.remove("is-speaking", "is-paused", "is-listening", "is-lab-coach");
     dock.style.setProperty("--voice-lvl", "0");
     setAvatarPoseLayer(0);
     mouths.forEach(m => { m.style.transform = "scaleY(0.35)"; });
@@ -6014,6 +6025,29 @@ function setProfessorAvatar(mode) {
   }
   dock.hidden = false;
   document.body.classList.add("avatar-dock-visible");
+  dock.classList.toggle("is-lab-coach", labOverlayOpen);
+  if (mode === "lab-ready") {
+    dock.classList.remove("is-speaking", "is-paused", "is-listening");
+    dock.style.setProperty("--voice-lvl", "0.08");
+    setAvatarPoseLayer(0);
+    if (badge) badge.textContent = t("🧪 Coach Labo · Maintenez 🎤", "🧪 Lab Coach · Hold 🎤");
+    if (ppBtn) ppBtn.textContent = "▶";
+    mouths.forEach(m => { m.style.transform = "scaleY(0.30)"; });
+    eqBars.forEach(bar => { bar.style.height = "3px"; });
+    if (vid && !vid.hidden) vid.pause();
+    const kLab = resolvedAvatarKind();
+    if (isAnimeAvatarKind(kLab)) {
+      ensureAnimeEngine()?.updateAndDraw({
+        style: isDuoAvatarKind(kLab) ? "duo" : "anime",
+        gender: animeAvatarGender(kLab),
+        language: byId("language")?.value || "fr",
+        speaking: false,
+        paused: false,
+        level: 0.05,
+      });
+    }
+    return;
+  }
   if (mode === "listening") {
     dock.classList.remove("is-speaking", "is-paused");
     dock.classList.add("is-listening");
@@ -6241,8 +6275,14 @@ async function startAvatarMicRecording({pressStartedAt = performance.now(), hold
   if (!micBtn || avatarMicStarting) return;
   if (stopAvatarMicRecording()) return;
   if (!state.doc) {
-    notice(t("Sélectionnez d’abord un cours pour poser une question.", "Select a course first to ask a question."));
-    return;
+    // If the user is inside the CloudBench lab simulator, auto-attach the first library course if available
+    const firstDocOpt = [...(byId("documents")?.options || [])].find(o => o.value);
+    if (firstDocOpt && byId("cloudbenchLabOverlay") && !byId("cloudbenchLabOverlay").hidden) {
+      state.doc = firstDocOpt.value;
+    } else {
+      notice(t("Sélectionnez d’abord un cours pour poser une question.", "Select a course first to ask a question."));
+      return;
+    }
   }
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     notice(t("Le micro n’est pas disponible dans ce navigateur.", "Microphone is not available in this browser."));
@@ -6343,8 +6383,10 @@ async function startAvatarMicRecording({pressStartedAt = performance.now(), hold
           return;
         }
         if (byId("question")) byId("question").value = heard;
+        const inCloudLab = Boolean(byId("cloudbenchLabOverlay") && !byId("cloudbenchLabOverlay").hidden);
+        const effectivePrompt = inCloudLab ? buildCloudbenchCoachPrompt(heard) : heard;
         await explainSelectedPassage(heard, {
-          customPrompt: heard,
+          customPrompt: effectivePrompt,
           customNotice: t(`🎙️ Question posée : « ${heard.slice(0, 72)} »…`, `🎙️ Question asked: "${heard.slice(0, 72)}"…`),
           preserveLessonSeq: true,
         });
@@ -10441,6 +10483,340 @@ byId("settingsDialog")?.addEventListener("click", event => {
     }, 2400);
   }
 })();
+
+/* ===== CloudBench Atelier Integrated Simulator Controller ===== */
+const CLOUDBENCH_LABS = [
+  {
+    id: "lab-4-intune",
+    view: "intune",
+    labelFr: "Labo 4 · Microsoft Intune (Conformité BitLocker & Accès conditionnel)",
+    labelEn: "Lab 4 · Microsoft Intune (BitLocker Compliance & Conditional Access)",
+    pattern: /\b(?:intune|conformit[eé]|compliance|bitlocker|acc[eè]s\s+conditionnel|conditional\s+access|md-102|mdm|mam|gpm|endpoint|terminaison)\b/i,
+  },
+  {
+    id: "lab-6-intune-full",
+    view: "m365-admin",
+    labelFr: "Labo 6 · Parcours complet M365 & Intune (Licence, Jonction Win11, Profils)",
+    labelEn: "Lab 6 · Complete M365 & Intune Lab (License, Win11 Join, Config Profiles)",
+    pattern: /\b(?:microsoft\s+365|m365|licence\s+intune|profil\s+de\s+configuration|autopilot|jonction\s+windows)\b/i,
+  },
+  {
+    id: "lab-3-iam",
+    view: "azure-rgs",
+    labelFr: "Labo 3 · Contrôle d’accès Azure (IAM / RBAC)",
+    labelEn: "Lab 3 · Azure Access Control (IAM / RBAC)",
+    pattern: /\b(?:rbac|contr[oô]le\s+d['’]acc[eè]s|iam\b|attribution\s+de\s+r[oô]le|role\s+assignment|lecteur|reader\s+role)\b/i,
+  },
+  {
+    id: "lab-2-entra",
+    view: "entra",
+    labelFr: "Labo 2 · Microsoft Entra ID (Utilisateurs & Groupes de sécurité)",
+    labelEn: "Lab 2 · Microsoft Entra ID (Users & Security Groups)",
+    pattern: /\b(?:entra\s*id|azure\s*ad|groupe\s+de\s+s[eé]curit[eé]|security\s+group|utilisateur\s+entra|identit[eé]\s+cloud)\b/i,
+  },
+  {
+    id: "lab-5-adds",
+    view: "adds",
+    labelFr: "Labo 5 · Active Directory DS (ADUC, UO & GPO)",
+    labelEn: "Lab 5 · Active Directory DS (ADUC, OUs & GPOs)",
+    pattern: /\b(?:active\s+directory|ad\s+ds|aduc|gpmc|\bgpo\b|unit[eé]\s+d['’]organisation|domaine\s+local|on-prem)\b/i,
+  },
+  {
+    id: "lab-1-azure",
+    view: "azure-rgs",
+    labelFr: "Labo 1 · Infrastructure Azure (Groupe de ressources, VNet, VM, Stockage)",
+    labelEn: "Lab 1 · Azure Infrastructure (Resource Group, VNet, VM, Storage)",
+    pattern: /\b(?:azure|az-900|az-104|groupe\s+de\s+ressources|resource\s+group|machine\s+virtuelle|\bvnet\b|r[eé]seau\s+virtuel|compte\s+de\s+stockage|storage\s+account)\b/i,
+  },
+];
+
+let cloudbenchLiveState = {
+  view: "home",
+  activeLabId: "lab-1-azure",
+  labMode: "guided",
+  conditionalAccessEnabled: false,
+  summary: null,
+};
+let cloudbenchLoadedOnce = false;
+let lastRecommendedCloudLab = CLOUDBENCH_LABS[CLOUDBENCH_LABS.length - 1];
+
+function detectMatchingCloudbenchLab(extraTitle = "") {
+  const docName = byId("documents")?.selectedOptions?.[0]?.textContent || "";
+  const unitName = byId("learnUnits")?.selectedOptions?.[0]?.textContent || "";
+  const pageText = (byId("pdfText")?.textContent || "").slice(0, 1400);
+  const sample = `${extraTitle} ${unitName} ${docName} ${pageText}`;
+  for (const lab of CLOUDBENCH_LABS) {
+    if (lab.pattern.test(sample)) return lab;
+  }
+  return null;
+}
+
+function refreshCloudbenchCourseMatch(extraTitle = "") {
+  const matched = detectMatchingCloudbenchLab(extraTitle);
+  const btn = byId("readerOpenCloudLabBtn");
+  if (matched) {
+    lastRecommendedCloudLab = matched;
+    btn?.classList.add("is-recommended");
+    if (btn) btn.title = t(`Pratiquer sur CloudBench : ${matched.labelFr}`, `Practice on CloudBench: ${matched.labelEn}`);
+  } else {
+    btn?.classList.remove("is-recommended");
+  }
+  return matched;
+}
+
+function maybeOfferCloudbenchLabForCurrentCourse({title = ""} = {}) {
+  const matched = refreshCloudbenchCourseMatch(title);
+  const banner = byId("readerLabInviteBanner");
+  if (!banner) return;
+  if (!matched) {
+    banner.hidden = true;
+    return;
+  }
+  const titleEl = byId("readerLabInviteTitle");
+  const descEl = byId("readerLabInviteDesc");
+  if (titleEl) {
+    titleEl.textContent = t(
+      `🧪 Mise en pratique recommandée · ${matched.labelFr}`,
+      `🧪 Recommended Hands-On Lab · ${matched.labelEn}`
+    );
+  }
+  if (descEl) {
+    descEl.textContent = t(
+      "Passez tout de suite à la pratique dans CloudBench Atelier (100 % local, gratuit, données fictives) — votre professeur IA et son micro restent visibles pour vous guider étape par étape.",
+      "Practice right away in CloudBench Atelier (100% local, free, fictional data) — your AI professor and mic stay active to guide you step by step."
+    );
+  }
+  banner.dataset.labId = matched.id;
+  banner.dataset.view = matched.view;
+  banner.hidden = false;
+}
+
+function buildCloudbenchCoachPrompt(userRequest) {
+  const isEn = byId("language")?.value === "en";
+  const st = cloudbenchLiveState;
+  const matchedLab = CLOUDBENCH_LABS.find(l => l.id === st.activeLabId);
+  const labName = matchedLab ? (isEn ? matchedLab.labelEn : matchedLab.labelFr) : (st.activeLabId || "Mode libre");
+  const s = st.summary || {};
+  const snapshotLines = [
+    `Vue active : ${st.view || "home"} | Mode : ${st.labMode || "guided"} | Labo : ${labName}`,
+    s.resourceGroups?.length ? `Groupes de ressources Azure (${s.resourceGroups.length}) : ${s.resourceGroups.join(", ")}` : "",
+    s.vms?.length ? `Machines virtuelles (${s.vms.length}) : ${s.vms.join(", ")}` : "",
+    s.vnets?.length ? `Réseaux virtuels (${s.vnets.length}) : ${s.vnets.join(", ")}` : "",
+    s.storageAccounts?.length ? `Comptes de stockage (${s.storageAccounts.length}) : ${s.storageAccounts.join(", ")}` : "",
+    s.entraUsers?.length ? `Utilisateurs Entra ID (${s.entraUsers.length}) : ${s.entraUsers.join(", ")}` : "",
+    s.entraGroups?.length ? `Groupes Entra ID (${s.entraGroups.length}) : ${s.entraGroups.join(", ")}` : "",
+    s.roleAssignments?.length ? `Attributions IAM/RBAC (${s.roleAssignments.length}) : ${s.roleAssignments.join(", ")}` : "",
+    s.intuneDevices?.length ? `Appareils Intune (${s.intuneDevices.length}) : ${s.intuneDevices.join(", ")}` : "",
+    s.compliancePolicies?.length ? `Stratégies de conformité Intune (${s.compliancePolicies.length}) : ${s.compliancePolicies.join(", ")}` : "",
+    s.configProfiles?.length ? `Profils de configuration Intune (${s.configProfiles.length}) : ${s.configProfiles.join(", ")}` : "",
+    `Accès conditionnel simulé : ${st.conditionalAccessEnabled ? "Activé" : "Désactivé"}`,
+    s.adOus?.length ? `AD DS — UO (${s.adOus.length}) : ${s.adOus.join(", ")}` : "",
+    s.adGpos?.length ? `AD DS — GPO (${s.adGpos.length}) : ${s.adGpos.join(", ")}` : "",
+  ].filter(Boolean).join("\n");
+
+  if (isEn) {
+    return (
+      `The student is currently inside the built-in local CloudBench Atelier simulator (fictional Azure / Entra ID / IAM / Intune / AD DS lab). `
+      + `LIVE SIMULATOR STATE:\n${snapshotLines}\n\n`
+      + `STUDENT REQUEST: ${userRequest}\n\n`
+      + `Coach them aloud in plain, encouraging English following our hands-on practice method: `
+      + `acknowledge what they already configured in the simulator, give ONE concrete next action to click/create now, `
+      + `ask them to predict what will happen before clicking, or if verifying work, end with the two verification questions (why it works + what changes in a slightly different case).`
+    );
+  }
+  return (
+    `L’élève est actuellement dans le simulateur local intégré CloudBench Atelier (labo fictif Azure / Entra ID / IAM / Intune / AD DS). `
+    + `ÉTAT EN DIRECT DU SIMULATEUR :\n${snapshotLines}\n\n`
+    + `DEMANDE DE L’ÉLÈVE : ${userRequest}\n\n`
+    + `Accompagne-le à l’oral en français naturel et bienveillant selon la méthode de pratique guidée : `
+    + `tiens compte de ce qu’il a déjà créé dans le simulateur, donne UNE seule action concrète à effectuer maintenant, `
+    + `invite-le à prévoir ce qui va se passer avant de cliquer, ou s’il demande une vérification, félicite ce qui est juste, `
+    + `signale ce qui manque et termine avec les deux questions de compréhension (pourquoi sa démarche fonctionne + ce qu’il changerait dans un cas proche).`
+  );
+}
+
+function openCloudbenchLab({labId = "", view = "", mode = "guided", announce = true} = {}) {
+  const overlay = byId("cloudbenchLabOverlay");
+  const frame = byId("cloudbenchFrame");
+  const sel = byId("cloudbenchLabSelect");
+  if (!overlay || !frame) return;
+
+  const matched = refreshCloudbenchCourseMatch();
+  const chosenLab = labId || (matched ? matched.id : lastRecommendedCloudLab.id);
+  const chosenView = view || (matched ? matched.view : lastRecommendedCloudLab.view);
+  const chosenMode = chosenLab === "free" ? "free" : (mode || "guided");
+
+  if (sel) {
+    const val = chosenLab === "free" ? "free|home" : `${chosenLab}|${chosenView}`;
+    if ([...sel.options].some(o => o.value === val)) sel.value = val;
+  }
+
+  overlay.hidden = false;
+  document.body.classList.add("cloudbench-lab-open");
+  if (byId("cloudbenchCoachCaption")) {
+    byId("cloudbenchCoachCaption").hidden = true;
+    byId("cloudbenchCoachCaption").textContent = "";
+  }
+
+  const targetUrl = chosenLab === "free"
+    ? `/cloudbench/?view=home&mode=free&panel=1`
+    : `/cloudbench/?view=${encodeURIComponent(chosenView)}&lab=${encodeURIComponent(chosenLab)}&mode=${encodeURIComponent(chosenMode)}&panel=1`;
+
+  if (!cloudbenchLoadedOnce || !frame.getAttribute("src")) {
+    cloudbenchLoadedOnce = true;
+    frame.setAttribute("src", targetUrl);
+  } else {
+    try {
+      frame.contentWindow?.postMessage(
+        {
+          type: "cloudbench:navigate",
+          view: chosenView,
+          labId: chosenLab === "free" ? undefined : chosenLab,
+          mode: chosenMode,
+          openPanel: true,
+        },
+        window.location.origin
+      );
+    } catch {
+      frame.setAttribute("src", targetUrl);
+    }
+  }
+
+  // Keep the Professor Avatar + Push-to-Talk Micro visible right on top of the simulator!
+  if (avatarStyle === "off") applyAvatarStyle("duo");
+  setProfessorAvatar("lab-ready");
+
+  const labObj = CLOUDBENCH_LABS.find(l => l.id === chosenLab);
+  const labLabel = labObj ? (byId("language")?.value === "en" ? labObj.labelEn : labObj.labelFr) : "CloudBench Atelier";
+  notice(t(`🧪 Simulateur ouvert : ${labLabel} — maintenez 🎤 sur l’avatar pour parler au professeur.`, `🧪 Simulator open: ${labLabel} — hold 🎤 on the avatar to talk to the professor.`));
+
+  if (announce && !navigator.webdriver) {
+    const isEn = byId("language")?.value === "en";
+    const introMsg = isEn
+      ? `Welcome to the CloudBench Atelier simulator for ${labLabel}. Follow the guided steps on the right, or hold the microphone button on my avatar anytime to ask a question or have me verify your work.`
+      : `Bienvenue dans le simulateur CloudBench Atelier pour ${labLabel}. Suivez les étapes guidées à l’écran, ou maintenez le bouton micro sur mon avatar à tout moment pour poser une question ou me demander de vérifier votre travail.`;
+    const cbCap = byId("cloudbenchCoachCaption");
+    if (cbCap) {
+      cbCap.textContent = "🎓 " + introMsg;
+      cbCap.hidden = false;
+    }
+    void playTutorReply({text: introMsg, language: isEn ? "en" : "fr"});
+  }
+}
+
+function closeCloudbenchLab() {
+  const overlay = byId("cloudbenchLabOverlay");
+  if (!overlay || overlay.hidden) return;
+  overlay.hidden = true;
+  document.body.classList.remove("cloudbench-lab-open");
+  if (!state.speech && player.paused) {
+    setProfessorAvatar("hidden");
+  }
+}
+
+window.addEventListener("message", event => {
+  if (event.origin !== window.location.origin) return;
+  const msg = event.data;
+  if (!msg || msg.type !== "cloudbench:state") return;
+  cloudbenchLiveState = {
+    view: msg.view || "home",
+    activeLabId: msg.activeLabId || "lab-1-azure",
+    labMode: msg.labMode || "guided",
+    conditionalAccessEnabled: Boolean(msg.conditionalAccessEnabled),
+    summary: msg.summary || null,
+  };
+  const badge = byId("cloudbenchLiveBadge");
+  if (badge) {
+    const s = msg.summary || {};
+    const countBits = [];
+    if (s.resourceGroups?.length) countBits.push(`${s.resourceGroups.length} RG`);
+    if (s.vms?.length) countBits.push(`${s.vms.length} VM`);
+    if (s.entraUsers?.length) countBits.push(`${s.entraUsers.length} Entra`);
+    if (s.intuneDevices?.length) countBits.push(`${s.intuneDevices.length} Intune`);
+    badge.textContent = t(
+      `🟢 Coach IA · vue ${msg.view}${countBits.length ? " · " + countBits.slice(0, 3).join(" / ") : ""}`,
+      `🟢 AI Coach · ${msg.view}${countBits.length ? " · " + countBits.slice(0, 3).join(" / ") : ""}`
+    );
+  }
+});
+
+byId("readerOpenCloudLabBtn")?.addEventListener("click", () => {
+  const matched = refreshCloudbenchCourseMatch();
+  openCloudbenchLab({labId: matched?.id || "", view: matched?.view || "", announce: true});
+});
+byId("openCloudbenchFullBtn")?.addEventListener("click", () => {
+  const matched = refreshCloudbenchCourseMatch();
+  openCloudbenchLab({labId: matched?.id || "", view: matched?.view || "", announce: true});
+});
+byId("readerLabInviteLaunchBtn")?.addEventListener("click", () => {
+  const banner = byId("readerLabInviteBanner");
+  openCloudbenchLab({
+    labId: banner?.dataset.labId || "",
+    view: banner?.dataset.view || "",
+    announce: true,
+  });
+});
+byId("readerLabInviteDismissBtn")?.addEventListener("click", () => {
+  if (byId("readerLabInviteBanner")) byId("readerLabInviteBanner").hidden = true;
+});
+byId("closeCloudbenchLabBtn")?.addEventListener("click", closeCloudbenchLab);
+
+document.querySelectorAll("[data-launch-cloudbench-lab]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    openCloudbenchLab({
+      labId: btn.dataset.launchCloudbenchLab || "lab-1-azure",
+      view: btn.dataset.launchCloudbenchView || "azure-rgs",
+      announce: true,
+    });
+  });
+});
+
+byId("cloudbenchLabSelect")?.addEventListener("change", event => {
+  const [labId, view] = String(event.target.value || "lab-1-azure|azure-rgs").split("|");
+  openCloudbenchLab({labId, view, mode: labId === "free" ? "free" : "guided", announce: false});
+});
+
+byId("cloudbenchCoachNextBtn")?.addEventListener("click", () => {
+  if (!state.doc) {
+    const firstDocOpt = [...(byId("documents")?.options || [])].find(o => o.value);
+    if (firstDocOpt) state.doc = firstDocOpt.value;
+  }
+  const ask = t(
+    "En regardant mon état actuel dans le simulateur CloudBench, quelle est exactement la prochaine action concrète que je dois faire maintenant ?",
+    "Looking at my current CloudBench simulator state, what is the exact next concrete action I should take right now?"
+  );
+  void explainSelectedPassage(ask, {
+    customPrompt: buildCloudbenchCoachPrompt(ask),
+    customNotice: t("🎯 Le professeur examine votre simulateur et prépare la prochaine étape…", "🎯 Professor is inspecting your simulator and preparing the next step…"),
+    preserveLessonSeq: true,
+  });
+});
+
+byId("cloudbenchVerifyBtn")?.addEventListener("click", () => {
+  if (!state.doc) {
+    const firstDocOpt = [...(byId("documents")?.options || [])].find(o => o.value);
+    if (firstDocOpt) state.doc = firstDocOpt.value;
+  }
+  const ask = t(
+    "Vérifie ce que j’ai déjà créé et configuré dans le simulateur CloudBench : dis-moi ce qui est bon, ce qu’il reste à faire si besoin, et pose-moi les deux questions de compréhension (pourquoi ça fonctionne + cas légèrement différent).",
+    "Check what I have created and configured so far in CloudBench: tell me what is right, what still needs doing if anything, and ask me the two understanding questions (why it works + slightly different case)."
+  );
+  void explainSelectedPassage(ask, {
+    customPrompt: buildCloudbenchCoachPrompt(ask),
+    customNotice: t("✅ Le professeur vérifie votre travail dans CloudBench…", "✅ Professor is verifying your work in CloudBench…"),
+    preserveLessonSeq: true,
+  });
+});
+
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && byId("cloudbenchLabOverlay") && !byId("cloudbenchLabOverlay").hidden) {
+    closeCloudbenchLab();
+  }
+});
+
+// Keep CloudBench lab recommendation badge updated whenever a document or page loads
+byId("documents")?.addEventListener("change", () => { setTimeout(() => refreshCloudbenchCourseMatch(), 350); });
+byId("learnUnits")?.addEventListener("change", () => { setTimeout(() => refreshCloudbenchCourseMatch(), 350); });
 
 byId("language").value = localStorage.getItem("studyLanguage") === "en" ? "en" : "fr";
 optionList(byId("profile"), profiles.map(p => [p.key, p.name]), localStorage.getItem("studyActive"));

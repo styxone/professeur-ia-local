@@ -131,9 +131,9 @@ def test_official_practice_platform_lookup_offline_safe():
 
     azure_res = web_study.lookup_official_practice_resources("Formation AZ-900 Microsoft Azure", language="fr", allow_live_fetch=False)
     assert len(azure_res) >= 2
+    assert any("/cloudbench/" in r["url"] for r in azure_res)
     assert any("azure.microsoft.com" in r["url"] for r in azure_res)
-    assert all(r["live_verified"] is False for r in azure_res)
-    assert any("non confirmée" in r["snippet"].lower() for r in azure_res)
+    assert any(r["live_verified"] is False and "non confirmée" in r["snippet"].lower() for r in azure_res)
 
     entra_res = web_study.lookup_official_practice_resources("MD-102 Microsoft Intune et Entra ID", language="fr", allow_live_fetch=False)
     assert any("microsoft.com" in r["url"] for r in entra_res)

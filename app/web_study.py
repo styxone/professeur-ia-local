@@ -137,6 +137,12 @@ OFFICIAL_PRACTICE_PLATFORMS = (
         "resources": {
             "fr": [
                 {
+                    "title": "CloudBench Atelier — Simulateur local intégré (Bouton « 🧪 Simulateur Labo »)",
+                    "url": "http://127.0.0.1:8000/cloudbench/?view=azure-rgs&lab=lab-1-azure&mode=guided",
+                    "local_sim": True,
+                    "notes": "Simulateur pratique 100 % local et gratuit intégré directement dans Professeur IA (Azure Groupes de ressources, VM, VNet, Stockage, IAM/RBAC, Entra ID, Intune, AD DS) : zéro compte, zéro carte bancaire, données fictives. Invite l’élève à cliquer sur « 🧪 Simulateur Labo » pour pratiquer immédiatement.",
+                },
+                {
                     "title": "Compte gratuit Microsoft Azure (Site officiel)",
                     "url": "https://azure.microsoft.com/fr-fr/pricing/purchase-options/azure-account",
                     "notes": "Compte gratuit officiel Azure (crédit de démarrage + services toujours gratuits ; vérification d’identité / carte bancaire généralement demandée sans débit automatique sans mise à niveau — vérifier les conditions actuelles sur la page officielle).",
@@ -146,13 +152,14 @@ OFFICIAL_PRACTICE_PLATFORMS = (
                     "url": "https://azure.microsoft.com/fr-fr/free/students",
                     "notes": "Offre officielle pour étudiants admissibles avec adresse scolaire vérifiée (crédit gratuit sans carte bancaire — vérifier l’admissibilité et la durée sur la page officielle).",
                 },
-                {
-                    "title": "Bac à sable Microsoft Learn (Sandbox gratuit officiel)",
-                    "url": "https://learn.microsoft.com/fr-fr/training/support/faq?pivots=sandbox",
-                    "notes": "Environnement temporaire gratuit fourni dans certains modules Microsoft Learn sans carte bancaire (disponibilité variable selon le module).",
-                },
             ],
             "en": [
+                {
+                    "title": "CloudBench Atelier — Built-in Local Simulator ('🧪 Lab Simulator' button)",
+                    "url": "http://127.0.0.1:8000/cloudbench/?view=azure-rgs&lab=lab-1-azure&mode=guided",
+                    "local_sim": True,
+                    "notes": "100% free built-in local hands-on simulator inside Professeur IA (Azure Resource Groups, VMs, VNets, Storage, IAM/RBAC, Entra ID, Intune, AD DS): zero account, zero card, fictional data. Invite the student to click '🧪 Lab Simulator' to practice right away.",
+                },
                 {
                     "title": "Microsoft Azure Free Account (Official)",
                     "url": "https://azure.microsoft.com/en-us/pricing/purchase-options/azure-account",
@@ -163,11 +170,6 @@ OFFICIAL_PRACTICE_PLATFORMS = (
                     "url": "https://azure.microsoft.com/en-us/free/students",
                     "notes": "Official offer for eligible students with verified academic email (no payment card required — verify eligibility and duration on the official page).",
                 },
-                {
-                    "title": "Microsoft Learn Sandbox FAQ (Official)",
-                    "url": "https://learn.microsoft.com/en-us/training/support/faq?pivots=sandbox",
-                    "notes": "Temporary free sandbox provided in supported Microsoft Learn modules without a credit card.",
-                },
             ],
         },
     },
@@ -176,6 +178,12 @@ OFFICIAL_PRACTICE_PLATFORMS = (
         "pattern": re.compile(r"\b(?:entra\s*id|azure\s*ad|intune|md-102|ms-900|endpoint\s+manager|gpm|mdm|mam|microsoft\s+365|m365|autopilot|conditional\s+access|acc[eè]s\s+conditionnel)\b", re.IGNORECASE),
         "resources": {
             "fr": [
+                {
+                    "title": "CloudBench Atelier — Simulateur local Entra ID & Intune (Bouton « 🧪 Simulateur Labo »)",
+                    "url": "http://127.0.0.1:8000/cloudbench/?view=intune&lab=lab-4-intune&mode=guided",
+                    "local_sim": True,
+                    "notes": "Simulateur local intégré dans Professeur IA avec labos guidés Entra ID (utilisateurs, groupes de sécurité, IAM/RBAC), Intune (conformité BitLocker, profils de configuration, Accès conditionnel) et M365 sans compte ni carte bancaire.",
+                },
                 {
                     "title": "Microsoft 365 Developer Program — Bac à sable (Site officiel)",
                     "url": "https://developer.microsoft.com/fr-fr/microsoft-365/dev-program",
@@ -186,13 +194,14 @@ OFFICIAL_PRACTICE_PLATFORMS = (
                     "url": "https://www.microsoft.com/fr-fr/security/business/endpoint-management/microsoft-intune",
                     "notes": "Page officielle Microsoft Intune présentant les licences, essais gratuits temporaires et prérequis d’administration.",
                 },
-                {
-                    "title": "Microsoft Learn — Modules interactifs Entra ID & Intune",
-                    "url": "https://learn.microsoft.com/fr-fr/training/",
-                    "notes": "Parcours gratuits officiels avec exercices guidés et simulations interactives.",
-                },
             ],
             "en": [
+                {
+                    "title": "CloudBench Atelier — Built-in Entra ID & Intune Simulator ('🧪 Lab Simulator' button)",
+                    "url": "http://127.0.0.1:8000/cloudbench/?view=intune&lab=lab-4-intune&mode=guided",
+                    "local_sim": True,
+                    "notes": "Built-in local simulator inside Professeur IA with guided Entra ID (users, security groups, IAM/RBAC), Intune (BitLocker compliance, config profiles, Conditional Access), and M365 labs — zero account or card required.",
+                },
                 {
                     "title": "Microsoft 365 Developer Program Sandbox (Official)",
                     "url": "https://developer.microsoft.com/en-us/microsoft-365/dev-program",
@@ -202,11 +211,6 @@ OFFICIAL_PRACTICE_PLATFORMS = (
                     "title": "Microsoft Intune Official Trial & Licensing",
                     "url": "https://www.microsoft.com/en-us/security/business/endpoint-management/microsoft-intune",
                     "notes": "Official Microsoft Intune page detailing trial duration, required roles, and licensing terms.",
-                },
-                {
-                    "title": "Microsoft Learn Interactive Training",
-                    "url": "https://learn.microsoft.com/en-us/training/",
-                    "notes": "Official free modules with guided exercises and interactive walkthroughs.",
                 },
             ],
         },
@@ -450,16 +454,24 @@ def lookup_official_practice_resources(
                 if entry["url"] in seen_urls:
                     continue
                 seen_urls.add(entry["url"])
-                verified = _verify_official_url(entry["url"]) if allow_live_fetch else {
-                    "live_verified": False, "live_title": "", "live_excerpt": ""
-                }
+                if entry.get("local_sim"):
+                    verified = {"live_verified": True, "live_title": "", "live_excerpt": ""}
+                    status_tag = (
+                        "Simulateur local intégré prêt immédiatement (0 frais, sans compte)"
+                        if lang == "fr" else
+                        "Built-in local simulator ready immediately (free, no account)"
+                    )
+                else:
+                    verified = _verify_official_url(entry["url"]) if allow_live_fetch else {
+                        "live_verified": False, "live_title": "", "live_excerpt": ""
+                    }
+                    status_tag = (
+                        ("Vérifié en ligne sur le site officiel" if lang == "fr" else "Live-verified on official site")
+                        if verified["live_verified"] else
+                        ("Condition exacte non confirmée hors ligne — vérifier sur le lien officiel" if lang == "fr"
+                         else "Exact terms unconfirmed offline — verify on the official link")
+                    )
                 live_snippet = verified["live_excerpt"]
-                status_tag = (
-                    ("Vérifié en ligne sur le site officiel" if lang == "fr" else "Live-verified on official site")
-                    if verified["live_verified"] else
-                    ("Condition exacte non confirmée hors ligne — vérifier sur le lien officiel" if lang == "fr"
-                     else "Exact terms unconfirmed offline — verify on the official link")
-                )
                 snippet_parts = [status_tag, entry["notes"]]
                 if live_snippet:
                     snippet_parts.append(f"Page officielle : {live_snippet}" if lang == "fr" else f"Official page: {live_snippet}")

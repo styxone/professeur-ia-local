@@ -165,6 +165,10 @@
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#chart-bar"></use></svg>
         <span data-en="Progress">Progression</span>
       </button>
+      <button data-panel="cloudbenchPane" class="nav-cloudbench" aria-pressed="false" title="Simulateur Labo local Azure, Entra ID, IAM, Intune & AD DS">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#cloud"></use></svg>
+        <span data-en="Cloud Lab">Simulateur Labo</span>
+      </button>
       <button data-panel="msLearn" class="nav-ms-learn" aria-pressed="false" title="Formation Microsoft">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#ms-learn"></use></svg>
         <span data-en="Microsoft Training">Formation Microsoft</span>
@@ -219,6 +223,7 @@
         <button id="readerQuizBtn" type="button" title="Quiz du chapitre" aria-label="Quiz du chapitre"><span class="rm-ico" aria-hidden="true">📝</span><span class="rm-lbl" data-en="Chapter quiz">Quiz du chapitre</span></button>
         <button id="readerShowRoadmapBtn" type="button" title="Sommaire du cours" aria-label="Sommaire du cours"><span class="rm-ico" aria-hidden="true">🗺️</span><span class="rm-lbl" data-en="Outline">Sommaire</span></button>
         <button id="readerIllustrateBtn" type="button" class="ai-image-btn" title="Illustrer avec l’IA" aria-label="Illustrer avec l’IA"><span class="rm-ico" aria-hidden="true">🎨</span><span class="rm-lbl" data-en="AI illustrate section">Illustrer avec l’IA</span></button>
+        <button id="readerOpenCloudLabBtn" type="button" class="cloud-lab-btn" title="Pratiquer sur le simulateur local Azure, Entra ID, Intune & AD DS avec le professeur" aria-label="Labo pratique"><span class="rm-ico" aria-hidden="true">🧪</span><span class="rm-lbl" data-en="Practice Lab">Labo pratique</span></button>
       </div>
       <form id="readerFind" class="reader-toolbar">
         <label for="readerQuery" class="rm-field-lbl" data-en="Search document">Rechercher dans le document</label>
@@ -277,6 +282,16 @@
         </div>
       </section>
       <div class="reader-page" id="readerPageStage"><img id="pdfImage" alt="" hidden><div id="pdfText" hidden></div></div>
+      <section id="readerLabInviteBanner" class="reader-lab-invite" hidden aria-label="Invitation au laboratoire pratique">
+        <div class="reader-lab-invite-copy">
+          <strong id="readerLabInviteTitle" data-en="🧪 Guided Hands-On Lab Recommended">🧪 Pratique guidée recommandée sur CloudBench Atelier</strong>
+          <p id="readerLabInviteDesc" data-en="Practice this concept directly in the local Azure / Entra ID / Intune simulator with your AI professor coaching you live.">Mettez en pratique cette notion directement dans le simulateur local Azure / Entra ID / Intune avec votre professeur IA à vos côtés.</p>
+        </div>
+        <div class="reader-lab-invite-actions">
+          <button id="readerLabInviteLaunchBtn" type="button" class="primary" data-en="🚀 Launch Simulator with Professor">🚀 Ouvrir le simulateur avec le professeur</button>
+          <button id="readerLabInviteDismissBtn" type="button" data-en="Later">Plus tard</button>
+        </div>
+      </section>
       <section id="readerQuizDock" class="reader-quiz-dock" hidden aria-label="Quiz sur l’écran principal">
         <div class="reader-visual-head">
           <strong id="readerQuizTitle" data-en="Chapter quiz">Quiz du chapitre</strong>
@@ -867,8 +882,75 @@
           <div id="novasavoCatalogGrid" class="ms-learn-grid"></div>
         </div>
       </section>
+      <section id="cloudbenchPane" class="panel cloudbench-panel" hidden>
+        <div class="ms-learn-head">
+          <div class="ms-learn-title-block">
+            <h2 data-en="CloudBench Lab Simulator (Azure, Entra ID, IAM, Intune &amp; AD DS)">🧪 Simulateur CloudBench Atelier (Azure, Entra ID, IAM, Intune &amp; AD DS)</h2>
+            <p class="ms-learn-meta" data-en="100% local, free, fictional hands-on labs. Your AI professor avatar and microphone stay active on top of the simulator to coach you step by step.">Environnement pratique 100 % local, gratuit et fictif (sans compte ni carte bancaire). L’avatar du professeur et son micro restent visibles au-dessus du simulateur pour vous accompagner pas à pas.</p>
+          </div>
+          <button id="openCloudbenchFullBtn" type="button" class="primary" data-en="🚀 Launch Full-Screen Lab">🚀 Lancer le simulateur plein écran</button>
+        </div>
+        <div id="cloudbenchLabCards" class="cloudbench-lab-grid">
+          <article class="study-item cloudbench-lab-card">
+            <strong>1. Infrastructure Azure (RG, VNet, VM, Stockage)</strong>
+            <p class="hint">Créer un groupe de ressources, un réseau virtuel, une machine virtuelle et un compte de stockage.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="lab-1-azure" data-launch-cloudbench-view="azure-rgs">🚀 Lancer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong>2. Microsoft Entra ID (Utilisateurs &amp; Groupes)</strong>
+            <p class="hint">Créer un utilisateur fictif en 4 étapes et l’ajouter à un groupe de sécurité.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="lab-2-entra" data-launch-cloudbench-view="entra">🚀 Lancer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong>3. Contrôle d’accès Azure (IAM / RBAC)</strong>
+            <p class="hint">Attribuer le rôle Lecteur, comparer deux utilisateurs et tester le retrait d’accès.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="lab-3-iam" data-launch-cloudbench-view="azure-rgs">🚀 Lancer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong>4. Microsoft Intune (Conformité BitLocker &amp; Accès conditionnel)</strong>
+            <p class="hint">Créer une stratégie de conformité, synchroniser, corriger un poste et tester l’Accès conditionnel.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="lab-4-intune" data-launch-cloudbench-view="intune">🚀 Lancer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong>5. Active Directory DS (ADUC, UO &amp; GPO)</strong>
+            <p class="hint">Créer une hiérarchie d’UO, des utilisateurs AD et une GPO héritée séparée d’Entra ID.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="lab-5-adds" data-launch-cloudbench-view="adds">🚀 Lancer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong>6. Parcours complet Intune &amp; Microsoft 365</strong>
+            <p class="hint">Licence M365, jonction Windows 11, profil de configuration et déploiement d’applications.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="lab-6-intune-full" data-launch-cloudbench-view="m365-admin">🚀 Lancer avec le professeur</button>
+          </article>
+        </div>
+      </section>
     </section>
   </main>
+  <section id="cloudbenchLabOverlay" class="cloudbench-lab-overlay" hidden role="dialog" aria-modal="false" aria-label="Simulateur CloudBench Atelier avec Professeur IA">
+    <header class="cloudbench-overlay-bar">
+      <div class="cloudbench-bar-left">
+        <span class="cloudbench-badge">🧪 CloudBench Atelier</span>
+        <select id="cloudbenchLabSelect" aria-label="Choisir le laboratoire guidé">
+          <option value="lab-1-azure|azure-rgs">Labo 1 · Azure (RG, VNet, VM, Stockage)</option>
+          <option value="lab-2-entra|entra">Labo 2 · Entra ID (Utilisateurs &amp; Groupes)</option>
+          <option value="lab-3-iam|azure-rgs">Labo 3 · Contrôle d’accès Azure (IAM / RBAC)</option>
+          <option value="lab-4-intune|intune">Labo 4 · Intune (Conformité BitLocker &amp; Accès cond.)</option>
+          <option value="lab-5-adds|adds">Labo 5 · Active Directory DS (UO &amp; GPO)</option>
+          <option value="lab-6-intune-full|m365-admin">Labo 6 · Parcours complet M365 &amp; Intune</option>
+          <option value="free|home">Mode libre · Accueil CloudBench</option>
+        </select>
+        <span id="cloudbenchLiveBadge" class="cloudbench-live-pill">🟢 Coach IA &amp; Micro actifs</span>
+      </div>
+      <div class="cloudbench-bar-actions">
+        <button id="cloudbenchCoachNextBtn" type="button" class="primary" data-en="🎯 Next Step Hint">🎯 Étape suivante (Professeur)</button>
+        <button id="cloudbenchVerifyBtn" type="button" data-en="✅ Check My Work">✅ Vérifier mon travail</button>
+        <button id="closeCloudbenchLabBtn" type="button" data-en="✕ Back to Course">✕ Retour au cours</button>
+      </div>
+    </header>
+    <div id="cloudbenchCoachCaption" class="cloudbench-coach-caption" hidden aria-live="polite"></div>
+    <div class="cloudbench-frame-wrap">
+      <iframe id="cloudbenchFrame" class="cloudbench-iframe" title="CloudBench Atelier — Simulateur Azure, Entra ID, IAM, Intune et AD DS"></iframe>
+    </div>
+  </section>
   <dialog id="courseModeDialog" class="course-mode-dialog" aria-labelledby="courseModeTitle">
     <div class="mindmap-dialog-header">
       <h2 id="courseModeTitle" data-en="Watch video or study with AI?">Vidéo YouTube ou cours avec l’IA ?</h2>

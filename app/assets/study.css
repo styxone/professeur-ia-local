@@ -6607,3 +6607,160 @@ header.top .bg-cycle-btn.is-bg-off {
 .app-author-credit a:hover {
   text-decoration: underline;
 }
+
+/* ===== CloudBench Atelier Integrated Simulator + Always-On Professor Avatar Coach ===== */
+.cloud-lab-btn {
+  border-color: rgba(20, 184, 166, 0.58) !important;
+  background: linear-gradient(135deg, rgba(15, 61, 76, 0.88), rgba(14, 116, 144, 0.56)) !important;
+  color: #ccfbf1 !important;
+}
+.cloud-lab-btn:hover,
+.cloud-lab-btn.is-recommended {
+  border-color: #2dd4bf !important;
+  box-shadow: 0 0 14px rgba(45, 212, 191, 0.45);
+}
+.nav-cloudbench {
+  border-color: rgba(45, 212, 191, 0.42);
+}
+.reader-lab-invite {
+  margin: .75rem 0;
+  padding: .85rem 1rem;
+  border-radius: .95rem;
+  border: 1.5px solid rgba(45, 212, 191, 0.58);
+  background: linear-gradient(135deg, rgba(15, 61, 76, 0.46), rgba(14, 116, 144, 0.24));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.reader-lab-invite[hidden] {
+  display: none;
+}
+.reader-lab-invite-copy {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.reader-lab-invite-copy strong {
+  display: block;
+  color: #5eead4;
+  font-size: .92rem;
+  margin-bottom: .2rem;
+}
+.reader-lab-invite-copy p {
+  margin: 0;
+  font-size: .82rem;
+  color: var(--ink, #e2e8f0);
+  opacity: .92;
+}
+.reader-lab-invite-actions {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  flex-wrap: wrap;
+}
+.cloudbench-lab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: .75rem;
+  margin-top: .85rem;
+}
+.cloudbench-lab-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: .55rem;
+}
+.cloudbench-lab-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  background: #07121b;
+}
+.cloudbench-lab-overlay[hidden] {
+  display: none;
+}
+.cloudbench-overlay-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem;
+  padding: .48rem .85rem;
+  background: linear-gradient(90deg, #0b2633, #0f3d4c 52%, #0c2738);
+  border-bottom: 1.5px solid rgba(45, 212, 191, 0.42);
+  color: #f0fdfa;
+}
+.cloudbench-bar-left,
+.cloudbench-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: .48rem;
+  flex-wrap: wrap;
+}
+.cloudbench-badge {
+  font-weight: 800;
+  font-size: .84rem;
+  padding: .24rem .62rem;
+  border-radius: 999px;
+  background: rgba(45, 212, 191, 0.16);
+  border: 1px solid rgba(45, 212, 191, 0.5);
+  color: #99f6e4;
+}
+.cloudbench-overlay-bar select {
+  max-width: 340px;
+  padding: .28rem .58rem;
+  border-radius: .6rem;
+  background: rgba(6, 18, 28, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #f8fafc;
+  font-size: .8rem;
+}
+.cloudbench-live-pill {
+  font-size: .74rem;
+  font-weight: 600;
+  padding: .2rem .55rem;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}
+.cloudbench-coach-caption {
+  padding: .42rem .95rem;
+  background: rgba(8, 25, 39, 0.96);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.34);
+  color: #e0f2fe;
+  font-size: .82rem;
+  line-height: 1.4;
+  max-height: 4.5rem;
+  overflow-y: auto;
+}
+.cloudbench-coach-caption[hidden] {
+  display: none;
+}
+.cloudbench-frame-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  background: #f1f5f9;
+}
+.cloudbench-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+body.cloudbench-lab-open .professor-avatar-dock {
+  z-index: 165 !important;
+}
+body.cloudbench-lab-open .voice-notice-toast,
+body.cloudbench-lab-open #status,
+body.cloudbench-lab-open .global-processing-bar {
+  z-index: 170 !important;
+}
+.professor-avatar-dock.is-lab-coach .avatar-stage {
+  border-color: rgba(45, 212, 191, 0.72);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 20px rgba(45, 212, 191, 0.32);
+}
