@@ -10658,9 +10658,13 @@ function openCloudbenchLab({labId = "", view = "", mode = "guided", announce = t
     byId("cloudbenchCoachCaption").textContent = "";
   }
 
+  const activeLang = byId("language")?.value === "en" ? "en" : "fr";
+  const langSel = byId("cloudbenchLangSelect");
+  if (langSel) langSel.value = activeLang;
+
   const targetUrl = chosenLab === "free"
-    ? `/cloudbench/?view=home&mode=free&panel=1`
-    : `/cloudbench/?view=${encodeURIComponent(chosenView)}&lab=${encodeURIComponent(chosenLab)}&mode=${encodeURIComponent(chosenMode)}&panel=1`;
+    ? `/cloudbench/?view=home&mode=free&panel=1&lang=${activeLang}`
+    : `/cloudbench/?view=${encodeURIComponent(chosenView)}&lab=${encodeURIComponent(chosenLab)}&mode=${encodeURIComponent(chosenMode)}&panel=1&lang=${activeLang}`;
 
   if (!cloudbenchLoadedOnce || !frame.getAttribute("src")) {
     cloudbenchLoadedOnce = true;
@@ -10674,6 +10678,7 @@ function openCloudbenchLab({labId = "", view = "", mode = "guided", announce = t
           labId: chosenLab === "free" ? undefined : chosenLab,
           mode: chosenMode,
           openPanel: true,
+          lang: activeLang,
         },
         window.location.origin
       );
@@ -10717,7 +10722,13 @@ function closeCloudbenchLab() {
 window.addEventListener("message", event => {
   if (event.origin !== window.location.origin) return;
   const msg = event.data;
-  if (!msg || msg.type !== "cloudbench:state") return;
+  if (!msg) return;
+  if (msg.type === "cloudbench:langChanged" && (msg.lang === "fr" || msg.lang === "en")) {
+    const langSel = byId("cloudbenchLangSelect");
+    if (langSel) langSel.value = msg.lang;
+    return;
+  }
+  if (msg.type !== "cloudbench:state") return;
   cloudbenchLiveState = {
     view: msg.view || "home",
     activeLabId: msg.activeLabId || "lab-1-azure",
@@ -10769,6 +10780,27 @@ document.querySelectorAll("[data-launch-cloudbench-lab]").forEach(btn => {
       announce: true,
     });
   });
+});
+
+function syncCloudbenchLanguage(lang) {
+  const safe = lang === "en" ? "en" : "fr";
+  const langSel = byId("cloudbenchLangSelect");
+  if (langSel) langSel.value = safe;
+  const frame = byId("cloudbenchFrame");
+  if (frame && cloudbenchLoadedOnce) {
+    try {
+      frame.contentWindow?.postMessage({type: "cloudbench:setLang", lang: safe}, window.location.origin);
+    } catch {}
+  }
+}
+
+byId("cloudbenchLangSelect")?.addEventListener("change", event => {
+  const nextLang = event.target.value === "en" ? "en" : "fr";
+  syncCloudbenchLanguage(nextLang);
+});
+
+byId("language")?.addEventListener("change", () => {
+  syncCloudbenchLanguage(byId("language")?.value || "fr");
 });
 
 byId("cloudbenchLabSelect")?.addEventListener("change", event => {
