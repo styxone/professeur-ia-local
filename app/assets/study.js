@@ -5161,6 +5161,105 @@ function attachExamSimulator(quiz, containerEl, formEl, fieldsets) {
   activeExamTimers.add(timerId);
 }
 
+function quizSkillAxisMeta(index) {
+  const axes = [
+    {cls: "axis-explain", label: t("💡 Expliquer", "💡 Explain")},
+    {cls: "axis-apply", label: t("⚙️ Appliquer", "⚙️ Apply")},
+    {cls: "axis-analyze", label: t("🔎 Analyser", "🔎 Analyze")},
+  ];
+  return axes[index % axes.length];
+}
+
+function createQuizProgressTracker(total) {
+  const wrap = node("div", undefined, "quiz-live-progress");
+  const head = node("div", undefined, "quiz-live-progress-head");
+  const labelEl = node("span", t(`Progression · 0 / ${total} répondues`, `Progress · 0 / ${total} answered`));
+  const pctEl = node("span", "0 %", "quiz-live-progress-pct");
+  head.append(labelEl, pctEl);
+  const track = node("div", undefined, "quiz-live-progress-track");
+  const fill = node("span", undefined, "quiz-live-progress-fill");
+  track.append(fill);
+  wrap.append(head, track);
+  const answeredSet = new Set();
+  return {
+    el: wrap,
+    markAnswered(qIdx) {
+      answeredSet.add(qIdx);
+      const done = answeredSet.size;
+      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+      labelEl.textContent = t(`Progression · ${done} / ${total} répondues`, `Progress · ${done} / ${total} answered`);
+      pctEl.textContent = pct + " %";
+      fill.style.width = pct + "%";
+    },
+  };
+}
+
+function buildQuizQuestionCard(row, index, radioName, {includeDictate = false, onAnswered = null} = {}) {
+  const entry = node("fieldset", undefined, "quiz-question-card");
+  entry.append(node("legend", (index + 1) + ". " + row.question));
+  const metaRow = node("div", undefined, "quiz-card-meta");
+  const axis = quizSkillAxisMeta(index);
+  metaRow.append(node("span", axis.label, "quiz-axis-pill " + axis.cls));
+  entry.append(metaRow);
+
+  const letters = ["A", "B", "C", "D", "E", "F"];
+  const labels = [];
+  row.options.forEach((value, answerIdx) => {
+    const label = node("label", undefined, "quiz-option-row");
+    const choice = node("input");
+    choice.type = "radio";
+    choice.name = radioName;
+    choice.value = String(answerIdx);
+    choice.required = true;
+    choice.addEventListener("change", () => {
+      labels.forEach(l => l.classList.remove("is-selected"));
+      label.classList.add("is-selected");
+      entry.classList.add("is-answered");
+      onAnswered?.(index);
+    });
+    label.append(
+      choice,
+      node("span", letters[answerIdx] || String(answerIdx + 1), "quiz-opt-letter"),
+      node("span", value, "quiz-opt-text")
+    );
+    labels.push(label);
+    entry.append(label);
+  });
+
+  if (includeDictate) {
+    entry.append(button(t("Dicter un choix", "Dictate a choice"), event => {
+      dictate(event.currentTarget, text => {
+        const normalized = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N} ]/gu, "").trim();
+        const spoken = ["1 un une one a", "2 deux two b", "3 trois three c", "4 quatre four d"];
+        const selected = spoken.findIndex(words => words.split(" ").includes(normalized.split(" ").at(-1)));
+        const inputs = entry.querySelectorAll("input");
+        if (selected < 0 || !inputs[selected]) throw Error(t("Dites le numéro du choix.", "Say the number of the choice."));
+        inputs[selected].checked = true;
+        inputs[selected].dispatchEvent(new Event("change", {bubbles: true}));
+      });
+    }));
+  }
+  return entry;
+}
+
+function createMistakeCoachButton(row, chosenIdx) {
+  const chosenText = row.options?.[chosenIdx] || "";
+  const rightText = row.options?.[row.answer] || "";
+  const btn = button(t("🎙️ Demander au professeur d’expliquer mon erreur", "🎙️ Ask professor to explain my mistake"), () => {
+    const isEn = byId("language")?.value === "en";
+    const prompt = isEn
+      ? `In the quiz question "${row.question}", I picked "${chosenText}" instead of "${rightText}". Explain clearly why my choice was misleading, why the right answer works, and give me a tiny new check question to verify I got it.`
+      : `Sur la question de quiz « ${row.question} », j’ai choisi « ${chosenText} » au lieu de « ${rightText} ». Explique-moi simplement pourquoi mon choix prêtait à confusion, pourquoi la bonne réponse fonctionne, et donne-moi un mini-exemple pour ancrer la notion.`;
+    void explainSelectedPassage(row.question, {
+      customPrompt: prompt,
+      customNotice: t("🎙️ Le professeur explique votre erreur en détail…", "🎙️ Professor is explaining your mistake in detail…"),
+      preserveLessonSeq: true,
+    });
+  });
+  btn.className = "quiz-mistake-coach-btn";
+  return btn;
+}
+
 function showReaderQuiz(quiz, {force = false} = {}) {
   const dock = byId("readerQuizDock");
   const body = byId("readerQuizBody");
@@ -5200,10 +5299,13 @@ function showReaderQuiz(quiz, {force = false} = {}) {
     const {details, correct, total} = quiz.result;
     const debriefCard = renderQuizDebriefCard(quiz);
     if (debriefCard) body.append(debriefCard);
-    body.append(node("h3", t("Résultat : ", "Score: ") + correct + " / " + total));
+    const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+    const scoreBanner = node("div", t(`Résultat : ${correct} / ${total} (${pct} %)`, `Score: ${correct} / ${total} (${pct}%)`),
+      "quiz-score-banner " + (pct >= 70 ? "is-high" : "is-mid"));
+    body.append(scoreBanner);
     details.forEach((row, index) => {
-      const card = node("article", undefined, "study-item");
       const ok = quiz.result.answers[index] === row.answer;
+      const card = node("article", undefined, "study-item quiz-result-card " + (ok ? "is-pass" : "is-miss"));
       card.append(
         node("strong", (index + 1) + ". " + row.question),
         node("p", t("Votre choix : ", "Your choice: ") + row.options[quiz.result.answers[index]]),
@@ -5212,6 +5314,7 @@ function showReaderQuiz(quiz, {force = false} = {}) {
         node("p", row.explanation),
         sourceButtons([row.page])
       );
+      if (!ok) card.append(createMistakeCoachButton(row, quiz.result.answers[index]));
       body.append(card);
     });
     const footer = node("div", undefined, "actions");
@@ -5230,19 +5333,13 @@ function showReaderQuiz(quiz, {force = false} = {}) {
       ), "exam-mode-banner"));
     }
     const form = node("form");
+    const tracker = createQuizProgressTracker(quiz.questions.length);
+    form.append(tracker.el);
     const fieldsets = [];
     quiz.questions.forEach((row, index) => {
-      const entry = node("fieldset");
-      entry.append(node("legend", (index + 1) + ". " + row.question));
-      row.options.forEach((value, answerIdx) => {
-        const label = node("label");
-        const choice = node("input");
-        choice.type = "radio";
-        choice.name = "rq" + index;
-        choice.value = String(answerIdx);
-        choice.required = true;
-        label.append(choice, value);
-        entry.append(label);
+      const entry = buildQuizQuestionCard(row, index, "rq" + index, {
+        includeDictate: false,
+        onAnswered: qIdx => tracker.markAnswered(qIdx),
       });
       fieldsets.push(entry);
       form.append(entry);
@@ -5296,16 +5393,21 @@ function showQuiz(quiz) {
         "The score compares your choices with the key. Some questions complete sentences from the source.")
       : t("Le score compare vos choix au corrigé généré par l’IA. Vérifiez ce corrigé dans le support.",
         "The score compares your choices with an AI-generated key. Check the key against the source.");
-    byId("quizResults").append(node("h2", correct + " / " + total), node("p", grading));
+    const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+    byId("quizResults").append(
+      node("div", `${correct} / ${total} (${pct} %)`, "quiz-score-banner " + (pct >= 70 ? "is-high" : "is-mid")),
+      node("p", grading)
+    );
     details.forEach((row, index) => {
-      const block = node("article", undefined, "study-item");
       const correctAnswer = quiz.result.answers[index] === row.answer;
+      const block = node("article", undefined, "study-item quiz-result-card " + (correctAnswer ? "is-pass" : "is-miss"));
       const verdict = correctAnswer ? t("Correct", "True") : t("Faux", "False");
       block.append(node("h3", row.question),
         node("p", t("Votre choix", "Your choice") + " · " + row.options[quiz.result.answers[index]]),
         node("p", t("Corrigé", "Answer key") + " · " + row.options[row.answer]),
         node("strong", verdict, "quiz-verdict " + (correctAnswer ? "quiz-correct" : "quiz-incorrect")),
         node("p", row.explanation), sourceButtons([row.page]));
+      if (!correctAnswer) block.append(createMistakeCoachButton(row, quiz.result.answers[index]));
       byId("quizResults").append(block);
     });
     return;
@@ -5316,30 +5418,14 @@ function showQuiz(quiz) {
       `🎓 Exam Mode active · ${quiz.questions.length} questions — Answer all questions and submit. Your Avatar professor will then explain every mistake, your weak areas, and what to redo.`
     ), "exam-mode-banner"));
   }
+  const tracker = createQuizProgressTracker(quiz.questions.length);
+  byId("quizQuestions").append(tracker.el);
   const mainFieldsets = [];
   quiz.questions.forEach((row, index) => {
-    const entry = node("fieldset");
-    entry.append(node("legend", (index + 1) + ". " + row.question));
-    row.options.forEach((value, answer) => {
-      const label = node("label");
-      const choice = node("input");
-      choice.type = "radio";
-      choice.name = "q" + index;
-      choice.value = answer;
-      choice.required = true;
-      label.append(choice, " " + value);
-      entry.append(label);
+    const entry = buildQuizQuestionCard(row, index, "q" + index, {
+      includeDictate: true,
+      onAnswered: qIdx => tracker.markAnswered(qIdx),
     });
-    entry.append(button(t("Dicter un choix", "Dictate a choice"), event => {
-      dictate(event.currentTarget, text => {
-        const normalized = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N} ]/gu, "").trim();
-        const spoken = ["1 un une one a", "2 deux two b", "3 trois three c", "4 quatre four d"];
-        const selected = spoken.findIndex(words => words.split(" ").includes(normalized.split(" ").at(-1)));
-        const inputs = entry.querySelectorAll("input");
-        if (selected < 0 || !inputs[selected]) throw Error(t("Dites le numéro du choix.", "Say the number of the choice."));
-        inputs[selected].checked = true;
-      });
-    }));
     mainFieldsets.push(entry);
     byId("quizQuestions").append(entry);
   });
