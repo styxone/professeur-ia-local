@@ -132,6 +132,7 @@
   function ensureContext(force = false) {
     const nextKey = contextKey();
     if (!force && nextKey === storageKey) return;
+    stopNarrationForEdit();
     storageKey = nextKey;
     undoStack = [];
     redoStack = [];
@@ -233,9 +234,9 @@
     return lines.slice(0, 4);
   }
 
-  function appendCenteredText(group, x, y, label, {size = 22, color = "#333333", max = 22, weight = 650} = {}) {
+  function appendCenteredText(group, x, y, label, {size = 22, max = 22, weight = 650} = {}) {
     const lines = wrapLabel(label, max);
-    const text = svgNode("text", {x, y: y - ((lines.length - 1) * size * 0.55), "text-anchor": "middle", "dominant-baseline": "middle", fill: color, "font-size": size, "font-weight": weight, "font-family": "Segoe UI, system-ui, sans-serif", "pointer-events": "none"});
+    const text = svgNode("text", {x, y: y - ((lines.length - 1) * size * 0.55), "text-anchor": "middle", "dominant-baseline": "middle", fill: "#000000", "font-size": size, "font-weight": weight, "font-family": "Segoe UI, system-ui, sans-serif", "pointer-events": "none"});
     lines.forEach((line, index) => text.append(svgNode("tspan", {x, dy: index === 0 ? 0 : size * 1.12}, line)));
     group.append(text);
     return text;
@@ -267,7 +268,7 @@
     } else if (element.type === "arrow") {
       group.classList.add("board-arrow");
       group.append(svgNode("path", {...stroke, d: element.d, "marker-end": "url(#boardArrowhead)"}));
-      if (element.label) appendCenteredText(group, (element.x + element.x2) / 2, (element.y + element.y2) / 2 - 14, element.label, {size: 16, color: "#666666", max: 24, weight: 500});
+      if (element.label) appendCenteredText(group, (element.x + element.x2) / 2, (element.y + element.y2) / 2 - 14, element.label, {size: 16, max: 24, weight: 500});
     } else if (element.type === "freehand" || element.type === "line-path") {
       group.classList.add(element.type === "freehand" ? "board-freehand" : "board-line-path");
       group.append(svgNode("path", {...stroke, d: element.d}));
@@ -282,17 +283,17 @@
       group.append(svgNode("ellipse", {cx: element.x, cy: element.y, rx: Math.abs(element.w), ry: Math.abs(element.h), ...stroke}));
     } else if (element.type === "text") {
       group.classList.add("board-text-element");
-      appendCenteredText(group, element.x, element.y, element.label, {size: clamp(element.width * 5 + 12, 22, 52), color: element.color, max: 34, weight: 600});
+      appendCenteredText(group, element.x, element.y, element.label, {size: clamp(element.width * 5 + 12, 22, 52), max: 34, weight: 600});
     } else if (element.type === "bar") {
       group.classList.add("board-bar");
       group.append(svgNode("rect", {x: element.x, y: element.y, width: element.w, height: element.h, rx: 8, fill: element.color, opacity: 0.88, class: "board-bar-shape"}));
-      appendCenteredText(group, element.x + element.w / 2, element.y - 20, String(element.value), {size: 21, color: "#333333", max: 12});
-      appendCenteredText(group, element.x + element.w / 2, element.y + element.h + 30, element.label, {size: 17, color: "#666666", max: 15, weight: 550});
+      appendCenteredText(group, element.x + element.w / 2, element.y - 20, String(element.value), {size: 21, max: 12});
+      appendCenteredText(group, element.x + element.w / 2, element.y + element.h + 30, element.label, {size: 17, max: 15, weight: 550});
     } else if (element.type === "line-point") {
       group.classList.add("board-line-point");
       group.append(svgNode("circle", {cx: element.x, cy: element.y, r: 10, fill: "#ffffff", stroke: element.color, "stroke-width": 5, class: "board-stroke"}));
-      appendCenteredText(group, element.x, element.y - 26, String(element.value), {size: 17, color: "#333333", max: 12});
-      if (element.label) appendCenteredText(group, element.x, 570, element.label, {size: 16, color: "#666666", max: 15, weight: 550});
+      appendCenteredText(group, element.x, element.y - 26, String(element.value), {size: 17, max: 12});
+      if (element.label) appendCenteredText(group, element.x, 570, element.label, {size: 16, max: 15, weight: 550});
     }
 
     group.addEventListener("click", event => {
@@ -661,7 +662,7 @@
     });
     Promise.resolve(result).then(completed => {
       if (token !== narration.token) return;
-      if (completed === false) {
+      if (completed !== true) {
         cancelNarration("stopped");
         setStatus(isEn() ? "Narration stopped." : "Narration arrêtée.");
       } else {
@@ -819,7 +820,7 @@
   function exportSvg() {
     renderComplete();
     const copy = svg.cloneNode(true);
-    copy.setAttribute("xmlns", NS);
+
     copy.querySelectorAll(".board-element").forEach(group => {
       group.style.opacity = "1";
       group.style.transform = "";
@@ -922,6 +923,8 @@
     const boardWord = /\b(?:tableau|board|dessin|drawing|schema|graphique|diagramme|diagram|cycle|chart|courbe)\b/.test(command);
     const drawCommand = /^(?:professeur\s+)?(?:peux[- ]tu\s+)?(?:dessine|dessiner|trace|tracer|draw)\b/.test(command);
     if (!boardWord && !drawCommand) return false;
+    // Une question sur un graphique ou un cycle relève toujours du tuteur.
+    if (/^(?:explique|explain|pourquoi|comment|what|why|how|qu['’]est|quel|quelle)\b/.test(command)) return false;
 
     if (/^(?:(?:ouvre|ouvrir|affiche|montre|show|open)\s+)?(?:le\s+|the\s+)?(?:tableau|tableau interactif|board)(?:\s+interactif)?[.! ]*$/.test(command)) {
       openBoard();
@@ -1109,6 +1112,7 @@
     startNarration,
     openBoard,
     restoreHistory,
+    refreshContext: ensureContext,
     exportSvg,
     getScene: () => clone(scene),
     getHistory: () => clone(historyEntries),

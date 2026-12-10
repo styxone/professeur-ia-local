@@ -9,6 +9,9 @@
   <script src="/assets/anime-professor.js?v=originkit-v33" defer></script>
   <script src="/assets/onboarding-tour.js?v=originkit-v33" defer></script>
   <script src="/assets/study.js?v=originkit-v33" defer></script>
+  <link rel="stylesheet" href="/assets/interactive-board.css">
+  <script src="/assets/interactive-board.js" defer></script>
+  <script src="/assets/interactive-board-adapter.js" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -156,6 +159,10 @@
       <button data-panel="notesPane" aria-pressed="false" title="Notes">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#notebook"></use></svg>
         <span data-en="Notes">Notes</span>
+      </button>
+      <button data-panel="interactiveBoard" aria-pressed="false" title="Tableau interactif">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#notebook"></use></svg>
+        <span data-en="Interactive board">Tableau interactif</span>
       </button>
       <button data-panel="mindmap" aria-pressed="false" title="Carte mentale">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#orbit"></use></svg>
@@ -573,6 +580,71 @@
           <button id="deleteNoteBtn" type="button" class="danger" data-en="Delete note" hidden>Supprimer</button>
           <span id="noteStatus" role="status"></span>
         </div>
+      </section>
+      <section id="interactiveBoard" class="panel interactive-board" hidden aria-labelledby="boardHeading">
+        <h2 id="boardHeading" data-en="Interactive board">Tableau interactif</h2>
+        <div class="board-title-row"><label for="boardTitle">Titre du schéma</label><input id="boardTitle" maxlength="90"></div>
+        <div class="board-toolbar" aria-label="Modèles">
+            <button type="button" data-board-template="flow">Schéma</button>
+            <button type="button" data-board-template="cycle">Cycle</button>
+            <button type="button" data-board-template="bars">Graphique en barres</button>
+            <button type="button" data-board-template="line">Courbe</button>
+        </div>
+        <div class="board-toolbar" aria-label="Outils de dessin">
+            <button type="button" data-board-tool="select">Sélection</button>
+            <button type="button" data-board-tool="pen">Stylo</button>
+            <button type="button" data-board-tool="rectangle">Rectangle</button>
+            <button type="button" data-board-tool="ellipse">Ellipse</button>
+            <button type="button" data-board-tool="arrow">Flèche</button>
+            <button type="button" data-board-tool="text">Texte</button>
+            <button type="button" data-board-tool="eraser">Gomme</button>
+          <label>Texte <input id="boardTextValue" maxlength="180"></label>
+          <label>Couleur du trait <input id="boardColor" type="color" value="#000000"></label>
+          <label>Épaisseur <input id="boardStrokeWidth" class="board-width-input" type="number" min="1" max="24" value="4"></label>
+        </div>
+        <div class="board-workspace">
+          <div class="board-canvas-column">
+            <div class="board-canvas-island">
+              <svg id="boardSvg" viewBox="0 0 1200 675" aria-label="Surface de dessin">
+                <defs>
+                  <marker id="boardArrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="context-stroke"/></marker>
+                  <filter id="boardSoftShadow"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity=".12"/></filter>
+                </defs>
+                <rect width="1200" height="675" fill="#ffffff"/>
+                <g id="boardSceneLayer"></g>
+              </svg>
+            </div>
+            <div class="board-playback-row">
+            <button type="button" id="boardPlayBtn">Lire le schéma</button>
+            <button type="button" id="boardPauseBtn">Pause</button>
+            <button type="button" id="boardStopBtn">Arrêter</button>
+              <span id="boardStepIndicator"></span>
+            </div>
+            <div class="board-narration-progress"><span id="boardSpeechProgress"></span></div>
+            <p id="boardNarrationCaption" class="board-narration-caption"></p>
+            <div id="boardAudioMount"></div><span id="boardAudioStatus"></span>
+          </div>
+          <aside class="board-side">
+            <section><h3>Sélection</h3><p id="boardSelection"></p>
+            <button type="button" id="boardExplainSelection">Expliquer</button>
+            <button type="button" id="boardDeleteSelection">Supprimer la sélection</button>
+            </section>
+            <section id="boardHistoryDock"><h3>Historique</h3><p id="boardHistoryEmpty">Aucun schéma enregistré.</p><ul id="boardHistory" class="board-history-list"></ul></section>
+          </aside>
+        </div>
+        <div class="board-toolbar">
+            <button type="button" id="boardUndo">Annuler</button>
+            <button type="button" id="boardRedo">Rétablir</button>
+            <button type="button" id="boardSave">Enregistrer</button>
+            <button type="button" id="boardExport">Exporter en SVG</button>
+            <button type="button" id="boardClear">Effacer le tableau</button>
+        </div>
+        <form id="boardCommandForm" class="board-command-row">
+          <label for="boardCommand">Commande</label>
+          <input id="boardCommand" placeholder="Dessine un cycle avec Lire, Pratiquer, Réviser">
+          <button type="submit">Exécuter</button>
+        </form>
+        <p id="boardStatus" role="status"></p>
       </section>
       <section id="mindmap" class="panel" hidden>
         <h2 data-en="Mind map">Carte mentale</h2>

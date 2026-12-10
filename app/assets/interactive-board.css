@@ -1,7 +1,7 @@
 /* Tableau pédagogique SVG — canevas clair, îlots d’outils et tracés progressifs */
 #interactiveBoard[hidden] { display: none; }
 .interactive-board {
-  --board-canvas: #f5f5f5;
+  --board-canvas: #ffffff;
   --board-island: #ffffff;
   --board-ink: #333333;
   --board-muted: #666666;
@@ -156,6 +156,7 @@
   box-shadow: var(--board-shadow);
 }
 #boardSvg {
+  background: #ffffff;
   display: block;
   width: 100%;
   height: auto;

@@ -1,5 +1,11 @@
 # Journal de reprise de Professeur IA local
 
+## Tableau interactif SVG
+
+Le panneau Tableau interactif charge le moteur SVG et son adaptateur vocal depuis la navigation principale. Le fond blanc et les libellés noirs sont aussi intégrés au SVG exporté. Le stylo démarre en noir. Les schémas se retrouvent dans l’historique par profil et par document.
+
+Dans une copie isolée sous Windows, `python -m pytest -q` a donné 63 réussites et 8 tests conditionnels ignorés. Avec `PLAYWRIGHT_BROWSER=msedge`, `python -m pytest tests/test_interactive_board.py -q` a donné 2 réussites. La recette couvre le dessin progressif, la pause, les commandes, le tracé manuel, l’export SVG, la restauration après rechargement et la largeur mobile. La synthèse et la transcription sont simulées pour ce test. La qualité sonore avec le matériel de l’utilisateur reste à évaluer.
+
 ## Point de départ
 
 Le code livré reprend l’archive v0.4 et son schéma de données. Les 14 tests d’origine ont été exécutés sous Windows dans un environnement virtuel, sur une base isolée. Résultat · 14 réussites en 1,84 s. Python 3.11.6 et pytest 9.2.0 ont servi à la validation.

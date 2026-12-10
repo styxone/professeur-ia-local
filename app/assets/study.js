@@ -2858,6 +2858,7 @@ async function loadDocument() {
   endVoiceConversation();
   stopSpeaking();
   state.doc = byId("documents").value;
+  window.ProfesseurBoard?.refreshContext();
   state.session = "";
   state.quiz = "";
   state.noteId = "";
@@ -5779,6 +5780,7 @@ function showProgress(progress) {
 }
 
 function showPanel(name) {
+  if (name === "interactiveBoard") window.ProfesseurBoard?.refreshContext();
   if (name !== "voiceRoom") {
     stopConversationLesson();
     endVoiceConversation();

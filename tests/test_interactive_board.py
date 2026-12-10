@@ -5,6 +5,7 @@ import socket
 import threading
 import time
 import wave
+import xml.etree.ElementTree as ET
 
 import pytest
 from fastapi.testclient import TestClient
@@ -75,6 +76,8 @@ def test_interactive_board_voice_drawing_history_and_export(monkeypatch):
                 page.locator('[data-panel="interactiveBoard"]').click()
                 expect(page.locator("#interactiveBoard")).to_be_visible()
                 assert page.evaluate("Boolean(window.ProfesseurBoard)")
+                expect(page.locator("#boardSvg")).to_have_css("background-color", "rgb(255, 255, 255)")
+                expect(page.locator("#boardColor")).to_have_value("#000000")
 
                 # Un cycle possède de vraies étapes et rejoint immédiatement l’historique.
                 page.locator('[data-board-template="cycle"]').click()
@@ -142,6 +145,10 @@ def test_interactive_board_voice_drawing_history_and_export(monkeypatch):
                 exported = download.value.path().read_text(encoding="utf-8")
                 assert download.value.suggested_filename.endswith(".svg")
                 assert "<svg" in exported and "boardSceneLayer" in exported and "Lecture" in exported
+                svg = ET.fromstring(exported)
+                ns = {"svg": "http://www.w3.org/2000/svg"}
+                assert svg.find("svg:rect", ns).get("fill") == "#ffffff"
+                assert {node.get("fill") for node in svg.findall(".//svg:text", ns)} == {"#000000"}
 
                 # Rechargement : la scène et l’historique local sont conservés.
                 history_count = page.evaluate("ProfesseurBoard.getHistory().length")
@@ -152,6 +159,8 @@ def test_interactive_board_voice_drawing_history_and_export(monkeypatch):
                 expect(page.locator("#interactiveBoard")).to_be_visible()
                 assert page.evaluate("ProfesseurBoard.getHistory().length") == history_count
                 assert page.evaluate("ProfesseurBoard.getScene().elements.some(e => e.type === 'freehand')")
+                page.locator(".board-history-restore").last.click()
+                assert page.evaluate("ProfesseurBoard.getScene().kind") == "cycle"
                 page.locator("#boardClear").click()
                 assert page.evaluate("ProfesseurBoard.getScene().elements.length") == 0
                 assert page.evaluate("ProfesseurBoard.getHistory().length") == history_count
@@ -161,6 +170,7 @@ def test_interactive_board_voice_drawing_history_and_export(monkeypatch):
                 # Les questions ordinaires restent destinées au tuteur.
                 assert page.evaluate("ProfesseurBoard.handleCommand('Explique-moi simplement la photosynthèse')") is False
                 assert page.evaluate("ProfesseurBoard.handleCommand('Crée un quiz sur ce chapitre')") is False
+                assert page.evaluate("ProfesseurBoard.handleCommand('Explique le cycle de l’eau')") is False
 
                 # Une narration courte arrivée à son terme révèle tout et conserve l’état « complete ».
                 page.locator("#boardCommand").fill("Écris « À retenir » sur le tableau")
