@@ -9,11 +9,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from . import runtime_profile
+# CL-R8-05: one production profile for the app, the launcher, the gates and the benches.
+# Must run before the feature modules read their flags.
+EFFECTIVE_CONFIG = runtime_profile.apply()
 from . import diagnostics, learning, library, media, storage, web_study
+diagnostics.log_event("CONFIG_EFFECTIVE", "Runtime profile applied", profile=EFFECTIVE_CONFIG["profile"],
+                      matches_profile=EFFECTIVE_CONFIG["matches_profile"],
+                      values=EFFECTIVE_CONFIG["values"], sources=EFFECTIVE_CONFIG["sources"])
 from .core import document_or_404, generate, retrieve, retrieve_context, save_extracted, split_pages
 from .local_access import LocalAccess
 
-app = FastAPI(title='Professeur IA local', version='1.0.0rc1')
+app = FastAPI(title='Professeur IA local', version='3.2.0rc1')
 
 
 @app.middleware("http")
@@ -41,6 +48,14 @@ async def validation_error(request: Request, error: RequestValidationError):
     return await request_validation_exception_handler(request, error)
 
 
+from . import model as generation_model
+
+
+@app.exception_handler(generation_model.GenerationCancelled)
+async def generation_cancelled_handler(request: Request, error: Exception):
+    return JSONResponse({"detail": "Réponse annulée ou remplacée par une demande plus récente."}, status_code=409)
+
+
 
 @app.get('/', response_class=HTMLResponse)
 def home():
@@ -48,7 +63,14 @@ def home():
 
 @app.get('/health')
 def health():
-    return {'status':'ok', 'documents':len(storage.list_documents())}
+    from . import voice_assets
+    try:
+        voices = voice_assets.provisioning_status()
+        voices = {'ok': voices['ok'], 'reason': voices['reason'], 'languages': voices['languages']}
+    except Exception as exc:  # noqa: BLE001 - health must answer even if the manifest is unreadable
+        voices = {'ok': False, 'reason': f'voice_manifest_error: {type(exc).__name__}', 'languages': {}}
+    return {'status':'ok', 'documents':len(storage.list_documents()), 'local_voices': voices,
+            'effective_config': runtime_profile.effective_config()}
 
 
 class ClientLogEvent(BaseModel):
@@ -180,8 +202,195 @@ app.add_api_route('/flashcards', learning.create_cards, methods=['POST'])
 app.include_router(learning.router)
 app.include_router(library.router)
 app.include_router(web_study.router)
+from . import documentary_routes
+app.include_router(documentary_routes.router)
 app.mount('/assets', StaticFiles(directory=Path(__file__).parent / 'assets'), name='assets')
 _cloudbench_dir = Path(__file__).parent / 'assets' / 'cloudbench'
 if _cloudbench_dir.is_dir():
     app.mount('/cloudbench', StaticFiles(directory=_cloudbench_dir, html=True), name='cloudbench')
+from fastapi.responses import Response
+from time import perf_counter
+from . import budget as ai_budget, credentials as cred_store, kokoro_tts, media, model as ai_model
+
+_PROVIDER_META = {
+    "deepseek": {
+        "name": "DeepSeek API",
+        "portal_url": "https://platform.deepseek.com/api_keys",
+        "models": ["deepseek-chat", "deepseek-reasoner"],
+        "default_model": "deepseek-chat",
+    },
+    "qwen": {
+        "name": "Qwen API (Alibaba Cloud DashScope)",
+        "portal_url": "https://dashscope.console.aliyun.com/apiKey",
+        "models": ["qwen-plus", "qwen-turbo", "qwen-max"],
+        "default_model": "qwen-plus",
+    },
+    "groq": {
+        "name": "Groq API",
+        "portal_url": "https://console.groq.com/keys",
+        "models": ["openai/gpt-oss-20b", "llama-3.3-70b-versatile"],
+        "default_model": "openai/gpt-oss-20b",
+    },
+    "gemini": {
+        "name": "Google Gemini API",
+        "portal_url": "https://aistudio.google.com/apikey",
+        "models": ["gemini-3.1-flash-lite", "gemini-2.5-flash"],
+        "default_model": "gemini-3.1-flash-lite",
+    },
+}
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return Response(status_code=204)
+
+
+@app.get("/voices/catalog")
+def get_curated_voice_catalog(language: str | None = None):
+    kokoro_ok = kokoro_tts.kokoro_available()
+    piper_installed = {v["name"] for v in media.piper_voices()}
+    voices = [
+        # French — Online Edge Neural (free, sends text to Microsoft)
+        {"id": "fr-FR-VivienneMultilingualNeural", "name": "Vivienne (FR · Femme)", "language": "fr", "gender": "female", "engine": "edge", "mode": "online", "requires_internet": True, "recommended": True, "available": True},
+        {"id": "fr-FR-RemyMultilingualNeural", "name": "Rémy (FR · Homme)", "language": "fr", "gender": "male", "engine": "edge", "mode": "online", "requires_internet": True, "recommended": True, "available": True},
+        # French — Local 100% Offline
+        {"id": "ff_siwis", "name": "Kokoro Siwis (FR · Femme · 24 kHz)", "language": "fr", "gender": "female", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": True, "available": kokoro_ok},
+        {"id": "Piper Pierre", "name": "Piper Pierre (FR · Homme · Local)", "language": "fr", "gender": "male", "engine": "local", "mode": "local", "requires_internet": False, "recommended": False, "available": "Piper Pierre" in piper_installed},
+        {"id": "Piper Siwis", "name": "Piper Siwis (FR · Femme · Local)", "language": "fr", "gender": "female", "engine": "local", "mode": "local", "requires_internet": False, "recommended": False, "available": "Piper Siwis" in piper_installed},
+        # English — Online Edge Neural (free, sends text to Microsoft)
+        {"id": "en-US-EmmaMultilingualNeural", "name": "Emma (EN · Female)", "language": "en", "gender": "female", "engine": "edge", "mode": "online", "requires_internet": True, "recommended": True, "available": True},
+        {"id": "en-US-AndrewMultilingualNeural", "name": "Andrew (EN · Male)", "language": "en", "gender": "male", "engine": "edge", "mode": "online", "requires_internet": True, "recommended": True, "available": True},
+        # English — Local 100% Offline (Kokoro 24 kHz)
+        {"id": "af_heart", "name": "Kokoro Heart (EN-US · Female · 24 kHz)", "language": "en", "gender": "female", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": True, "available": kokoro_ok},
+        {"id": "am_michael", "name": "Kokoro Michael (EN-US · Male · 24 kHz)", "language": "en", "gender": "male", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": True, "available": kokoro_ok},
+        {"id": "bf_emma", "name": "Kokoro Emma (EN-GB · Female · 24 kHz)", "language": "en", "gender": "female", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": False, "available": kokoro_ok},
+        {"id": "bm_george", "name": "Kokoro George (EN-GB · Male · 24 kHz)", "language": "en", "gender": "male", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": False, "available": kokoro_ok},
+    ]
+    if language in {"fr", "en"}:
+        voices = [v for v in voices if v["language"] == language]
+    retired = {
+        **media.RETIRED_PIPER_VOICES,
+        "Pocket Estelle": "Latence élevée (~8,5 s/phrase) inadaptée à l'interaction vocale en direct.",
+        "Supertonic M2 / M4": "Prosodie irrégulière en français technique ; retirée du catalogue principal (fichiers conservés).",
+    }
+    return {
+        "voices": voices,
+        "retired_voices": retired,
+        "online_notice": "Les voix Microsoft Edge Neural (Vivienne, Rémy, Emma, Andrew) nécessitent une connexion Internet et envoient le texte au service Microsoft.",
+    }
+
+
+@app.get("/settings/provider-keys/status")
+def get_provider_keys_status():
+    return {
+        provider: {
+            **meta,
+            "configured": cred_store.has_named_provider_key(provider),
+        }
+        for provider, meta in _PROVIDER_META.items()
+    }
+
+
+@app.post("/settings/provider-key")
+def save_provider_key_route(payload: dict):
+    provider = str(payload.get("provider") or "").strip().lower()
+    if provider == "openrouter":
+        from fastapi import HTTPException
+        raise HTTPException(400, "OpenRouter n'est pas autorisé dans Professoria.")
+    if provider not in _PROVIDER_META:
+        from fastapi import HTTPException
+        raise HTTPException(422, "Fournisseur inconnu (deepseek, qwen, groq, gemini).")
+    api_key = str(payload.get("api_key") or "").strip()
+    try:
+        cred_store.save_named_provider_key(provider, api_key)
+    except ValueError as exc:
+        from fastapi import HTTPException
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        ai_model.reset_tags_cache()
+    except Exception:
+        pass
+    return {"ok": True, "provider": provider, "configured": True}
+
+
+@app.delete("/settings/provider-key/{provider}")
+def delete_provider_key_route(provider: str):
+    p = provider.strip().lower()
+    if p not in _PROVIDER_META:
+        from fastapi import HTTPException
+        raise HTTPException(422, "Fournisseur inconnu.")
+    removed = cred_store.delete_named_provider_key(p)
+    try:
+        ai_model.reset_tags_cache()
+    except Exception:
+        pass
+    return {"ok": True, "provider": p, "removed": removed, "configured": cred_store.has_named_provider_key(p)}
+
+
+@app.post("/settings/provider-key/test")
+def test_provider_key_route(payload: dict):
+    from fastapi import HTTPException
+    provider = str(payload.get("provider") or "").strip().lower()
+    if provider not in _PROVIDER_META:
+        raise HTTPException(422, "Fournisseur inconnu.")
+    if not payload.get("consent"):
+        raise HTTPException(403, "Consentement explicite requis avant de tester une connexion distante.")
+    key = cred_store.load_named_provider_key(provider)
+    if not key:
+        return {"ok": False, "provider": provider, "detail": "Aucune clé API enregistrée pour ce fournisseur."}
+    url, _env, _model_env, default_model = ai_model.CHAT_PROVIDERS[provider]
+    chosen_model = str(payload.get("model") or default_model).strip() or default_model
+    t0 = perf_counter()
+    try:
+        res = ai_model.call(
+            url,
+            {"model": chosen_model, "messages": [{"role": "user", "content": "Reply OK"}], "max_tokens": 5, "temperature": 0.0},
+            token=key,
+            timeout=15,
+        )
+        ms = round((perf_counter() - t0) * 1000)
+        ok = bool(res.get("choices"))
+        return {"ok": ok, "provider": provider, "model": chosen_model, "latency_ms": ms, "detail": f"Connexion réussie ({ms} ms)."}
+    except HTTPException as exc:
+        return {"ok": False, "provider": provider, "model": chosen_model, "status": exc.status_code, "detail": exc.detail}
+
+
+@app.get("/settings/ai-governance")
+def get_ai_governance():
+    return {
+        **ai_budget.load_config(),
+        "recommended_hybrid_routing": ai_budget.RECOMMENDED_HYBRID_ROUTING,
+        "budget": ai_budget.budget_summary(),
+    }
+
+
+@app.post("/settings/ai-governance")
+def update_ai_governance(payload: dict):
+    cfg = ai_budget.save_config(payload)
+    try:
+        ai_model.reset_tags_cache()
+    except Exception:
+        pass
+    return {
+        **cfg,
+        "recommended_hybrid_routing": ai_budget.RECOMMENDED_HYBRID_ROUTING,
+        "budget": ai_budget.budget_summary(),
+    }
+
+
+@app.get("/settings/budget")
+def get_budget_summary():
+    return ai_budget.budget_summary()
+
+
+@app.get("/settings/session-state")
+def get_session_state():
+    return ai_budget.load_session_state()
+
+
+@app.post("/settings/session-state")
+def update_session_state(payload: dict):
+    return ai_budget.save_session_state(payload if isinstance(payload, dict) else {})
+
+
 app.add_middleware(LocalAccess)

@@ -137,10 +137,10 @@ OFFICIAL_PRACTICE_PLATFORMS = (
         "resources": {
             "fr": [
                 {
-                    "title": "CloudBench Atelier — Simulateur local intégré (Bouton « 🧪 Simulateur Labo »)",
-                    "url": "http://127.0.0.1:8000/cloudbench/?view=azure-rgs&lab=lab-1-azure&mode=guided",
+                    "title": "Labo pratique local intégré (bouton « 🧪 Azure Labo Practice »)",
+                    "url": "/cloudbench/index.html#/azure/policy",
                     "local_sim": True,
-                    "notes": "Simulateur pratique 100 % local et gratuit intégré directement dans Professeur IA (Azure Groupes de ressources, VM, VNet, Stockage, IAM/RBAC, Entra ID, Intune, AD DS) : zéro compte, zéro carte bancaire, données fictives. Invite l’élève à cliquer sur « 🧪 Simulateur Labo » pour pratiquer immédiatement.",
+                    "notes": "Copie locale et gratuite du portail Azure dans Professeur IA, avec des données fictives et sans compte : exercices guidés Entra ID (utilisateur, groupe, accès conditionnel), Intune (enrôlement, profil de configuration, conformité) et Azure Policy. Invite l’élève à cliquer sur « 🧪 Azure Labo Practice » pour pratiquer tout de suite.",
                 },
                 {
                     "title": "Compte gratuit Microsoft Azure (Site officiel)",
@@ -155,10 +155,10 @@ OFFICIAL_PRACTICE_PLATFORMS = (
             ],
             "en": [
                 {
-                    "title": "CloudBench Atelier — Built-in Local Simulator ('🧪 Lab Simulator' button)",
-                    "url": "http://127.0.0.1:8000/cloudbench/?view=azure-rgs&lab=lab-1-azure&mode=guided",
+                    "title": "Built-in local hands-on lab ('🧪 Azure Lab Practice' button)",
+                    "url": "/cloudbench/index.html#/azure/policy",
                     "local_sim": True,
-                    "notes": "100% free built-in local hands-on simulator inside Professeur IA (Azure Resource Groups, VMs, VNets, Storage, IAM/RBAC, Entra ID, Intune, AD DS): zero account, zero card, fictional data. Invite the student to click '🧪 Lab Simulator' to practice right away.",
+                    "notes": "Free local copy of the Azure portal inside Professeur IA, with fictional data and no account: guided exercises in Entra ID (user, group, Conditional Access), Intune (enrollment, configuration profile, compliance) and Azure Policy. Invite the student to click '🧪 Azure Lab Practice' to practice right away.",
                 },
                 {
                     "title": "Microsoft Azure Free Account (Official)",
@@ -179,10 +179,10 @@ OFFICIAL_PRACTICE_PLATFORMS = (
         "resources": {
             "fr": [
                 {
-                    "title": "CloudBench Atelier — Simulateur local Entra ID & Intune (Bouton « 🧪 Simulateur Labo »)",
-                    "url": "http://127.0.0.1:8000/cloudbench/?view=intune&lab=lab-4-intune&mode=guided",
+                    "title": "Labo pratique local Entra ID et Intune (bouton « 🧪 Azure Labo Practice »)",
+                    "url": "/cloudbench/index.html#/intune/devices",
                     "local_sim": True,
-                    "notes": "Simulateur local intégré dans Professeur IA avec labos guidés Entra ID (utilisateurs, groupes de sécurité, IAM/RBAC), Intune (conformité BitLocker, profils de configuration, Accès conditionnel) et M365 sans compte ni carte bancaire.",
+                    "notes": "Labo local intégré dans Professeur IA, sans compte : exercices guidés pour créer un utilisateur et un groupe, enrôler un PC, créer et pousser un profil de configuration, une stratégie de conformité et une stratégie d’accès conditionnel.",
                 },
                 {
                     "title": "Microsoft 365 Developer Program — Bac à sable (Site officiel)",
@@ -197,10 +197,10 @@ OFFICIAL_PRACTICE_PLATFORMS = (
             ],
             "en": [
                 {
-                    "title": "CloudBench Atelier — Built-in Entra ID & Intune Simulator ('🧪 Lab Simulator' button)",
-                    "url": "http://127.0.0.1:8000/cloudbench/?view=intune&lab=lab-4-intune&mode=guided",
+                    "title": "Built-in local Entra ID & Intune lab ('🧪 Azure Lab Practice' button)",
+                    "url": "/cloudbench/index.html#/intune/devices",
                     "local_sim": True,
-                    "notes": "Built-in local simulator inside Professeur IA with guided Entra ID (users, security groups, IAM/RBAC), Intune (BitLocker compliance, config profiles, Conditional Access), and M365 labs — zero account or card required.",
+                    "notes": "Built-in local lab inside Professeur IA, no account needed: guided exercises to create a user and a group, enroll a PC, create and push a configuration profile, a compliance policy and a Conditional Access policy.",
                 },
                 {
                     "title": "Microsoft 365 Developer Program Sandbox (Official)",

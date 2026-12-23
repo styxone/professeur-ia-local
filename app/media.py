@@ -4,18 +4,19 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import zipfile
 from functools import lru_cache
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from xml.etree import ElementTree
 
 from fastapi import HTTPException
 from pypdf import PdfReader
 
-from . import audio_clean, pocket_voice, pronunciation, supertonic_voice
+from . import audio_clean, pocket_voice, pronunciation, supertonic_voice, voice_assets
 
 AUDIO = {".wav", ".mp3", ".ogg", ".webm", ".m4a", ".mp4", ".mov", ".mkv", ".flac"}
 TEXT_DOCS = {".md", ".srt", ".vtt"}
@@ -29,31 +30,84 @@ pdfium_lock = Lock()
 WINDOWS_PS = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
 
 
+def ocr_configuration():
+    """Resolve process-local OCR dependencies without modifying PATH."""
+    binary_override = os.getenv("TESSERACT_CMD")
+    if binary_override:
+        found = shutil.which(binary_override) or binary_override
+        executable = Path(found)
+        if not executable.is_file():
+            raise RuntimeError("TESSERACT_CMD ne désigne pas un exécutable Tesseract disponible.")
+    else:
+        found = shutil.which("tesseract")
+        windows_locations = [
+            Path(os.environ[key]) / "Tesseract-OCR" / "tesseract.exe"
+            for key in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)") if os.environ.get(key)
+        ] if os.name == "nt" else []
+        executable = Path(found) if found else next((path for path in windows_locations if path.is_file()), None)
+
+    languages = os.getenv("OCR_LANGUAGES", "fra+eng")
+    requested = languages.split("+")
+    if not all(re.fullmatch(r"[A-Za-z0-9_]+", code) for code in requested):
+        raise RuntimeError("OCR_LANGUAGES doit contenir des codes séparés par +, par exemple fra+eng.")
+    override = os.getenv("TESSDATA_PREFIX")
+    app_root = Path(__file__).resolve().parents[1]
+    configured_home = Path(os.getenv("PROFESSEUR_HOME", str(Path.home() / ".professeur_ia")))
+    candidates = [Path(override)] if override else [
+        configured_home / "tessdata", app_root / ".models" / "tessdata",
+        *(parent / "tessdata" for parent in (app_root, *list(app_root.parents)[:2])),
+        *([executable.parent / "tessdata"] if executable else []),
+        Path("/usr/share/tesseract-ocr/5/tessdata"), Path("/usr/share/tessdata"),
+    ]
+    for directory in candidates:
+        if all((directory / (code + ".traineddata")).is_file() for code in requested):
+            return executable, directory, languages
+    hint = "Vérifiez TESSDATA_PREFIX." if override else "Installez les langues ou renseignez TESSDATA_PREFIX."
+    raise RuntimeError(f"Données OCR manquantes pour {languages}. {hint}")
+
+
 def ocr_pages(data, indexes):
     import pypdfium2 as pdfium
-    from tesserocr import PyTessBaseAPI
 
-    path = Path(os.getenv("TESSDATA_PREFIX", Path(__file__).parents[1] / ".models" / "tessdata"))
-    languages = os.getenv("OCR_LANGUAGES", "fra+eng")
+    executable, path, languages = ocr_configuration()
     with pdfium_lock:
         pdf = pdfium.PdfDocument(data)
         try:
-            with PyTessBaseAPI(path=str(path), lang=languages) as engine:
-                for index in indexes:
-                    page = pdf[index]
-                    try:
-                        scale = min(2.2, 2400 / max(page.get_size()))
-                        bitmap = page.render(scale=scale)
-                        try:
-                            with bitmap.to_pil() as image:
-                                engine.SetImage(image)
-                                yield index, engine.GetUTF8Text()
-                        finally:
-                            bitmap.close()
-                    finally:
-                        page.close()
+            if executable:
+                for index, png in _ocr_page_images(pdf, indexes):
+                    result = subprocess.run(
+                        [str(executable), "stdin", "stdout", "--tessdata-dir", str(path), "-l", languages],
+                        input=png, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=30,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    yield index, result.stdout.decode("utf-8")
+            else:
+                from PIL import Image
+                from tesserocr import PyTessBaseAPI
+
+                with PyTessBaseAPI(path=str(path), lang=languages) as engine:
+                    for index, png in _ocr_page_images(pdf, indexes):
+                        with Image.open(io.BytesIO(png)) as image:
+                            engine.SetImage(image)
+                            yield index, engine.GetUTF8Text()
         finally:
             pdf.close()
+
+
+def _ocr_page_images(pdf, indexes):
+    for index in indexes:
+        page = pdf[index]
+        try:
+            scale = min(2.2, 2400 / max(page.get_size()))
+            bitmap = page.render(scale=scale)
+            try:
+                with bitmap.to_pil() as image, io.BytesIO() as buffer:
+                    image.save(buffer, format="PNG")
+                    yield index, buffer.getvalue()
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
 
 
 def pdf_pages(data):
@@ -88,7 +142,9 @@ def pdf_pages(data):
                 pages[index] = text
         except (ImportError, OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
             if not any(p.strip() for p in pages):
-                raise HTTPException(422, "OCR indisponible. Lancez install.ps1 -Ocr pour installer Tesseract et ses langues.") from exc
+                detail = str(exc) if type(exc) is RuntimeError and ("OCR" in str(exc) or "TESSERACT_CMD" in str(exc)) else (
+                    "Installez Tesseract et ses langues, puis vérifiez TESSERACT_CMD et TESSDATA_PREFIX.")
+                raise HTTPException(422, f"OCR indisponible. {detail}") from exc
         if any(not value.strip() for value in pages):
             warnings.append("Certaines pages n’ont pas de texte exploitable.")
     return pages, warnings
@@ -114,7 +170,33 @@ def word_pages(data):
 
 
 def sections(text, size=3500):
-    return [text[i:i+size] for i in range(0, len(text), size)]
+    """Split a long text into pages of at most ~size characters, at natural boundaries.
+
+    Agent 2 (owner decision 2026-12-22): fixed 3500-character slices cut words in two
+    ("…L'organ" / "isation de la gestion…"), so a page and its first passage started
+    mid-word. A page now ends before a heading, else at a paragraph, else after a sentence,
+    else at a space. The pages are contiguous slices: "".join(pages) == text.
+    """
+    pages, start, length = [], 0, len(text)
+    while start < length:
+        end = start + size
+        if end >= length:
+            pages.append(text[start:])
+            break
+        window = text[start:end]
+        floor = size // 2
+        cut = -1
+        for pattern in (r"\n(?=#{1,6}\s)", r"\n\s*\n", r"\n", r"(?<=[.!?…])\s+"):
+            matches = [m.end() for m in re.finditer(pattern, window) if m.end() >= floor]
+            if matches:
+                cut = matches[-1]
+                break
+        if cut <= 0:
+            space = window.rfind(" ")
+            cut = space + 1 if space >= floor else size
+        pages.append(text[start:start + cut])
+        start += cut
+    return pages
 
 
 def clean_subtitle_text(raw_text, suffix):
@@ -247,6 +329,72 @@ def transcribe(data, suffix, language, hint=""):
             raise HTTPException(422, "Transcription impossible. Vérifiez le fichier et le modèle Whisper local.") from exc
 
 
+PIPER_EN_MODEL = "en_US-lessac-medium"
+
+
+def _manifest_files():
+    try:
+        return {item["file"] for item in voice_assets.load_manifest()["models"]}
+    except (OSError, ValueError, KeyError):
+        return set()
+
+
+def _piper_model_ready(stem):
+    """A Piper model is usable when both files exist and, if the manifest pins it, both verify.
+
+    Pinned models (Siwis, Lessac) are checked against their SHA256 once per process
+    (CL-R8-01): a corrupt or substituted model is never loaded.
+    """
+    onnx, cfg = PIPER_DIR / (stem + ".onnx"), PIPER_DIR / (stem + ".onnx.json")
+    if not (onnx.is_file() and cfg.is_file()):
+        return False
+    if importlib.util.find_spec("piper_tts") is None and importlib.util.find_spec("piper") is None:
+        return False
+    pinned = _manifest_files()
+    if onnx.name not in pinned:
+        return True
+    if PIPER_DIR.resolve() != voice_assets.MODELS_DIR.resolve():
+        return True  # tests may point PIPER_DIR elsewhere; the manifest governs .models/piper only
+    states = {row["file"]: row["state"] for row in voice_assets.provisioning_status()["models"]}
+    return states.get(onnx.name) == "verified" and states.get(cfg.name) == "verified"
+
+
+def _piper_en_available():
+    return _piper_model_ready(PIPER_EN_MODEL)
+
+
+def piper_unavailable_detail(language="fr"):
+    status = voice_assets.provisioning_status()
+    reason = status.get("reason") or "piper_model_missing"
+    return (f"Voix locale Piper non provisionnée ({reason}). "
+            "Exécutez scripts/install_voices.py pour l'installer et la vérifier.")
+
+
+def local_engine_identity(language: str = "fr", voice: str = "") -> dict:
+    """Name the local engine that `synthesize` will really use (Round 8 AUD-R8-03).
+
+    An empty voice falls back to Windows SAPI for French and to the installed
+    English Piper model for English; reporting both as "Piper" misled the audit
+    and the learner. Every label below mirrors one branch of `synthesize`.
+    """
+    code = str(language or "fr").strip().lower()[:2]
+    requested = (voice or "").strip()
+    if not requested and code == "en" and _piper_en_available():
+        return {"engine": "piper", "model": PIPER_EN_MODEL, "voice_id": PIPER_EN_MODEL,
+                "label": "Piper EN lessac (fallback)", "fallback": True}
+    if requested in PIPER_VOICES:
+        return {"engine": "piper", "model": PIPER_VOICES[requested], "voice_id": PIPER_VOICES[requested],
+                "label": requested, "fallback": False}
+    if requested in supertonic_voice.VOICES:
+        return {"engine": "supertonic", "model": requested, "voice_id": requested,
+                "label": requested, "fallback": False}
+    if requested == pocket_voice.ESTELLE:
+        return {"engine": "pocket", "model": requested, "voice_id": requested,
+                "label": requested, "fallback": False}
+    return {"engine": "windows_sapi", "model": "windows-sapi", "voice_id": requested or f"windows-{code}",
+            "label": "SAPI Windows " + code.upper(), "fallback": not requested}
+
+
 PIPER_VOICES = {
     "Piper Gilles": "fr_FR-gilles-low",
     "Piper Siwis": "fr_FR-siwis-medium",
@@ -267,8 +415,34 @@ PIPER_PACE = {
     "Piper MLS": 1.12,
     "Piper Tom": 1.08,
 }
+# Preferred pace per voice. Synthesis caps it at PIPER_PACE_CEILING: above 1.06 the
+# teaching voice became sluggish in listening tests, so the ceiling is the live value
+# (CL-R8-24: the cap is now explicit instead of silently overriding this table).
+PIPER_PACE_CEILING = 1.06
+
+
+def effective_piper_pace(voice):
+    return min(PIPER_PACE_CEILING, PIPER_PACE.get(voice, 1.04))
+
+
 PIPER_DIR = Path(__file__).parents[1] / ".models" / "piper"
-piper_lock = Lock()
+# CL-R8-24: piper_tts serialises espeak-ng internally and onnxruntime sessions are
+# thread-safe, so a process-wide lock only made question audio wait behind lesson
+# prefetch. Each model admits two concurrent syntheses (one interactive + one prefetch).
+PIPER_CONCURRENCY_PER_MODEL = 2
+_piper_slots: dict = {}
+_piper_slots_lock = Lock()
+
+
+def piper_slot(stem):
+    with _piper_slots_lock:
+        slot = _piper_slots.get(stem)
+        if slot is None:
+            slot = _piper_slots[stem] = BoundedSemaphore(PIPER_CONCURRENCY_PER_MODEL)
+        return slot
+
+
+piper_lock = Lock()  # retained for phonemize-only callers (word timings); not used around synthesis
 
 # Pure-French phonetic lexicon so French Piper VITS voices pronounce IT/Cloud anglicisms cleanly.
 _FR_TTS_LEXICON = (
@@ -397,18 +571,37 @@ def piper_path(name):
     return PIPER_DIR / (PIPER_VOICES[name] + ".onnx")
 
 
-def piper_voices():
-    if importlib.util.find_spec("piper") is None:
-        return []
-    return [{"name": name, "language": "fr-FR"} for name in PIPER_VOICES
-            if piper_path(name).is_file() and piper_path(name).with_suffix(".onnx.json").is_file()]
+RETIRED_PIPER_VOICES = {
+    "Piper Gilles": "Modèle low (16 kHz) au timbre métallique et robotique en écoute prolongée.",
+    "Piper MLS": "Modèle low (16 kHz) présentant des artefacts de prosodie et une fatigue auditive.",
+    "Piper Tom": "Intonation mécanique et coupures phonétiques sur les acronymes techniques.",
+}
+
+def piper_voices(*, include_retired=False):
+    return [
+        {"name": name, "language": "fr-FR"}
+        for name in PIPER_VOICES
+        if (include_retired or name not in RETIRED_PIPER_VOICES)
+        and _piper_model_ready(PIPER_VOICES[name])
+    ]
 
 
 @lru_cache(maxsize=6)
 def piper_model(stem):
-    from piper import PiperVoice
+    try:
+        from piper_tts import PiperVoice  # piper-tts >= 1.9 (the `piper` alias goes away in 2.0)
+    except ImportError:  # pragma: no cover - older pinned runtimes
+        from piper import PiperVoice
 
     return PiperVoice.load(str(PIPER_DIR / (stem + ".onnx")))
+
+
+def _synthesis_config_class():
+    try:
+        from piper_tts.config import SynthesisConfig
+    except ImportError:  # pragma: no cover
+        from piper.config import SynthesisConfig
+    return SynthesisConfig
 
 
 def synthesize(action, language="fr", text="", voice="", rate=1.0):
@@ -421,6 +614,23 @@ def synthesize(action, language="fr", text="", voice="", rate=1.0):
         except HTTPException:
             return voices
     text = pronunciation.prepare_speech_text(text, language, "local")
+    if not voice and language == "en" and _piper_en_available():
+        # Round 8 Loop 1: the installed English Piper voice is the authorized fast
+        # local fallback for English (the Windows SAPI path costs ~3.1 s cold).
+        try:
+            import wave
+            SynthesisConfig = _synthesis_config_class()
+
+            output = io.BytesIO()
+            with piper_slot(PIPER_EN_MODEL), wave.open(output, "wb") as audio:
+                engine = piper_model(PIPER_EN_MODEL)
+                config = SynthesisConfig(
+                    volume=0.95, length_scale=engine.config.length_scale / max(0.5, float(rate or 1.0)),
+                    noise_scale=0.667, noise_w_scale=0.8)
+                engine.synthesize_wav(text, audio, syn_config=config)
+            return audio_clean.clean_wav_bytes(output.getvalue(), neural_local=True)
+        except Exception as exc:
+            raise HTTPException(503, "La synthèse Piper anglaise locale a échoué.") from exc
     if voice in supertonic_voice.VOICES:
         return supertonic_voice.speak(language, text, voice, rate)
     if voice == pocket_voice.ESTELLE:
@@ -428,23 +638,23 @@ def synthesize(action, language="fr", text="", voice="", rate=1.0):
     if voice not in PIPER_VOICES:
         return windows_speech(action, language, text, voice, rate)
     if language != "fr" or voice not in {row["name"] for row in piper_voices()}:
-        raise HTTPException(503, "Cette voix Piper française doit être installée localement.")
+        raise HTTPException(503, piper_unavailable_detail(language))
     try:
         import wave
-        from piper.config import SynthesisConfig
+        SynthesisConfig = _synthesis_config_class()
 
         output = io.BytesIO()
         spoken = prepare_french_tts(text)
-        with piper_lock, wave.open(output, "wb") as audio:
+        with piper_slot(PIPER_VOICES[voice]), wave.open(output, "wb") as audio:
             engine = piper_model(PIPER_VOICES[voice])
             speaker_id = PIPER_SPEAKERS.get(voice)
-            pace = PIPER_PACE.get(voice, 1.12)
+            pace = effective_piper_pace(voice)
             config = SynthesisConfig(
                 speaker_id=speaker_id,
-                volume=0.85,
+                volume=0.95,
                 length_scale=(engine.config.length_scale * pace) / rate,
-                noise_scale=0.52,
-                noise_w_scale=0.72,
+                noise_scale=0.667,
+                noise_w_scale=0.8,
             )
             engine.synthesize_wav(spoken, audio, syn_config=config)
         return audio_clean.clean_wav_bytes(output.getvalue(), neural_local=True)

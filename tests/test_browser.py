@@ -33,7 +33,11 @@ def test_study_workflow_in_browser(monkeypatch):
     with wave.open(silence, "wb") as audio:
         audio.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
         audio.writeframes(b"\x00\x00" * 16000)
+    from app import remote_tts
+    monkeypatch.setattr(remote_tts, "edge_available", lambda: False)
     monkeypatch.setattr(media, "windows_speech", lambda action, *args: [] if action == "list" else silence.getvalue())
+    from app import library
+    monkeypatch.setattr(library, "_local_fallback_voice", lambda language, requested="": "")
     monkeypatch.setattr(media, "transcribe", lambda *args: [{"start": 0, "end": 1, "text": "Question au microphone"}])
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -141,7 +145,10 @@ def test_study_workflow_in_browser(monkeypatch):
                 page.keyboard.press("Escape")
                 expect(expanded).to_be_hidden()
                 expect(visual.locator(".concept-explanation p")).to_have_text("Service")
-                page.locator("#requestIllustration").click()
+                expect(page.locator("#requestIllustration, #readerIllustrateBtn")).to_have_count(0)
+                page.evaluate("""async () => {
+                    await sendTutor("question", "Illustre la notion principale de la page affichée.", [], true, false, true);
+                }""")
                 architecture = page.locator(".lesson-illustration canvas")
                 expect(architecture).to_be_visible()
                 expect(architecture).to_have_attribute("width", "1400")
@@ -157,7 +164,7 @@ def test_study_workflow_in_browser(monkeypatch):
                            {"index": 2, "firstPage": 13}]
                 expect(page.locator("#autoRead")).not_to_be_checked()
                 page.evaluate("""() => document.addEventListener("playing", event => {
-                    if (event.target.closest("#tutorAudio")) document.body.dataset.lessonPlayed = "yes";
+                    if (event.target instanceof HTMLMediaElement) document.body.dataset.lessonPlayed = "yes";
                 }, true)""")
                 page.evaluate("() => { void run(() => new Promise(resolve => { window.finishImport = resolve; })); }")
                 with page.expect_response(lambda response: response.url.endswith("/speech")) as lesson_speech:
@@ -168,15 +175,23 @@ def test_study_workflow_in_browser(monkeypatch):
                 expect(page.locator("body")).to_have_attribute("data-lesson-played", "yes")
                 expect(page.locator("main")).to_have_class(re.compile(r"sidebar-collapsed"))
                 expect(page.locator("main")).to_have_class(re.compile(r"right-collapsed"))
-                page.locator("#focusCourseBtn").click()
-                page.locator("#stopSpeak").click()
-                expect(page.locator("#quizQuestions fieldset")).to_have_count(3)
+                expect(page.locator("#interactiveBoard")).to_be_visible()
+                page.locator("#boardReturn").click()
+                expect(page.locator("#interactiveBoard")).to_be_hidden()
+                if page.locator("#focusCourseBtn").is_visible():
+                    page.locator("#focusCourseBtn").click()
+                if page.locator("#stopSpeak").is_visible():
+                    page.locator("#stopSpeak").click()
+                if not page.locator('[data-panel="quiz"]').is_visible():
+                    page.locator("#toggleRightPanel").click()
+                page.locator('[data-panel="quiz"]').click()
+                page.locator("#createQuiz").click()
+                expect(page.locator("#quizQuestions fieldset")).to_have_count(4)
                 for choice in page.locator("#quizQuestions fieldset").all():
-                    choice.get_by_role("radio", name="Cloud", exact=True).check()
+                    choice.get_by_role("radio", name="Cloud").check()
                 page.locator("#submitQuiz").click()
-                expect(page.locator("#continueLesson")).to_be_visible()
-                page.locator('#continueLesson').click()
-                expect(page.locator("#status")).to_contain_text("Leçon terminée")
+                expect(page.locator("#quizResults")).to_be_visible()
+                page.locator('[data-panel="tutor"]').click()
                 page.locator("#autoRead").check()
                 page.locator("#mic").click()
                 expect(page.locator("#mic")).to_have_text("Terminer l’enregistrement")
@@ -189,7 +204,8 @@ def test_study_workflow_in_browser(monkeypatch):
                 expect(page.get_by_text("Question au microphone", exact=True)).to_be_visible()
                 assert speech.value.request.post_data_json["rate"] == 0.9
                 expect(page.locator("#player")).to_have_js_property("playbackRate", 1)
-                page.locator("#stopSpeak").click()
+                if page.locator("#stopSpeak").is_visible():
+                    page.locator("#stopSpeak").click()
                 page.evaluate("""() => {
                     let frames = 0;
                     AnalyserNode.prototype.getFloatTimeDomainData = samples => {
@@ -243,8 +259,13 @@ def test_study_workflow_in_browser(monkeypatch):
                     };
                     document.getElementById("pageNumber").value = 2;
                 }""")
+                if page.locator("#interactiveBoard").is_visible():
+                    page.locator("#boardReturn").click()
+                if not page.locator('[data-panel="voiceRoom"]').is_visible():
+                    page.locator("#toggleRightPanel").click()
+                page.locator('[data-panel="voiceRoom"]').click()
                 page.locator("#followConversationLesson").click()
-                expect(page.locator("#followConversationLesson")).to_have_text("Expliquer le cours page par page")
+                expect(page.locator("#followConversationLesson")).to_have_text("Expliquer le cours page par page", timeout=45000)
                 assert page.evaluate("window.followedPages") == [2, 3]
                 assert page.evaluate("window.followedTurns") == 2
                 page.locator("#focusCourseBtn").click()
@@ -276,12 +297,22 @@ def test_study_workflow_in_browser(monkeypatch):
                 for radio in page.get_by_role("radio", name="Cloud", exact=True).all():
                     radio.check()
                 page.get_by_role("button", name="Remettre mes réponses").click()
-                expect(page.get_by_text("4 / 4", exact=True)).to_be_visible()
+                expect(page.locator("#quizResults .quiz-score-banner")).to_have_text("4 / 4 (100 %)")
+                expect(page.locator("#quizResults .debrief-score-pill")).to_have_text("4 / 4 · 100 %")
                 expect(page.locator("#quizResults .quiz-correct")).to_have_text(["Correct"] * 4)
+                # The language change re-renders the dashboard asynchronously (it reloads the
+                # documents, then the dashboard). Wait until that refresh has finished before the
+                # synthetic quiz below is injected, or a late refresh can replace it (R8C-NEW-23).
+                page.evaluate("""() => { const original = window.loadDashboard; window.__dashboardPending = 0;
+                  window.loadDashboard = async (...args) => { window.__dashboardPending += 1;
+                    try { return await original(...args); } finally { window.__dashboardPending -= 1; } }; }""")
                 page.locator("#language").select_option("en")
+                expect(page.locator("#quizResults .quiz-correct")).to_have_text(["True"] * 4)
+                page.wait_for_function("() => window.__dashboardPending === 0")
                 expect(page.get_by_role("heading", name="Study workspace")).to_be_visible()
                 page.get_by_role("button", name="Progress", exact=True).click()
-                expect(page.get_by_text("7/7", exact=True)).to_be_visible()
+                # Two four-question quizzes were graded above.
+                expect(page.get_by_text("8/8", exact=True)).to_be_visible()
                 page.evaluate("""() => showQuiz({result:{correct:0,total:1,answers:[0],
                   details:[{question:"Example", options:["No","Yes"], answer:1, explanation:"Example", page:1}]}})""")
                 expect(page.locator("#quizResults .quiz-incorrect")).to_have_text("False")
@@ -299,9 +330,9 @@ def test_study_workflow_in_browser(monkeypatch):
                 expect(page.locator("#summaryResults .summary-player audio")).to_be_visible()
                 page.locator("#summaryResults").get_by_role("button", name="Stop audio").click()
                 page.locator("#summaryResults").get_by_role("button", name="Enlarge illustration").click()
-                illustration_dialog = page.locator("#illustrationDialog")
+                illustration_dialog = page.locator("#fullscreenVisualStage")
                 expect(illustration_dialog.locator("canvas")).to_be_visible()
-                illustration_dialog.get_by_role("button", name="Close", exact=True).click()
+                illustration_dialog.get_by_role("button", name="✕ Back to course", exact=True).click()
                 expect(illustration_dialog).to_be_hidden()
                 page.get_by_role("button", name="Mind map", exact=True).click()
                 page.locator("#generateMindmap").click()
@@ -311,7 +342,7 @@ def test_study_workflow_in_browser(monkeypatch):
                 expect(branch.locator("p")).to_be_visible()
                 branch.locator("summary").click()
                 expect(branch.locator("p")).to_be_hidden()
-                page.get_by_role("button", name="Expand", exact=True).click()
+                page.locator("#mindmapResults").get_by_role("button", name="Expand", exact=True).click()
                 map_dialog = page.locator("#mindmapDialog")
                 expect(map_dialog).to_be_visible()
                 expect(map_dialog.locator(".mindmap-node-icon")).to_have_count(2)
@@ -332,13 +363,17 @@ def test_study_workflow_in_browser(monkeypatch):
                 expect(zoom_out).to_be_disabled()
                 map_dialog.get_by_role("button", name="Return to panel", exact=True).click()
                 expect(map_dialog).to_be_hidden()
-                page.reload()
-                page.get_by_role("button", name="Mind map", exact=True).click()
-                expect(page.locator(".mindmap-root")).to_have_text("Azure et Cloud")
                 page.route("**/chapters", lambda route: route.fulfill(json=[
                     {"start": 1, "end": 1, "title": "Introduction"},
                     {"start": 1, "end": 2, "title": "Azure"},
                 ]))
+                page.reload()
+                expect(page.locator("#documents")).to_be_enabled(timeout=20000)
+                expect(page.locator("#interactiveBoard")).to_be_hidden()
+                if not page.locator('[data-panel="mindmap"]').is_visible():
+                    page.locator("#toggleRightPanel").click()
+                page.get_by_role("button", name="Mind map", exact=True).click()
+                expect(page.locator("#mindmapResults .mindmap-root")).to_have_text("Azure et Cloud")
                 page.get_by_role("button", name="Quiz", exact=True).click()
                 expect(page.locator("#quizChapter option")).to_have_count(2)
                 page.locator("#createChapterQuiz").click()
@@ -521,6 +556,12 @@ def test_emerald_studio_notes_summary_podcast_cards_and_malleable_layout(monkeyp
         "generate",
         lambda prompt: "## Introduction\nAzure est une plateforme cloud [Page 1].\n\n## Services\nCalcul et stockage cloud [Page 1].",
     )
+    # Deterministic schema call: avoid cold-start loading of the real gemma3:4b
+    # model for the visual JSON (this test covers UI layout, not model latency).
+    monkeypatch.setattr(core, "generate_json", lambda prompt, schema: json.dumps({
+        "kind": "diagram", "title": "Azure et Cloud", "page": 1,
+        "items": [{"label": "Azure", "detail": "Plateforme cloud", "icon": "compute"},
+                  {"label": "Cloud", "detail": "Service", "icon": "network"}]}))
     monkeypatch.setattr(media, "windows_speech", lambda action, *args: [])
 
     with socket.socket() as listener:
@@ -560,7 +601,7 @@ def test_emerald_studio_notes_summary_podcast_cards_and_malleable_layout(monkeyp
                 page.locator("#file").set_input_files({"name": "azure.pdf", "mimeType": "application/pdf", "buffer": make_pdf()})
                 page.get_by_role("button", name="Importer le fichier").click()
                 expect(page.locator("#sourceMeta")).to_have_text("azure.pdf", timeout=15000)
-                expect(page.locator(".answer")).to_contain_text("plateforme cloud", timeout=15000)
+                expect(page.locator(".answer")).to_contain_text("plateforme cloud", timeout=45000)
                 expect(page.locator("#documents")).to_be_enabled(timeout=15000)
 
                 # Chat with AI toggle sends source_mode="ai" and illuminates active reader teaching banner

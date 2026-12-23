@@ -4,6 +4,8 @@ import io
 import json
 import os
 import re
+import threading
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -13,6 +15,216 @@ import wave
 from fastapi import HTTPException
 
 from . import audio_clean, diagnostics, pronunciation
+
+# Last successful Edge synthesis per language/voice: drives the warm-up policy.
+_EDGE_WARM_LOCK = threading.Lock()
+_EDGE_LAST_SUCCESS: dict[str, float] = {}
+_EDGE_WARM_INFLIGHT: dict[str, threading.Event] = {}
+EDGE_WARM_TTL_S = float(os.getenv("PROFESSEUR_EDGE_WARM_TTL", "15"))
+EDGE_WARM_WAIT_S = float(os.getenv("PROFESSEUR_EDGE_WARM_WAIT", "6"))
+EDGE_SYNTH_TIMEOUT_S = float(os.getenv("PROFESSEUR_EDGE_TIMEOUT", "1.0"))
+# Round 8 Loop 1: the English Edge voice answered in 0.45 s when healthy but often
+# needed 2-5.5 s; the local English Piper voice is ready in ~0.2-0.6 s, so the
+# English Edge attempt gets a short budget before the authorized local fallback.
+EDGE_SYNTH_TIMEOUT_EN_S = float(os.getenv("PROFESSEUR_EDGE_TIMEOUT_EN", "0.8"))
+
+
+def _synth_timeout(language: str) -> float:
+    return EDGE_SYNTH_TIMEOUT_EN_S if str(language or "").lower().startswith("en") else EDGE_SYNTH_TIMEOUT_S
+EDGE_WARM_TIMEOUT_S = float(os.getenv("PROFESSEUR_EDGE_WARM_TIMEOUT", "8"))
+EDGE_WARM_TEXT = os.getenv("PROFESSEUR_EDGE_WARM_TEXT", "ok")
+
+# Round 8 AUD-R8-01: a superseded Edge synthesis (the local voice already spoke)
+# must stop instead of running to its own timeout. Callers open a synthesis scope
+# carrying a threading.Event; edge_read_aloud observes it at every await point.
+_CANCEL_LOCAL = threading.local()
+
+
+class EdgeCancelled(Exception):
+    """The caller cancelled this synthesis because another voice already answered."""
+
+
+class synthesis_scope:
+    """Bind a cancellation event to the Edge synthesis started inside this block."""
+
+    def __init__(self, cancel=None):
+        self.cancel = cancel
+        self.previous = None
+
+    def __enter__(self):
+        self.previous = getattr(_CANCEL_LOCAL, "event", None)
+        _CANCEL_LOCAL.event = self.cancel
+        return self
+
+    def __exit__(self, *exc_info):
+        _CANCEL_LOCAL.event = self.previous
+        return False
+
+
+def synthesis_cancelled() -> bool:
+    event = getattr(_CANCEL_LOCAL, "event", None)
+    return bool(event is not None and event.is_set())
+
+
+def _cancel_event():
+    return getattr(_CANCEL_LOCAL, "event", None)
+
+
+# CL-R8-02: cancellation is observed every CANCEL_POLL_S even when the stream is
+# stalled (no chunk arrives), and the streaming task is cancelled INSIDE the running
+# loop with a bounded grace, so the edge-tts/aiohttp session is really closed.
+CANCEL_POLL_S = 0.02
+CLOSE_GRACE_S = 2.0
+
+
+async def _collect_stream(comm):
+    buf = bytearray()
+    boundaries: list[dict] = []
+    async for chunk in comm.stream():
+        ctype = chunk.get("type")
+        if ctype == "audio" and chunk.get("data"):
+            buf.extend(chunk["data"])
+        elif ctype == "WordBoundary":
+            boundaries.append(chunk)
+    return bytes(buf), boundaries
+
+
+async def _run_cancellable(make_comm, budget_s: float):
+    """Run one Edge stream; raise EdgeCancelled within ~CANCEL_POLL_S of cancel,
+    asyncio.TimeoutError at the budget, and always close the stream before returning."""
+    loop = asyncio.get_running_loop()
+    task = loop.create_task(_collect_stream(make_comm()))
+    deadline = loop.time() + max(0.0, float(budget_s))
+    try:
+        while not task.done():
+            if synthesis_cancelled():
+                raise EdgeCancelled()
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError()
+            await asyncio.wait({task}, timeout=min(CANCEL_POLL_S, remaining))
+        if synthesis_cancelled():
+            raise EdgeCancelled()
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            # Let the generator's `async with` session exit run here, in this loop.
+            await asyncio.wait({task}, timeout=CLOSE_GRACE_S)
+        if task.done() and not task.cancelled():
+            task.exception()  # mark retrieved: no "exception was never retrieved" noise
+
+
+def _edge_voice_key(language, voice_id, chosen):
+    return f"{language}:{chosen}"
+
+
+EDGE_KEEPER_IDLE_S = float(os.getenv("PROFESSEUR_EDGE_KEEPER_IDLE", "120"))
+_EDGE_KEEPER: dict = {"thread": None, "stop": None, "lock": threading.Lock(), "voices": {}}
+
+
+def _consent_still_granted(profile_key):
+    """Re-check the per-profile Edge voice consent before any keep-alive synthesis."""
+    try:
+        from . import study_store, voice_consent
+        token = study_store.profile.set(profile_key)
+        try:
+            return voice_consent.is_authorized("edge")
+        finally:
+            study_store.profile.reset(token)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _keeper_loop(stop: threading.Event):
+    """Keep recently used Edge voices warm; exits when no voice was used recently (CL-R8-14).
+
+    The voice table is only read or changed under the keeper lock, and the thread
+    stops as soon as the table is empty or `stop_edge_keeper()` is called, instead
+    of polling for the whole process lifetime.
+    """
+    interval = max(1.0, min(EDGE_WARM_TTL_S * 0.5, 6.0))
+    lock = _EDGE_KEEPER["lock"]
+    while not stop.wait(interval):
+        now = time.monotonic()
+        with lock:
+            for key, info in list(_EDGE_KEEPER["voices"].items()):
+                if now - info["used"] > EDGE_KEEPER_IDLE_S:
+                    _EDGE_KEEPER["voices"].pop(key, None)
+            pending = [(key, dict(info)) for key, info in _EDGE_KEEPER["voices"].items()
+                       if now - _EDGE_LAST_SUCCESS.get(key, 0.0) > EDGE_WARM_TTL_S * 0.5]
+            if not _EDGE_KEEPER["voices"]:
+                if _EDGE_KEEPER["thread"] is threading.current_thread():
+                    _EDGE_KEEPER["thread"] = None
+                return
+        for key, info in pending:
+            if stop.is_set():
+                break
+            if not _consent_still_granted(info.get("profile")):
+                with lock:
+                    _EDGE_KEEPER["voices"].pop(key, None)
+                continue
+            try:
+                edge_read_aloud(EDGE_WARM_TEXT, info.get("voice", ""), 1.0, info["language"], _warm=True)
+            except Exception:  # noqa: BLE001
+                pass
+    with lock:
+        if _EDGE_KEEPER["thread"] is threading.current_thread():
+            _EDGE_KEEPER["thread"] = None
+
+
+def _remember_voice(key, language, voice_id, profile_key):
+    if EDGE_WARM_TTL_S < 0:
+        return
+    with _EDGE_KEEPER["lock"]:
+        _EDGE_KEEPER["voices"][key] = {"language": language, "voice": voice_id or "",
+                                       "profile": profile_key, "used": time.monotonic()}
+        if _EDGE_KEEPER["thread"] is None:
+            stop = threading.Event()
+            thread = threading.Thread(target=_keeper_loop, args=(stop,), name="edge-warm-keeper", daemon=True)
+            _EDGE_KEEPER["thread"], _EDGE_KEEPER["stop"] = thread, stop
+            thread.start()
+
+
+def stop_edge_keeper(timeout: float = 2.0) -> bool:
+    """Stop the keeper thread (shutdown/tests). Returns True when no keeper is running."""
+    with _EDGE_KEEPER["lock"]:
+        thread, stop = _EDGE_KEEPER.get("thread"), _EDGE_KEEPER.get("stop")
+        _EDGE_KEEPER["voices"].clear()
+    if stop is not None:
+        stop.set()
+    if thread is not None:
+        thread.join(timeout)
+    return thread is None or not thread.is_alive()
+
+
+def warm_edge_voice(language: str = "fr", voice_id: str = "", rate: float = 1.0) -> None:
+    """Open the authorized online voice endpoint while the answer is generated.
+
+    The warm-up audio is discarded: it is never returned, played or counted as an
+    answer. A concurrent real synthesis waits for this warm-up (bounded) instead
+    of starting a second, competing connection to the same endpoint.
+    """
+    if EDGE_WARM_TTL_S < 0:
+        return
+    default_voice = "fr-FR-VivienneMultilingualNeural" if language == "fr" else "en-US-EmmaMultilingualNeural"
+    chosen = voice_id if voice_id in _EDGE_LABELS else default_voice
+    key = _edge_voice_key(language, voice_id, chosen)
+    with _EDGE_WARM_LOCK:
+        if time.monotonic() - _EDGE_LAST_SUCCESS.get(key, 0.0) <= EDGE_WARM_TTL_S:
+            return
+        if key in _EDGE_WARM_INFLIGHT:
+            return
+        done = threading.Event()
+        _EDGE_WARM_INFLIGHT[key] = done
+    try:
+        edge_read_aloud(EDGE_WARM_TEXT, voice_id, rate, language, _warm=True)
+    except Exception:  # noqa: BLE001 - a failed warm-up must never block the answer
+        pass
+    finally:
+        with _EDGE_WARM_LOCK:
+            _EDGE_WARM_INFLIGHT.pop(key, None)
+        done.set()
 
 EDGE_VOICES = [
     ("fr-FR-VivienneMultilingualNeural", "Edge · Vivienne (FR Multilingue · Gratuit)"),
@@ -225,7 +437,17 @@ def align_edge_word_boundaries(text: str, boundaries: list[dict], wav_duration: 
     return result
 
 
-def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: str = "fr") -> tuple[bytes, str, list[list[float]]]:
+# Per-thread synthesis budget set by the hedge worker (owner decision 2026-12-21: the
+# clips after the first one of a lesson may wait longer for Edge Vivienne).
+_budget_override = threading.local()
+
+
+def set_synthesis_budget(seconds: float | None) -> None:
+    _budget_override.value = float(seconds) if seconds else None
+
+
+def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: str = "fr",
+                    *, _warm: bool = False) -> tuple[bytes, str, list[list[float]]]:
     try:
         import edge_tts
     except ImportError:
@@ -234,26 +456,82 @@ def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: 
     chosen = voice_id if voice_id in _EDGE_LABELS else default_voice
     pct = max(-30, min(40, int(round((float(rate or 1.0) - 1.0) * 100))))
     rate_str = f"{pct:+d}%"
+    # Round 8 Loop 1: the Edge neural endpoint charges a one-time handshake
+    # (1.3-7 s measured, language dependent) when it has been idle, while a warm
+    # synthesis completes in ~0.4-0.6 s. A single discarded warm-up opens the
+    # endpoint before the real sentence, so the learner hears the answer instead
+    # of paying that handshake on the sentence itself.
+    key = _edge_voice_key(language, voice_id, chosen)
+    if synthesis_cancelled():
+        raise EdgeCancelled()
+    if not _warm and EDGE_WARM_TTL_S >= 0:
+        with _EDGE_WARM_LOCK:
+            stale = time.monotonic() - _EDGE_LAST_SUCCESS.get(key, 0.0) > EDGE_WARM_TTL_S
+            inflight = _EDGE_WARM_INFLIGHT.get(key)
+        if stale and inflight is not None:
+            deadline = time.monotonic() + EDGE_WARM_WAIT_S
+            cancel_event = _cancel_event()
+            while not inflight.is_set() and time.monotonic() < deadline:
+                if synthesis_cancelled():
+                    raise EdgeCancelled()
+                step = min(0.05, max(0.0, deadline - time.monotonic()))
+                # Wake on cancel immediately instead of finishing a blind sleep.
+                if cancel_event is not None:
+                    cancel_event.wait(step)
+                else:
+                    inflight.wait(step)
+        # Otherwise the synthesis itself is bounded by EDGE_SYNTH_TIMEOUT_S: a cold
+        # endpoint either answers inside the budget or the caller falls back to the
+        # local voice, so the learner never waits on an unbounded handshake.
+    if synthesis_cancelled():
+        raise EdgeCancelled()
     clipped_text = text[:3800]
     spoken_text = pronunciation.prepare_speech_text(clipped_text, language, "edge")
 
-    async def _fetch() -> tuple[bytes, list[dict]]:
-        comm = edge_tts.Communicate(spoken_text, chosen, rate=rate_str, boundary="WordBoundary")
-        buf = bytearray()
-        boundaries: list[dict] = []
-        async for chunk in comm.stream():
-            ctype = chunk.get("type")
-            if ctype == "audio" and chunk.get("data"):
-                buf.extend(chunk["data"])
-            elif ctype == "WordBoundary":
-                boundaries.append(chunk)
-        return bytes(buf), boundaries
+    def _make_comm():
+        return edge_tts.Communicate(spoken_text, chosen, rate=rate_str, boundary="WordBoundary")
+
+    budget_s = getattr(_budget_override, "value", None) or _synth_timeout(language)
+
+    async def _with_one_retry():
+        # Owner video 13 (23 Dec): Piper took over when one Edge connection stalled
+        # (3 of 47 clips). A stalled socket rarely recovers, while a fresh connection
+        # usually answers in about a second: inside the same budget, the first try gets
+        # part of it and a second connection gets the rest.
+        if _warm or budget_s < 5.0:
+            return await _run_cancellable(_make_comm, EDGE_WARM_TIMEOUT_S if _warm else budget_s)
+        first = min(budget_s - 2.5, max(3.0, budget_s * 0.55))
+        started = time.monotonic()
+        try:
+            return await _run_cancellable(_make_comm, first)
+        except asyncio.TimeoutError:
+            if synthesis_cancelled():
+                raise
+            left = budget_s - (time.monotonic() - started)
+            if left < 2.0:
+                raise
+            diagnostics.log_event("SPEECH", "Edge Neural TTS stalled, retrying once", level="INFO",
+                                  voice=chosen, first_s=round(first, 1), left_s=round(left, 1))
+            return await _run_cancellable(_make_comm, left)
 
     try:
-        mp3_data, boundaries = asyncio.run(_fetch())
+        mp3_data, boundaries = asyncio.run(_with_one_retry())
+    except EdgeCancelled:
+        diagnostics.log_event("SPEECH", "Edge Neural TTS cancelled after the local voice answered",
+                              level="INFO", voice=chosen)
+        raise
+    except asyncio.TimeoutError:
+        if synthesis_cancelled():
+            raise EdgeCancelled() from None
+        diagnostics.log_event("SPEECH", "Edge Neural TTS timeout", level="WARNING", voice=chosen,
+                              timeout_s=budget_s)
+        raise HTTPException(504, "Microsoft Edge Neural TTS a dépassé le délai imparti.") from None
     except Exception as exc:
+        if synthesis_cancelled():
+            raise EdgeCancelled() from None
         diagnostics.log_event("SPEECH", "Edge Neural TTS error", level="WARNING", voice=chosen, error=type(exc).__name__)
         raise HTTPException(502, "Impossible de joindre Microsoft Edge Neural TTS.") from None
+
     if not mp3_data:
         raise HTTPException(502, "Audio Edge Neural TTS vide.")
     try:
@@ -262,6 +540,18 @@ def edge_read_aloud(text: str, voice_id: str = "", rate: float = 1.0, language: 
         diagnostics.log_event("SPEECH", "Edge MP3->WAV decode error", level="WARNING", error=str(exc))
         raise HTTPException(502, "Décodage audio Edge Neural TTS impossible.") from None
     wav_duration = max(0.0, (len(wav_data) - 44) / (24000.0 * 2.0))
+    with _EDGE_WARM_LOCK:
+        _EDGE_LAST_SUCCESS[key] = time.monotonic()
+    if not _warm:
+        # Agent 8 (owner logs, 22 Dec): a warm-up counted as use, so the keeper's own
+        # warm-ups kept the voice "recently used" for ever and called Edge every ~13 s for
+        # hours after the last lesson (1 221 calls), wearing the free voice's quota. Only a
+        # real reading keeps the voice warm now; the keeper stops after its idle time.
+        try:
+            from . import study_store
+            _remember_voice(key, language, voice_id, study_store.profile.get())
+        except Exception:  # noqa: BLE001
+            pass
     word_timings = align_edge_word_boundaries(spoken_text, boundaries, wav_duration)
     label = edge_voice_label(chosen)
     diagnostics.log_event(

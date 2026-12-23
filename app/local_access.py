@@ -46,7 +46,37 @@ class LocalAccess:
             profile_token = study_store.profile.set(key)
             model_token = model.model_choice.set(selected)
             provider_token = model.remote_provider.set(provider)
-            remote_token = model.remote_consent.set(headers.get(b"x-study-remote-consent") == b"yes")
+            remote_header = headers.get(b"x-study-remote-consent")
+            remote_state = ("granted" if remote_header == b"yes"
+                            else "denied" if remote_header in {b"no", b"false", b"0"}
+                            else None)
+            if remote_state is None and scope["path"].startswith("/study"):
+                # Round 10 owner test (2026-12-21, video 5): with "cloud préféré" chosen and
+                # sending excerpts authorized in the settings, lessons were still prepared by
+                # the local model, because only questions carried the per-action consent.
+                # That persistent settings authorization now covers the study requests too;
+                # an explicit "no" from the page still wins, and the spend cap still applies.
+                try:
+                    from . import budget
+                    cfg = budget.load_config()
+                    if cfg.get("mode") == "high_quality" and cfg.get("remote_authorized"):
+                        remote_state = "granted"
+                except Exception:
+                    pass
+            remote_state_token = model.remote_consent_state.set(remote_state)
+            remote_token = model.remote_consent.set(remote_state == "granted")
+            if remote_state == "granted" and provider == "ollama":
+                try:
+                    from . import budget
+                    cfg = budget.load_config()
+                    if (cfg.get("mode") in {"hybrid", "high_quality"}
+                            and cfg.get("remote_authorized")):
+                        routed = budget.resolve_provider_for_agent("pedagogy")
+                        if routed != "ollama":
+                            provider = routed
+                            model.remote_provider.set(provider)
+                except Exception:
+                    pass
 
             is_cloudbench = scope["path"].startswith("/cloudbench")
 
@@ -63,16 +93,17 @@ class LocalAccess:
                         message["headers"] += [
                             (b"cache-control", b"no-store"), (b"x-content-type-options", b"nosniff"),
                             (b"x-frame-options", b"DENY"), (b"referrer-policy", b"strict-origin-when-cross-origin"),
-                            (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self'; "
-                             b"img-src 'self' blob: https://i.ytimg.com; media-src 'self' blob:; "
+                            (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                             b"img-src 'self' data: blob: https://i.ytimg.com; media-src 'self' blob:; "
                              b"frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com; "
-                             b"object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
+                             b"object-src 'none'; base-uri 'self'; frame-ancestors 'none'"),
                         ]
                 await send(message)
 
             try:
                 await self.app(scope, receive, secure_send)
             finally:
+                model.remote_consent_state.reset(remote_state_token)
                 model.remote_consent.reset(remote_token)
                 model.remote_provider.reset(provider_token)
                 model.model_choice.reset(model_token)

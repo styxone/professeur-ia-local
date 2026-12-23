@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import audio_clean, diagnostics, pronunciation
+from . import audio_clean, diagnostics, pronunciation, storage
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -34,8 +34,8 @@ _loaded_paths: tuple[Path, Path] | None = None
 
 def _search_dirs() -> list[Path]:
     dirs = [
+        storage.HOME / "models" / "kokoro",
         PROJECT_ROOT / ".models" / "kokoro",
-        Path.home() / ".professeur_ia" / "models" / "kokoro",
     ]
     custom = os.environ.get("PROFESSEUR_KOKORO_DIR", "").strip()
     if custom:

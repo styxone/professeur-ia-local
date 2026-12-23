@@ -1,0 +1,11 @@
+{
+  "schema": "professoria-tessdata/1",
+  "note": "Tesseract language data used by image-only PDF OCR (OCR_LANGUAGES default fra+eng). Hashes pinned from the verified local copies (tessdata_fast variant by size). Upstream byte identity has not been re-downloaded for this pin: NOT_TESTED.",
+  "variant": "tessdata_fast",
+  "licence": "Apache-2.0 (tesseract-ocr/tessdata_fast)",
+  "install_dir": ".models/tessdata",
+  "files": [
+    {"file": "fra.traineddata", "bytes": 1130365, "sha256": "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca"},
+    {"file": "eng.traineddata", "bytes": 4113088, "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"}
+  ]
+}

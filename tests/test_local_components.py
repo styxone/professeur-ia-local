@@ -66,9 +66,18 @@ def test_real_ollama_study():
     print("Leçon:", reply["answer"])
     assert reply["sources"] == [1]
     assert re.search(r"24\s*(?:h|heure)", reply["answer"], re.I) and "365" in reply["answer"]
+    # R8C-NEW-17: the lesson ends with a pending comprehension question, so a follow-up
+    # question goes through the adaptive dialogue. Page 1 does not say which planet is
+    # closest to the Sun; the real model answered "Vénus" or "la Terre" (12/12) and the
+    # reply was published. A follow-up may only state what the course supports: here the
+    # right answer is Mercure (page 2) or a plain "the passage does not say".
     followup = request("POST", "/study/tutor", json={**context, "mode": "next", "session": reply["session"],
-                       "question": "Quel astre la Terre orbite-t-elle ?", "pages": [1]}).json()
-    assert followup["session"] == reply["session"] and "soleil" in followup["answer"].lower()
+                       "question": "Quelle est la planète la plus proche du Soleil ?", "pages": [1]}).json()
+    print("Suite:", followup["answer"])
+    answer = followup["answer"].lower()
+    assert followup["session"] == reply["session"]
+    assert "mercure" in answer or "ne permet pas de répondre" in answer
+    assert not re.search(r"(?:vénus|venus|la terre)[^.?!]*plus proche du soleil|plus proche du soleil[^.?!]*(?:vénus|venus|la terre)", answer)
 
 
 @pytest.mark.skipif(not os.getenv("TEST_REAL_OLLAMA"), reason="Ollama model not enabled for this run")

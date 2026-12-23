@@ -1,7 +1,7 @@
 /* Interactive first-launch spotlight onboarding tour for Professeur IA Local.
  * Pure vanilla JS + CSSOM (zero inline style attributes, 100% strict CSP compliant). */
 (() => {
-  const STORAGE_KEY = "profia_onboarding_done_v1";
+  const STORAGE_KEY = "profia_onboarding_done_v2";  // v2 (2026-12-22): tour updated, shown once again
   const VOICE_KEY = "profia_onboarding_voice_v1";
 
   const STEPS = [
@@ -12,8 +12,8 @@
       badgeEn: "Welcome · Guided Tour",
       titleFr: "Bonjour ! Je suis votre Professeur IA",
       titleEn: "Hello! I am your AI Professor",
-      bodyFr: "Bienvenue sur Professeur IA ! En moins d’une minute, je vais vous montrer à quoi sert chaque bouton principal pour importer vos cours, lancer une leçon interactive et étudier avec la voix ou les schémas IA.",
-      bodyEn: "Welcome to Professeur IA! In under a minute, I will walk you through every main button so you can import courses, launch an interactive lesson, and study with voice and AI visuals.",
+      bodyFr: "Bienvenue sur Professeur IA ! En une minute, je vous montre les boutons principaux : importer un cours, suivre une leçon au tableau avec le professeur, lui parler, faire un quiz et retrouver vos notes.",
+      bodyEn: "Welcome to Professeur IA! In one minute, I will show you the main buttons: import a course, follow a lesson on the board with the professor, talk with them, take a quiz and find your notes.",
       tipFr: "Astuce : utilisez les flèches ← / → du clavier, ou activez la lecture vocale 🔊 ci-dessous pour m’écouter expliquer chaque bouton.",
       tipEn: "Tip: use the ← / → keyboard arrows, or toggle voice narration 🔊 below to hear me explain each button aloud.",
     },
@@ -87,11 +87,11 @@
       prefer: "right",
       badgeFr: "Paramètres · Voix & Gemini",
       badgeEn: "Settings · Voice & Gemini",
-      titleFr: "Choisir la voix (Edge, Kokoro hors-ligne, Piper ou Gemini)",
-      titleEn: "Choose reading voice (Edge, offline Kokoro, Piper, or Gemini)",
-      bodyFr: "Sélectionnez votre voix de lecture : Microsoft Edge Neural (Vivienne, Rémy — gratuit, synchro mot-à-mot exacte), Kokoro Neural (100 % local hors-ligne, zéro quota, qualité studio), ou Piper. Le fond d’écran animé se choisit aussi juste en dessous.",
-      bodyEn: "Pick your voice engine: Microsoft Edge Neural (free, exact word-level karaoke sync), Kokoro Neural (100% offline, zero quota, studio quality), or Piper. You can also choose your animated backdrop right below.",
-      tipFr: "Si Gemini ne répond plus, le bouton « 🔧 Réparer Gemini » le rétablit en 1 clic.",
+      titleFr: "Choisir la voix du professeur",
+      titleEn: "Choose the professor’s voice",
+      bodyFr: "En ligne, les voix Microsoft Edge sont gratuites et suivent le texte mot à mot : Vivienne, Denise, Rémy ou Henri en français, Emma ou Andrew en anglais. Sans Internet, Professeur IA passe tout seul sur les voix Piper installées sur votre PC (Siwis en français, Lessac en anglais).",
+      bodyEn: "Online, the Microsoft Edge voices are free and follow the text word by word: Vivienne, Denise, Rémy or Henri in French, Emma or Andrew in English. Without Internet, Professeur IA switches by itself to the Piper voices installed on your PC (Siwis in French, Lessac in English).",
+      tipFr: "Pour un professeur homme, essayez Rémy ou Henri en français et Andrew en anglais.",
       tipEn: "If Gemini ever stops responding, click “🔧 Repair Gemini” to restore it in 1 click.",
     },
     {
@@ -103,7 +103,7 @@
       badgeEn: "Settings · Local AI",
       titleFr: "IA locale (Ollama) — 100 % hors ligne et privé",
       titleEn: "Local AI (Ollama) — 100% offline & private",
-      bodyFr: "Si vous utilisez Ollama sur votre PC, sélectionnez ici votre modèle local (llama3.2, qwen2.5, gemma3…) et votre voix locale de secours. Aucune donnée ne quitte votre ordinateur.",
+      bodyFr: "L’IA locale tourne sur votre PC avec Ollama : qwen3:8b pour enseigner, et des modèles plus légers (llama3.2, gemma3, phi4-mini) qui prennent le relais si la carte graphique est trop chargée. Aucune donnée ne quitte votre ordinateur.",
       bodyEn: "When running Ollama on your computer, pick your installed local model (llama3.2, qwen2.5, gemma3…) and offline backup voice here. Nothing leaves your PC.",
     },
     {
@@ -113,10 +113,10 @@
       prefer: "left",
       badgeFr: "Paramètres · IA en ligne & Mises à jour",
       badgeEn: "Settings · Online AI & Updates",
-      titleFr: "Clés API gratuites (Gemini / Groq) et Mise à jour GitHub",
-      titleEn: "Free API Keys (Gemini / Groq) & GitHub Update",
-      bodyFr: "Basculez sur « IA en ligne » pour coller votre clé gratuite Google Gemini ou Groq (chiffrée localement via DPAPI) afin de débloquer les schémas et illustrations IA HD. En bas à gauche de cette fenêtre, le bouton « 🔄 Mettre à jour (GitHub) » installe les nouveautés en 1 clic.",
-      bodyEn: "Switch to “Online AI” to enter your free Google Gemini or Groq API key (locally encrypted via DPAPI) for fast tutoring and HD AI diagrams. At the bottom left of this window, “🔄 Check & Install Update” updates Professeur IA in 1 click.",
+      titleFr: "IA en ligne (DeepSeek) et clés API",
+      titleEn: "Online AI (DeepSeek) & API keys",
+      bodyFr: "En mode hybride, DeepSeek enseigne et vérifie plus vite, avec un plafond de dépenses que vous fixez, et l’IA locale prend le relais en cas de panne. Les clés (DeepSeek, Qwen, Groq, Gemini) sont chiffrées sur votre PC.",
+      bodyEn: "In hybrid mode, DeepSeek teaches and checks faster, within a spending cap you set, and local AI takes over if it fails. Keys (DeepSeek, Qwen, Groq, Gemini) are encrypted on your PC.",
       tipFr: "N’oubliez pas de cliquer sur « Appliquer » après une modification.",
       tipEn: "Remember to click “Apply” after changing any setting.",
     },
@@ -124,13 +124,13 @@
       id: "studyNav",
       selector: ".study-nav",
       prefer: "right",
-      badgeFr: "Ateliers & Examens",
-      badgeEn: "Study Tools & Exams",
-      titleFr: "Quiz, Simulateur d’examen (/1000), Fiches SM-2 et Notes",
-      titleEn: "Quizzes, Certification Exam (/1000), SM-2 Cards & Notes",
-      bodyFr: "Cette barre regroupe tous vos ateliers : Professeur, Conversation vocale, Quiz (avec annonce vocale et débriefing automatique), Mode Examen Certification (minuteur, drapeau 🚩 À revoir, score /1000, bilan PDF), Fiches SM-2 (alimentées automatiquement par vos erreurs !), Résumé, Podcast, Notes (export Markdown & PDF) et Progression.",
-      bodyEn: "This rail holds all your study workshops: Tutor, Live Voice, Quizzes (with spoken intro and automatic debrief), Certification Exam Simulator (countdown timer, 🚩 flag for review, /1000 score, PDF report), SM-2 Flashcards (auto-fed by your quiz mistakes!), Summary, Podcast, Notes (Markdown & PDF export), and Progress.",
-      tipFr: "Le bouton « ⊟ Icônes » tout en haut compacte ce menu — et un bouton identique existe aussi dans le menu du milieu !",
+      badgeFr: "Options du professeur",
+      badgeEn: "Professor options",
+      titleFr: "Les options s’ouvrent en grand au milieu",
+      titleEn: "Options open large in the middle",
+      bodyFr: "Cliquez sur une option de ce menu : elle s’ouvre dans la grande zone du milieu. Professeur (questions et leçon), Conversation (vous parlez au professeur, qui s’affiche en grand), Quiz (huit types : choix unique, plusieurs réponses, vrai ou faux, mot manquant, associer, remettre dans l’ordre, réponse courte, cas pratique), Fiches, Résumé (table des matières ou détaillé), Audio, Notes, Carte mentale tirée du cours, et Progression.",
+      bodyEn: "Click an option in this menu: it opens in the large middle area. Tutor (questions and lessons), Conversation (you talk to the professor, shown large), Quiz (eight types: single choice, several answers, true or false, missing word, matching, put in order, short answer, practical case), Cards, Summary (table of contents or detailed), Audio, Notes, course mind map, and Progress.",
+      tipFr: "Les quiz sont tirés des phrases du cours et corrigés avec la phrase exacte. « ⊟ Icônes » réduit ce menu.",
       tipEn: "Use “Icons only” at the top to collapse this rail — the center course menu has the same icon-only toggle!",
     },
     {
@@ -141,7 +141,7 @@
       badgeEn: "Professor Avatar",
       titleFr: "Choisir votre professeur animé (icône 🎭)",
       titleEn: "Pick your animated professor (🎭 icon)",
-      bodyFr: "Cliquez sur l’icône « 🎭 » pour choisir votre professeur (Nova & Atlas, Aria & Léo en 60 FPS avec synchronisation labiale, Temi, ou votre propre photo/vidéo). Survolez l’icône pour voir l’avatar actif.",
+      bodyFr: "Cliquez sur « 🎭 » pour choisir votre professeur, femme ou homme. Pendant la leçon, il se place dans un coin du tableau : faites-le glisser où vous voulez, sa place est retenue.",
       bodyEn: "Click the “🎭” icon to choose your professor (Nova & Atlas, Aria & Leo at 60 FPS with lip-sync, Temi, or your own photo/video). Hover the icon to see the active avatar.",
     },
     {
@@ -172,11 +172,11 @@
       prefer: "bottom",
       badgeFr: "Lecteur interactif & Schémas",
       badgeEn: "Interactive Reader & Diagrams",
-      titleFr: "Cours interactif, Paragraphes cliquables et Schémas plein écran",
-      titleEn: "Interactive Course, Clickable Paragraphs & Fullscreen Diagrams",
-      bodyFr: "Dans la vue document : utilisez « ⊟ Icônes » pour compacter la barre du milieu, et naviguez avec « ◀ / ▶ » ou « ⏮️ Étape précédente · ▶️ Continuer · ⏭️ Étape suivante » (changer de page coupe immédiatement l’ancienne explication pour expliquer la nouvelle). Cliquez sur n’importe quel paragraphe pour « 💬 Demander au professeur », « 💡 Exemple » ou « ⭐ Noter » (surlignage persistant).",
-      bodyEn: "In Document View: toggle “Icons only” for a compact toolbar, and navigate with “◀ / ▶” or “⏮️ Previous step · ▶️ Continue · ⏭️ Next step” (switching pages immediately stops the old explanation and starts teaching the new one). Click any paragraph to “💬 Ask the professor”, get an “💡 Example”, or “⭐ Note” with persistent highlighting.",
-      tipFr: "Astuce : les schémas IA passent automatiquement en plein écran pendant leur explication, et vous pouvez cliquer directement sur une zone du schéma pour la faire réexpliquer !",
+      titleFr: "« Vue document » : le cours au milieu",
+      titleEn: "“Document view”: the course in the middle",
+      bodyFr: "Ce bouton remet votre document au milieu de l’écran ; un clic sur une option à droite le referme. Dans la vue document, naviguez avec « ◀ / ▶ » ou « ⏮️ Étape précédente · ▶️ Continuer · ⏭️ Étape suivante », et cliquez sur un paragraphe pour « 💬 Demander au professeur », « 💡 Exemple » ou « ⭐ Noter ».",
+      bodyEn: "This button brings your document back to the middle of the screen; clicking an option on the right closes it. In document view, move with “◀ / ▶” or “⏮️ Previous step · ▶️ Continue · ⏭️ Next step”, and click a paragraph to “💬 Ask the professor”, get an “💡 Example” or “⭐ Note” it.",
+      tipFr: "Le « Sommaire » reste caché au début du cours ; ouvrez-le quand vous voulez.",
       tipEn: "Tip: AI diagrams automatically open fullscreen while being explained, and you can click any zone directly on a diagram to have the professor re-explain that part!",
     },
     {
@@ -187,7 +187,7 @@
       badgeEn: "Answer Mode",
       titleFr: "Chat avec la source ou Chat libre avec l’IA",
       titleEn: "Chat with Source vs. Free AI Chat",
-      bodyFr: "En mode « Chat avec la source », le professeur répond strictement d’après votre cours en citant les pages [Page N]. Passez sur « Chat avec l’IA » pour poser n’importe quelle question hors programme.",
+      bodyFr: "En mode « Chat avec la source », le professeur répond d’après votre cours. Si le cours n’en parle pas, il le dit, puis répond quand même en précisant « En dehors du cours ». « Chat avec l’IA » sert aux questions libres sur n’importe quel sujet.",
       bodyEn: "In “Chat with source”, the professor answers strictly from your course with [Page N] citations. Switch to “Chat with AI” for open-ended questions on any topic.",
     },
     {
@@ -198,7 +198,7 @@
       badgeEn: "Guided Lesson",
       titleFr: "Lancer un cours guidé étape par étape",
       titleEn: "Start a step-by-step guided lesson",
-      bodyFr: "Cliquez sur « Commencer une leçon » pour que le professeur annonce le plan complet à voix haute et vous explique chaque chapitre pas à pas, suivi automatiquement d’un mini-quiz (ou des vraies questions officielles sur les pages de vérification des connaissances).",
+      bodyFr: "Cliquez sur « Commencer une leçon » : le professeur commence tout de suite par la première notion, au tableau, comme une présentation. Il explique, donne des exemples et dessine des schémas tirés du cours. Vous pouvez l’interrompre au micro ; il répond puis reprend là où il s’était arrêté.",
       bodyEn: "Click “Start a lesson” so the professor announces the roadmap aloud and teaches each chapter step by step, automatically followed by a mini-quiz (or real official interactive questions on Knowledge Check units).",
     },
     {

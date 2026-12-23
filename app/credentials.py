@@ -60,6 +60,68 @@ def elevenlabs_key_file():
     return key_file().with_suffix(".elevenlabs.dpapi")
 
 
+def deepseek_key_file():
+    return key_file().with_suffix(".deepseek.dpapi")
+
+
+def qwen_key_file():
+    return key_file().with_suffix(".qwen.dpapi")
+
+
+def _provider_file(provider: str) -> Path:
+    mapping = {
+        "gemini": key_file,
+        "groq": groq_key_file,
+        "deepseek": deepseek_key_file,
+        "qwen": qwen_key_file,
+    }
+    if provider not in mapping:
+        raise ValueError(f"Fournisseur non pris en charge : {provider}")
+    return mapping[provider]()
+
+
+def save_named_provider_key(provider: str, secret: str) -> None:
+    clean = (secret or "").strip()
+    if len(clean) < 8 or len(clean) > 2048 or any(ch in clean for ch in ("\r", "\n")):
+        raise ValueError("Format de clé API invalide.")
+    target = _provider_file(provider)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    blob = protect(clean.encode("utf-8"), decrypt=False)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_bytes(blob)
+    tmp.replace(target)
+
+
+def load_named_provider_key(provider: str) -> str:
+    env_map = {
+        "gemini": "GEMINI_API_KEY",
+        "groq": "GROQ_API_KEY",
+        "deepseek": "DEEPSEEK_API_KEY",
+        "qwen": "QWEN_API_KEY",
+    }
+    try:
+        target = _provider_file(provider)
+        if target.is_file():
+            raw = protect(target.read_bytes(), decrypt=True).decode("utf-8").strip()
+            if raw:
+                return raw
+    except Exception:
+        pass
+    return os.getenv(env_map.get(provider, ""), "").strip()
+
+
+def has_named_provider_key(provider: str) -> bool:
+    return bool(load_named_provider_key(provider))
+
+
+def delete_named_provider_key(provider: str) -> bool:
+    target = _provider_file(provider)
+    if target.is_file():
+        target.unlink()
+        return True
+    return False
+
+
 def gemini_key():
     if os.name == "nt":
         path = key_file()

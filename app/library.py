@@ -8,14 +8,17 @@ import os
 import re
 import socket
 import ssl
+import threading
+import time
 from html.parser import HTMLParser
+from time import perf_counter
 from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, StrictBool
 
-from . import comptia, credentials, core, diagnostics, gemini_live, kokoro_tts, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, updater, web_study
+from . import comptia, course_preparation, course_source, credentials, core, diagnostics, gemini_live, kokoro_tts, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, updater, voice_consent, voice_fallback, web_study
 
 router = APIRouter()
 
@@ -26,6 +29,16 @@ class Speech(BaseModel):
     voice: str = Field(default="", max_length=150)
     rate: float = Field(default=1.0, ge=0.8, le=1.2)
     engine: Literal["local", "kokoro", "edge", "gemini", "openai", "elevenlabs"] = "local"
+    # Explicit "strictly local" preference: never fall back to a remote voice.
+    local_only: bool = False
+    # CL-R8-13: clips of one lesson share a voice session so the voice that answered
+    # the first clip keeps speaking (no Vivienne <-> Siwis switch inside a lesson).
+    voice_session: str = Field(default="", max_length=80)
+
+
+class VoiceConsent(BaseModel):
+    consent: StrictBool
+    providers: list[str] | None = None
 
 
 class Podcast(learning.StudyRequest):
@@ -552,11 +565,13 @@ def settings():
         provider: bool(
             credentials.gemini_key() if provider == "gemini"
             else credentials.groq_key() if provider == "groq"
+            else credentials.has_named_provider_key(provider) if provider in {"deepseek","qwen"}
             else os.getenv(config[1], "").strip()
         )
         for provider, config in model.CHAT_PROVIDERS.items()
     }
     return {"models": models, "default_model": model._default_local_model() if models else "llama3.2:3b",
+            "progressive_lessons": os.getenv("PROFESSEUR_DOCUMENTARY_INTEGRATION") == "1",
             "voices": voices, "online": online, "google_search": web_study.google_enabled(), "gemini_read_aloud": online["gemini"],
             "edge_tts": remote_tts.edge_available(),
             "edge_voices": [{"id": vid, "label": lbl} for vid, lbl in remote_tts.EDGE_VOICES],
@@ -568,7 +583,18 @@ def settings():
             "elevenlabs_voices": [{"id": vid, "label": lbl} for vid, lbl in remote_tts.ELEVENLABS_VOICES],
             "remote": bool(os.getenv("PROFESSEUR_REMOTE_OLLAMA")),
             "semantic_model": os.getenv("OLLAMA_EMBED_MODEL", ""),
-            "links": bool(os.getenv("PROFESSEUR_LINK_HOSTS"))}
+            "links": bool(os.getenv("PROFESSEUR_LINK_HOSTS")),
+            "external_voice_consent": voice_consent.load_consent()}
+
+
+@router.get("/settings/voice-consent")
+def get_voice_consent():
+    return voice_consent.load_consent()
+
+
+@router.post("/settings/voice-consent")
+def update_voice_consent(q: VoiceConsent):
+    return voice_consent.save_consent(q.consent, q.providers)
 
 
 class GeminiCredential(BaseModel):
@@ -693,24 +719,241 @@ def apply_updates():
     return updater.apply_update()
 
 
+EDGE_HEDGE_GRACE_S = float(os.getenv("PROFESSEUR_EDGE_HEDGE_GRACE", "0.30"))
+# Owner decision 2026-12-21 (video 6): Edge Vivienne is the main voice, Piper the fallback.
+# Lesson sentences (200-300 characters) take Edge 1-3 s, so with a 0.30 s grace Piper won
+# every race and the lesson was locked to Piper; Vivienne only came back for a new clip
+# session at the end. The first clip of a lesson now waits up to 1.5 s for Edge; the
+# following clips, fetched while the previous one plays, wait up to 6 s.
+EDGE_FIRST_CLIP_WAIT_S = float(os.getenv("PROFESSEUR_EDGE_FIRST_CLIP_WAIT", "1.5"))
+# Owner video 13: 6 s left no room to retry a stalled Edge connection; the clip is
+# fetched while the previous one plays (10 s and more), so 9 s keeps Vivienne.
+EDGE_NEXT_CLIP_WAIT_S = float(os.getenv("PROFESSEUR_EDGE_NEXT_CLIP_WAIT", "9.0"))
+# Owner video 7: an answer's first sentence (no lesson session) still had 1.5 s. Once Edge
+# has answered recently (warm connection), a first clip may wait a little longer.
+EDGE_WARM_FIRST_CLIP_WAIT_S = float(os.getenv("PROFESSEUR_EDGE_WARM_FIRST_CLIP_WAIT", "3.0"))
+EDGE_WARM_WINDOW_S = 600.0
+EDGE_HEDGE_MAX_WORKERS = max(1, int(os.getenv("PROFESSEUR_EDGE_HEDGE_MAX_WORKERS", "2")))
+_EDGE_HEDGE_SLOTS = threading.BoundedSemaphore(EDGE_HEDGE_MAX_WORKERS)
+EDGE_HEDGE_WORKER_NAME = "edge-hedge-worker"
+
+
+_VOICE_SESSION_TTL_S = 1800.0
+_VOICE_SESSION_MAX = 256
+_voice_sessions: dict = {}
+_voice_sessions_lock = threading.Lock()
+
+
+def voice_session_engine(session: str, language: str) -> str:
+    """Engine locked for this lesson voice session ("edge", "local" or "")."""
+    if not session:
+        return ""
+    now = time.monotonic()
+    with _voice_sessions_lock:
+        item = _voice_sessions.get((session, language))
+        if item and now - item[1] <= _VOICE_SESSION_TTL_S:
+            _voice_sessions[(session, language)] = (item[0], now)
+            return item[0]
+        _voice_sessions.pop((session, language), None)
+    return ""
+
+
+def lock_voice_session(session: str, language: str, engine: str) -> None:
+    if not session or engine not in {"edge", "local"}:
+        return
+    with _voice_sessions_lock:
+        if (session, language) not in _voice_sessions and len(_voice_sessions) >= _VOICE_SESSION_MAX:
+            oldest = min(_voice_sessions, key=lambda key: _voice_sessions[key][1])
+            _voice_sessions.pop(oldest, None)
+        _voice_sessions.setdefault((session, language), (engine, time.monotonic()))
+
+
+def hedged_edge_workers() -> int:
+    """Live Edge hedge workers (Round 8 AUD-R8-01 lifecycle telemetry)."""
+    return sum(1 for row in threading.enumerate() if row.name == EDGE_HEDGE_WORKER_NAME)
+
+
+def _local_fallback_voice(language: str, requested: str = "") -> str:
+    """Authorized local fallback voice (Round 8 AUD-R8-02 / AUD-R8-04).
+
+    Piper speaks both languages when installed (French Siwis measured at ~160 ms
+    warm against ~650 ms for the Windows SAPI subprocess, which the learner pays
+    on every first sentence). Windows SAPI stays the emergency engine when Piper
+    fails, and remains the identity reported for that path. An explicitly requested
+    voice is always honoured (its failure stays a 503, never a silent switch).
+    """
+    chosen = (requested or "").strip()
+    if chosen:
+        return chosen
+    code = str(language or "").strip().lower()[:2]
+    if code == "fr" and "Piper Siwis" in {row["name"] for row in media.piper_voices()}:
+        return "Piper Siwis"
+    return ""
+
+
+def _local_fallback_audio(q: Speech) -> tuple:
+    """Local audio plus the identity of the engine that really spoke."""
+    voice = _local_fallback_voice(q.language, q.voice)
+    try:
+        audio = media.synthesize("speak", q.language, q.text, voice, q.rate)
+    except HTTPException:
+        if not voice or (q.voice or "").strip():
+            raise
+        audio = media.synthesize("speak", q.language, q.text, "", q.rate)
+        voice = ""
+    return audio, media.local_engine_identity(q.language, voice)
+
+
+def _hedged_edge_speech(q: Speech) -> dict:
+    """Race the authorized Edge voice against the local voice, cancelling the loser.
+
+    Both syntheses start together. The local voice is returned as soon as it is
+    ready; Edge wins (and stays the preferred voice) when it finishes inside the
+    short grace window after the local audio. When the local audio has already
+    been returned, the superseded Edge attempt is cancelled through its synthesis
+    scope so its socket, thread and audio buffer are released immediately
+    (Round 8 AUD-R8-01). The number of concurrent hedge workers is bounded and a
+    cancelled attempt is never counted as an online-provider failure.
+    """
+    box = {}
+    cancel = threading.Event()
+    locked = voice_session_engine(q.voice_session, q.language)
+    # A clip after the first one of a lesson (any recorded engine) is fetched during the
+    # previous clip's playback, so it can afford to wait for Edge.
+    later_clip = bool(q.voice_session) and locked in {"edge", "local"}
+    if later_clip:
+        edge_wait = EDGE_NEXT_CLIP_WAIT_S
+    elif voice_fallback.recent_success(q.language, EDGE_WARM_WINDOW_S):
+        edge_wait = max(EDGE_FIRST_CLIP_WAIT_S, EDGE_WARM_FIRST_CLIP_WAIT_S)
+    else:
+        edge_wait = EDGE_FIRST_CLIP_WAIT_S
+    slots = _EDGE_HEDGE_SLOTS
+    if not slots.acquire(blocking=False):
+        return {"engine": "local", "audio": None, "voice": "", "timings": None, "reason": "edge_busy"}
+
+    def edge_worker():
+        try:
+            with remote_tts.synthesis_scope(cancel):
+                remote_tts.set_synthesis_budget(edge_wait)
+                audio, voice, timings = remote_tts.edge_read_aloud(q.text, q.voice, q.rate, q.language)
+            # CL-R8-12: publish the result in ONE store. Three separate stores let the
+            # request thread see "audio" before "voice"/"timings" and raise KeyError.
+            box["result"] = (audio, voice, timings)
+            voice_fallback.record_success(voice, q.language)
+        except remote_tts.EdgeCancelled:
+            box["cancelled"] = True
+            voice_fallback.record_cancel(q.language)
+        except HTTPException as exc:
+            box["error"] = exc
+            if exc.status_code == 504:
+                # Owner video 7: a sentence merely slower than its window is not an Edge
+                # outage; it no longer puts Vivienne in an 8 s pause for the next sentences.
+                voice_fallback.record_cancel(q.language)
+            else:
+                voice_fallback.record_failure(f"edge:{exc.status_code}:{exc.detail}", q.language)
+            diagnostics.log_event("SPEECH", "Edge Neural TTS failed", level="WARNING",
+                                  status=exc.status_code, detail=exc.detail)
+        except Exception as exc:  # noqa: BLE001
+            box["error"] = HTTPException(502, "Impossible de joindre Microsoft Edge Neural TTS.")
+            voice_fallback.record_failure(f"edge:502:{type(exc).__name__}", q.language)
+        finally:
+            slots.release()
+
+    worker = threading.Thread(target=edge_worker, name=EDGE_HEDGE_WORKER_NAME, daemon=True)
+    worker.start()
+    local_audio, local_error = None, None
+    identity = media.local_engine_identity(q.language, "")
+    try:
+        local_audio, identity = _local_fallback_audio(q)
+    except HTTPException as exc:
+        local_error = exc
+    # An Edge-locked lesson waits for Edge up to its own synthesis budget (the clip is
+    # normally prefetched during playback); otherwise Edge gets the short grace window.
+    grace = max(EDGE_HEDGE_GRACE_S, edge_wait)
+    worker.join(grace if local_audio is not None else max(grace, 6.0))
+    result = box.get("result")
+    if result is not None:
+        audio, voice, timings = result
+        lock_voice_session(q.voice_session, q.language, "edge")
+        return {"engine": "edge", "audio": audio, "voice": voice,
+                "timings": timings, "reason": "", "voice_engine": "edge",
+                "voice_id": voice}
+    if local_audio is not None:
+        lock_voice_session(q.voice_session, q.language, "local")
+        # The learner already has audio: stop the losing Edge attempt now.
+        cancel.set()
+        error = box.get("error")
+        reason = f"edge_error:{error.status_code}" if error is not None else (
+            "edge_voice_skipped" if box.get("cancelled") else "edge_slow")
+        return {"engine": "local", "audio": local_audio, "timings": None, "reason": reason,
+                "voice": identity["label"], "voice_engine": identity["engine"],
+                "voice_id": identity["voice_id"]}
+    cancel.set()
+    return {"engine": "local", "audio": None, "voice": "", "timings": None,
+            "reason": "edge_error", "voice_engine": "none", "voice_id": "",
+            "error": box.get("error") or local_error}
+
+
 @router.post("/speech")
 def speech(q: Speech):
+    started = perf_counter()
     exact_timings = None
+    timing_voice = q.voice
+    speech_fallback = False
+    speech_fallback_reason = ""
+    requested_engine = q.engine
+    active_engine_id = ""
     if q.engine == "kokoro":
         try:
             audio, active_voice = kokoro_tts.kokoro_read_aloud(q.text, q.voice, q.rate, q.language)
             active_engine = "kokoro"
+            active_engine_id = "kokoro"
         except HTTPException as exc:
             diagnostics.log_event("SPEECH", "Kokoro local TTS failed", level="WARNING", status=exc.status_code, detail=exc.detail)
             raise
     elif q.engine == "edge":
-        try:
-            audio, active_voice, exact_timings = remote_tts.edge_read_aloud(q.text, q.voice, q.rate, q.language)
-        except HTTPException as exc:
-            diagnostics.log_event("SPEECH", "Edge Neural TTS failed", level="WARNING", status=exc.status_code, detail=exc.detail)
-            raise
-        active_engine = "edge"
+        voice_consent.require_external_voice_consent(q, "edge")
+        allowed, allow_reason = voice_fallback.edge_allowed(q.language)
+        outcome = _hedged_edge_speech(q) if allowed else None
+        if outcome is not None and outcome.get("engine") == "edge":
+            audio, active_voice = outcome["audio"], outcome["voice"]
+            exact_timings = outcome["timings"]
+            active_engine = "edge"
+            active_engine_id = "edge"
+        else:
+            # Owner-approved automatic Viviane -> offline Piper/local fallback.
+            # Consent was already checked above; local-only mode never reaches here.
+            reason = allow_reason if outcome is None else outcome["reason"]
+            identity = media.local_engine_identity(q.language, _local_fallback_voice(q.language))
+            if outcome is not None and outcome.get("audio") is not None:
+                audio = outcome["audio"]
+                # The hedge already resolved which local engine spoke for this clip.
+                identity = {"label": outcome.get("voice") or identity["label"],
+                            "engine": outcome.get("voice_engine") or identity["engine"],
+                            "voice_id": outcome.get("voice_id") or identity["voice_id"]}
+            else:
+                try:
+                    audio, identity = _local_fallback_audio(q)
+                except HTTPException:
+                    if outcome is not None and outcome.get("error") is not None:
+                        raise outcome["error"]
+                    raise HTTPException(503, "Voix locale indisponible pour le repli automatique.")
+            active_engine = "local"
+            # Round 8 AUD-R8-03: name the engine that actually spoke (SAPI Windows FR
+            # for the empty-voice French fallback, Piper lessac for English).
+            active_voice = identity["label"]
+            active_engine_id = identity["engine"]
+            timing_voice = ""
+            speech_fallback = True
+            speech_fallback_reason = reason
+            if reason != "voice_session_local":   # a locked lesson voice is not a fallback event
+                voice_fallback.record_fallback(reason, q.language)
+            diagnostics.log_event("SPEECH", "Automatic online-to-local voice fallback", level="WARNING",
+                                  requested_engine="edge", active_engine="local",
+                                  local_engine=identity["engine"], local_voice=identity["voice_id"],
+                                  language=q.language, reason=reason)
     elif q.engine == "gemini":
+        voice_consent.require_external_voice_consent(q, "gemini")
         key = credentials.gemini_key()
         try:
             gemini_live.validate(key, model.remote_consent.get(), audio_input=False)
@@ -719,8 +962,10 @@ def speech(q: Speech):
             diagnostics.log_event("SPEECH", "Gemini TTS failed", level="WARNING", status=exc.status_code, detail=exc.detail)
             raise
         active_engine = "gemini"
+        active_engine_id = "gemini"
         active_voice = gemini_live.last_tts_voice_label() or "Gemini"
     elif q.engine == "openai":
+        voice_consent.require_external_voice_consent(q, "openai")
         if not model.remote_consent.get():
             raise HTTPException(403, "L’envoi du texte à OpenAI exige votre accord explicite.")
         try:
@@ -729,7 +974,9 @@ def speech(q: Speech):
             diagnostics.log_event("SPEECH", "OpenAI TTS failed", level="WARNING", status=exc.status_code, detail=exc.detail)
             raise
         active_engine = "openai"
+        active_engine_id = "openai"
     elif q.engine == "elevenlabs":
+        voice_consent.require_external_voice_consent(q, "elevenlabs")
         if not model.remote_consent.get():
             raise HTTPException(403, "L’envoi du texte à ElevenLabs exige votre accord explicite.")
         try:
@@ -738,16 +985,60 @@ def speech(q: Speech):
             diagnostics.log_event("SPEECH", "ElevenLabs TTS failed", level="WARNING", status=exc.status_code, detail=exc.detail)
             raise
         active_engine = "elevenlabs"
+        active_engine_id = "elevenlabs"
     else:
-        audio = media.synthesize("speak", q.language, q.text, q.voice, q.rate)
-        active_engine = "local"
-        active_voice = (q.voice or "").strip() or ("Piper FR" if q.language == "fr" else "Local Voice")
-    diagnostics.log_event("SPEECH", "Synthesized audio", engine=active_engine, voice=active_voice, lang=q.language, chars=len(q.text))
+        try:
+            audio, identity = _local_fallback_audio(q)
+            active_engine = "local"
+            # Round 8 AUD-R8-03: the label names the engine that really spoke.
+            active_voice = (q.voice or "").strip() or identity["label"]
+            active_engine_id = identity["engine"]
+        except HTTPException as exc:
+            requested_voice = (q.voice or "").strip()
+            generic_voice = (not requested_voice
+                             or requested_voice.casefold() in {"local", "auto", "voix locale",
+                                                               "voix locale (locale)", "local voice"})
+            if (exc.status_code != 503 or not generic_voice or q.local_only
+                    or not remote_tts.edge_available()):
+                diagnostics.log_event("SPEECH", "Local TTS unavailable", level="WARNING", detail=exc.detail,
+                                      local_only=bool(q.local_only))
+                raise
+            # RC-7: local Windows voice missing (common on FR hosts). Fall back to the
+            # free Edge neural voice for the requested language, keeping word timings.
+            edge_ids = {voice[0] for voice in remote_tts.EDGE_VOICES}
+            edge_voice = q.voice if q.voice in edge_ids else ""
+            # AUD-CGPT-05: authorization boundary immediately before any outbound transmission.
+            try:
+                voice_consent.require_external_voice_consent(q, "edge")
+            except HTTPException as consent_exc:
+                diagnostics.log_event("SPEECH", "Local TTS fallback blocked by voice consent",
+                                      level="WARNING", status=consent_exc.status_code)
+                raise
+            try:
+                audio, active_voice, exact_timings = remote_tts.edge_read_aloud(
+                    q.text, edge_voice, q.rate, q.language)
+            except HTTPException as edge_exc:
+                diagnostics.log_event("SPEECH", "Local TTS fallback to Edge failed", level="WARNING",
+                                      detail=edge_exc.detail)
+                raise exc
+            active_engine = "edge"
+            active_engine_id = "edge"
+            diagnostics.log_event("SPEECH", "Local TTS unavailable; Edge Neural fallback",
+                                  level="INFO", lang=q.language, voice=active_voice)
+    elapsed = round(1000 * (perf_counter() - started))
+    diagnostics.log_event("SPEECH", "Synthesized audio", engine=active_engine, engine_id=active_engine_id,
+                          voice=active_voice, lang=q.language, chars=len(q.text), ms=elapsed)
     headers = {
         "X-Speech-Engine": active_engine,
+        "X-Speech-Engine-Id": active_engine_id or active_engine,
         "X-Speech-Voice": active_voice.encode("ascii", "ignore").decode("ascii") or active_engine,
+        "X-Speech-Ms": str(elapsed),
+        "X-Speech-Requested-Engine": str(requested_engine),
+        "X-Speech-Fallback": "1" if speech_fallback else "0",
     }
-    timings = exact_timings if exact_timings else media.compute_word_timings(audio, q.text, q.language, q.voice)
+    if speech_fallback:
+        headers["X-Speech-Fallback-Reason"] = speech_fallback_reason.encode("ascii", "ignore").decode("ascii") or "edge_unavailable"
+    timings = exact_timings if exact_timings else media.compute_word_timings(audio, q.text, q.language, timing_voice)
     if timings:
         headers["X-Word-Timings"] = json.dumps(timings, separators=(",", ":"))
         if exact_timings:
@@ -769,8 +1060,14 @@ def podcast(q: Podcast):
     else:
         passages = learning.materials(doc["chunks"])
     word_budget = {"short": 240, "medium": 480, "long": 760}[q.duration]
-    task = ("Écris un dialogue vivant à deux intervenants pour un podcast pédagogique."
-            if q.format == "podcast" else "Écris un cours audio clair avec une introduction et une récapitulation.")
+    task = (
+        "Écris un dialogue vivant à deux intervenants pour un podcast pédagogique. "
+        "Utilise des phrases courtes, des transitions naturelles, des pauses clairement marquées "
+        "et évite les tournures répétitives, les sigles inexpliqués et les propos non étayés."
+        if q.format == "podcast"
+        else "Écris un cours audio clair avec une introduction, des explications progressives, "
+             "des exemples concrets, des pauses naturelles et une récapitulation."
+    )
     script = core.generate(learning.prompt_for(q, f"{task} Limite à {word_budget} mots. Pas de Markdown.", passages))[:6000]
     payload = {
         "script": script,
@@ -821,13 +1118,27 @@ def delete_document(document_id: str):
     return Response(status_code=204)
 
 
+@router.delete("/documents/{document_id}/podcasts/{key}", status_code=204)
+def delete_podcast(document_id: str, key: str):
+    core.document_or_404(document_id)
+    with store.connect() as db:
+        existing = store.read_item(db, document_id, "podcast", key)
+        if existing is None:
+            raise HTTPException(404, "Podcast introuvable")
+        db.execute(
+            "DELETE FROM study_items WHERE id=? AND document_id=? AND kind='podcast'",
+            (key, document_id),
+        )
+    return Response(status_code=204)
+
+
 @router.get("/documents/{document_id}/pages/{page}")
 def read_page(document_id: str, page: int):
     doc = core.document_or_404(document_id)
-    chunks = [chunk["text"] for chunk in doc["chunks"] if chunk["page"] == page]
+    chunks = [chunk for chunk in doc["chunks"] if chunk["page"] == page]
     if not chunks:
         raise HTTPException(404, "Page ou section indisponible")
-    return {"page": page, "text": chunks[0] + "".join(chunk[180:] for chunk in chunks[1:])}
+    return {"page": page, "text": core.page_texts(chunks).get(page, "")}
 
 
 
@@ -970,6 +1281,31 @@ def _extract_pdf_figures(document_id, doc):
     return figures
 
 
+class CoursePreparationRequest(BaseModel):
+    language: Literal["fr", "en"] = "fr"
+    source_language: Literal["fr", "en"] | None = None
+
+
+@router.post("/documents/{document_id}/prepare")
+def prepare_document(document_id: str, request: CoursePreparationRequest):
+    doc = core.document_or_404(document_id)
+
+    timings = {}
+
+    def prepare():
+        figures = course_preparation.measure(
+            timings, "figures", lambda: _extract_pdf_figures(document_id, doc))
+        result = course_preparation.measure(timings, "source", lambda: course_source.prepare_document(
+            document_id, doc["chunks"], request.language, request.source_language, figures=figures))
+        return {**result, "pages": doc["pages"], "figures": figures}
+
+    result = course_preparation.measure(
+        timings, "total", lambda: course_preparation.prepare_document(prepare))
+    diagnostics.log_event("COURSE_PREPARATION", "Document prepared",
+                          cached=result["cached"], pages=doc["pages"], timings_ms=timings)
+    return {**result, "timings_ms": timings}
+
+
 @router.get("/documents/{document_id}/figures")
 def list_figures(document_id: str):
     doc = core.document_or_404(document_id)
@@ -1045,3 +1381,33 @@ def sync_google_profile_badges(body: GoogleProfileSync):
 @router.delete("/profiles/google")
 def delete_google_profile_badges():
     return profile_badges.disconnect_profile("google")
+
+
+class ResourceProfileBody(BaseModel):
+    profile: Literal["performance", "balanced", "max_quality"]
+
+
+@router.get("/resources/status")
+def get_resource_status():
+    from . import resource_manager
+    try:
+        installed_models = model.tags()
+    except Exception:
+        installed_models = None
+    return resource_manager.get_resource_manager().diagnostics(installed_models=installed_models)
+
+
+@router.post("/resources/profile")
+def set_resource_profile(body: ResourceProfileBody):
+    from . import resource_manager
+    try:
+        installed_models = model.tags()
+    except Exception:
+        installed_models = None
+    res = resource_manager.get_resource_manager().set_profile(
+        resource_manager.ProfileName(body.profile),
+        installed_models=installed_models,
+    )
+    if not res.get("accepted"):
+        raise HTTPException(409, res.get("reason") or "Profil refusé par la politique matérielle")
+    return res

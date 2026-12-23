@@ -35,25 +35,17 @@ def clean_pcm_float32(samples, sample_rate: int, *, neural_local: bool = False):
         x = x - low * (1.0 - alpha_hp * 0.25)
 
     if neural_local:
-        # 3. Gentle high-frequency vocoder de-buzz (smooths metallic VITS/ONNX grain > ~8 kHz)
-        # Lightweight 3-tap FIR [0.14, 0.72, 0.14] — preserves speech clarity while taming hiss
-        if x.size > 4:
-            x = 0.72 * x + 0.14 * np.roll(x, 1) + 0.14 * np.roll(x, -1)
-            x[0] = 0.0
-            x[-1] = 0.0
-
-        # 4. Smooth silence noise-gate (eliminates faint background buzz in pauses between words)
+        # 3. Preserve full vocal brilliance (> 4 kHz) — avoid destructive low-pass muffling.
+        # Gentle silence noise-gate only in deep pauses to eliminate faint vocoder floor buzz.
         win_rms = max(32, int(sr * 0.020))  # 20 ms RMS envelope
         if x.size > win_rms * 2:
             sq = x * x
             csum = np.cumsum(np.insert(sq, 0, 0.0))
             rms = np.sqrt(np.maximum(0.0, (csum[win_rms:] - csum[:-win_rms]) / float(win_rms)))
-            # Pad back to original length
             pad_l = win_rms // 2
             pad_r = x.size - rms.size - pad_l
             env = np.pad(rms, (pad_l, max(0, pad_r)), mode="edge")[: x.size]
-            # Smooth gate curve: -48 dB (0.004) -> quiet floor, -36 dB (0.016) -> full pass
-            gate = np.clip((env - 0.004) / (0.016 - 0.004), 0.08, 1.0)
+            gate = np.clip((env - 0.0025) / (0.010 - 0.0025), 0.15, 1.0)
             x = x * gate
 
     # 5. Anti-clipping soft limiter + clean headroom normalization (target peak 0.88)
@@ -66,13 +58,20 @@ def clean_pcm_float32(samples, sample_rate: int, *, neural_local: bool = False):
         if np.any(over):
             x = np.where(over, np.sign(x) * (0.85 + 0.13 * np.tanh((np.abs(x) - 0.85) / 0.15)), x)
 
-    # 6. 12 ms smooth cosine fade-in & fade-out (zero start/stop pops)
-    fade_n = min(int(sr * 0.012), x.size // 4)
-    if fade_n > 2:
-        t = np.linspace(0.0, math.pi, fade_n, dtype=np.float32)
-        fade = 0.5 * (1.0 - np.cos(t))
-        x[:fade_n] *= fade
-        x[-fade_n:] *= fade[::-1]
+    # 6. Smooth 15 ms cosine fade-in & 28 ms cosine fade-out + 12 ms zero-muted tail
+    # Preserves exact frame count while eliminating Piper/VITS trailing glottal "hic"
+    fade_in = min(int(sr * 0.015), x.size // 4)
+    if fade_in > 2:
+        t_in = np.linspace(0.0, math.pi, fade_in, dtype=np.float32)
+        x[:fade_in] *= 0.5 * (1.0 - np.cos(t_in))
+    tail_mute = min(int(sr * 0.012), x.size // 8)
+    fade_out = min(int(sr * 0.028), (x.size - tail_mute) // 3)
+    if fade_out > 2:
+        t_out = np.linspace(0.0, math.pi, fade_out, dtype=np.float32)
+        end_idx = x.size - tail_mute
+        x[end_idx - fade_out:end_idx] *= 0.5 * (1.0 + np.cos(t_out))
+    if tail_mute > 0:
+        x[-tail_mute:] = 0.0
 
     pcm16 = (np.clip(x, -1.0, 1.0) * 32767.0).astype("<i2")
     return pcm16.tobytes()

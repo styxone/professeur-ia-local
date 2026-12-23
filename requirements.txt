@@ -8,4 +8,4 @@ reportlab>=4,<5
 pypdfium2>=4.30,<6
 websockets>=15,<17
 edge-tts>=7.0,<8
-av>=12,<17
+av>=12,<19

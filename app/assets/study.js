@@ -15,6 +15,11 @@ const notice = text => { byId("status").textContent = text; };
 const remote = () => {
   const provider = applied("onlineProvider");
   const confirmed = byId("remote").checked;
+  if (provider && !state.agentRoutingReady) {
+    byId("remote").checked=false;
+    notice(t("Routage indisponible. Redémarre le serveur V3.2. Mode local actif.", "Restart the V3.2 server. Local mode active."));
+    return false;
+  }
   byId("remote").checked = false;
   if (provider === "ollama") return Boolean(state.settings.remote && confirmed);
   if (!state.settings.online?.[provider]) return false;
@@ -22,14 +27,27 @@ const remote = () => {
     confirmed
     || (provider === "gemini" && applied("rememberGeminiStudy") === "yes")
     || (provider === "groq" && applied("rememberGroqStudy") === "yes")
+    || (provider === "deepseek" && applied("rememberDeepseekStudy") === "yes")
   ) return true;
-  const name = provider === "gemini" ? "Google Gemini" : provider === "groq" ? "Groq" : "Mistral";
+  const name = {gemini:"Google Gemini",groq:"Groq",mistral:"Mistral",deepseek:"DeepSeek",qwen:"Qwen · DashScope"}[provider];
+  if (!name) return false;
   return window.confirm(t(
     "Autoriser l’envoi de la question, d’extraits du cours et de l’historique utile à " + name + " pour cette action ?",
     "Send the question, course excerpts and relevant history to " + name + " for this action?"
   ));
 };
 const translate = [...document.querySelectorAll("[data-en]")].map(node => [node, node.textContent]);
+
+function studyHeaders(requestId = "") {
+  const headers = {"Content-Type": "application/json", "X-Study-Profile": selection()};
+  if (applied("model")) headers["X-Study-Model"] = applied("model");
+  if (requestId) headers["X-Study-Request-Id"] = requestId;
+  if (remote()) {
+    headers["X-Study-Remote-Consent"] = "yes";
+    headers["X-Study-Provider"] = applied("onlineProvider") || "ollama";
+  }
+  return headers;
+}
 
 function node(tag, text, className) {
   const result = document.createElement(tag);
@@ -96,10 +114,12 @@ let queuedVisual = null;
 let guidedLesson = null;
 let queuedLesson = null;
 let lessonStarting = false;
+let programmePreparation = null;
 let courseOutlineChapters = [];
 let activeLessonSeq = 0;
 let activeLessonRunning = false;
 let activeLessonContext = null;
+let chapterQuestions = null;
 
 const processingAvgSec = {
   general: 8,
@@ -332,10 +352,11 @@ function refreshSettings() {
     ["groq", t("Groq · GPT-OSS 20B (gratuit · ultra-rapide)", "Groq · GPT-OSS 20B (free · ultra-fast)")],
     ["gemini", "Gemini Flash-Lite"],
     ["mistral", "Mistral Small"],
+    ["deepseek","DeepSeek"], ["qwen","Qwen · DashScope"],
     ...(remoteEnabled ? [["ollama", t("Ollama distant", "Remote Ollama")]] : [])
   ], localStorage.getItem(preference("onlineProvider")) || "");
   byId("readingEngineRow").hidden = false;
-  const defaultReading = state.settings.edge_tts ? "edge" : (state.settings.kokoro_tts ? "kokoro" : "local");
+  const defaultReading = state.settings.kokoro_tts ? "kokoro" : "local";
   const savedReading = localStorage.getItem(preference("readingEngine")) || defaultReading;
   byId("readingEngine").value = ["edge", "kokoro", "local", "gemini", "openai", "elevenlabs"].includes(savedReading) ? savedReading : defaultReading;
   if (byId("edgeTtsVoice") && state.settings.edge_voices?.length) {
@@ -360,7 +381,9 @@ function refreshSettings() {
   syncRemoteTtsBoxes();
   byId("rememberGeminiStudy").checked = applied("rememberGeminiStudy") === "yes";
   byId("rememberGeminiReading").checked = applied("rememberGeminiReading") === "yes";
+  if (byId("externalVoiceConsent")) byId("externalVoiceConsent").checked = Boolean(state.settings.external_voice_consent?.granted);
   if (byId("rememberGroqStudy")) byId("rememberGroqStudy").checked = applied("rememberGroqStudy") === "yes";
+  if (byId("rememberDeepseekStudy")) byId("rememberDeepseekStudy").checked = applied("rememberDeepseekStudy") === "yes";
   if (byId("allowWebFallback")) byId("allowWebFallback").checked = applied("webFallback") === "yes";
   updateOnlineConsent();
   syncAiModeUi();
@@ -401,6 +424,8 @@ function updateOnlineConsent() {
   status.hidden = !provider;
   status.textContent = provider === "gemini" && ready && applied("rememberGeminiStudy") === "yes"
     ? t("Autorisation Gemini mémorisée pour ce profil.", "Gemini permission remembered for this profile.")
+    : provider === "deepseek" && ready && applied("rememberDeepseekStudy") === "yes"
+    ? t("Autorisation DeepSeek mémorisée pour ce profil (sans fenêtre de confirmation, plafond de dépense maintenu).", "DeepSeek permission remembered for this profile (no confirmation popups, spending cap kept).")
     : provider === "groq" && ready && applied("rememberGroqStudy") === "yes"
     ? t("Autorisation Groq mémorisée pour ce profil (sans fenêtre de confirmation).", "Groq permission remembered for this profile (no confirmation popups).")
     : ready
@@ -412,6 +437,10 @@ function updateOnlineConsent() {
 byId("allowWebFallback")?.addEventListener("change", () => {
   localStorage.setItem(preference("webFallback"), byId("allowWebFallback").checked ? "yes" : "");
 });
+byId("rememberDeepseekStudy")?.addEventListener("change", () => {
+  localStorage.setItem(preference("rememberDeepseekStudy"), byId("rememberDeepseekStudy").checked ? "yes" : "");
+  updateOnlineConsent();
+});
 byId("rememberGroqStudy")?.addEventListener("change", () => {
   localStorage.setItem(preference("rememberGroqStudy"), byId("rememberGroqStudy").checked ? "yes" : "");
   updateOnlineConsent();
@@ -421,7 +450,7 @@ byId("modeLocal").addEventListener("change", () => {
   if (!byId("modeLocal").checked) return;
   byId("onlineProvider").value = "";
   if (byId("readingEngine").value === "gemini") {
-    byId("readingEngine").value = state.settings.edge_tts ? "edge" : "local";
+    byId("readingEngine").value = state.settings.kokoro_tts ? "kokoro" : "local";
     localStorage.setItem(preference("readingEngine"), byId("readingEngine").value);
   }
   localStorage.setItem(preference("onlineProvider"), "");
@@ -513,6 +542,7 @@ bind("applySettings", async () => {
   const elevenKey = elevenField ? elevenField.value.trim() : "";
   if (elevenField) elevenField.value = "";
   byId("applyStatus").textContent = "";
+  const externalVoiceConsent = Boolean(byId("externalVoiceConsent")?.checked);
   if (key) {
     await api("/settings/gemini-key", {data: {key}});
     state.settings.online.gemini = true;
@@ -541,8 +571,12 @@ bind("applySettings", async () => {
     ["elevenlabsVoice", byId("elevenlabsTtsVoice")?.value || ""],
     ["rememberGeminiStudy", byId("rememberGeminiStudy").checked ? "yes" : ""],
     ["rememberGeminiReading", byId("rememberGeminiReading").checked ? "yes" : ""],
-    ["rememberGroqStudy", byId("rememberGroqStudy")?.checked ? "yes" : ""]
+    ["rememberGroqStudy", byId("rememberGroqStudy")?.checked ? "yes" : ""],
+    ["rememberDeepseekStudy", byId("rememberDeepseekStudy")?.checked ? "yes" : ""]
   ]) localStorage.setItem(preference(name), value);
+  state.settings.external_voice_consent = await api("/settings/voice-consent", {
+    data: {consent: externalVoiceConsent, providers: ["edge", "gemini", "openai", "elevenlabs"]}
+  });
   refreshSettings();
   syncConfiguredVoicePill({notify: true});
   if (avatarStyle === "auto" || avatarStyle === "cartoon" || avatarStyle === "anime") applyAvatarStyle(avatarStyle);
@@ -571,7 +605,7 @@ byId("groqKey")?.addEventListener("keydown", event => {
 
 function readingOptions() {
   const onlineMode = Boolean(applied("onlineProvider"));
-  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : (state.settings.kokoro_tts ? "kokoro" : "local"));
+  const chosen = applied("readingEngine") || (state.settings.kokoro_tts ? "kokoro" : "local");
   if (chosen === "kokoro" && state.settings.kokoro_tts) {
     const defK = byId("language")?.value === "en" ? "af_heart" : "ff_siwis";
     return {engine: "kokoro", sendRemote: false, remoteVoice: applied("kokoroVoice") || defK};
@@ -584,21 +618,26 @@ function readingOptions() {
     const allowed = applied("rememberGeminiReading") === "yes"
       || window.confirm(t("Envoyer le texte à lire à Google pour cette lecture ?",
                          "Send the text to Google for this playback?"));
-    return {engine: allowed ? "gemini" : "local", sendRemote: Boolean(allowed)};
+    // A denied remote consent must never be bypassed by an external Edge fallback.
+    return {engine: allowed ? "gemini" : "local", sendRemote: Boolean(allowed), localOnly: !allowed};
   }
   if (chosen === "openai" && state.settings.openai_tts) {
     const allowed = applied("rememberGeminiReading") === "yes"
       || window.confirm(t("Envoyer le texte à lire à OpenAI pour cette lecture ?",
                          "Send the text to OpenAI for this playback?"));
-    return {engine: allowed ? "openai" : "local", sendRemote: Boolean(allowed), remoteVoice: applied("openaiVoice") || "coral"};
+    return {engine: allowed ? "openai" : "local", sendRemote: Boolean(allowed), localOnly: !allowed,
+      remoteVoice: applied("openaiVoice") || "coral"};
   }
   if (chosen === "elevenlabs" && state.settings.elevenlabs_tts) {
     const allowed = applied("rememberGeminiReading") === "yes"
       || window.confirm(t("Envoyer le texte à lire à ElevenLabs pour cette lecture ?",
                          "Send the text to ElevenLabs for this playback?"));
-    return {engine: allowed ? "elevenlabs" : "local", sendRemote: Boolean(allowed), remoteVoice: applied("elevenlabsVoice") || ""};
+    return {engine: allowed ? "elevenlabs" : "local", sendRemote: Boolean(allowed), localOnly: !allowed,
+      remoteVoice: applied("elevenlabsVoice") || ""};
   }
-  return {engine: "local", sendRemote: false};
+  // Explicit user choice of "local" in settings is strictly local-only; the untouched
+  // default still allows the free Edge fallback when no local voice is installed.
+  return {engine: "local", sendRemote: false, localOnly: applied("readingEngine") === "local"};
 }
 
 let voiceToastTimer = 0;
@@ -686,7 +725,7 @@ function showVoiceNotification({engine = "local", voice = "", fallback = false, 
 function syncConfiguredVoicePill({notify = false} = {}) {
   const lang = byId("language")?.value || "fr";
   const onlineMode = Boolean(applied("onlineProvider"));
-  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : (state.settings.kokoro_tts ? "kokoro" : "local"));
+  const chosen = applied("readingEngine") || (state.settings.kokoro_tts ? "kokoro" : "local");
   let engine = "local";
   let voice = selectedVoice(lang);
   if (chosen === "kokoro" && state.settings.kokoro_tts) {
@@ -712,7 +751,7 @@ function syncConfiguredVoicePill({notify = false} = {}) {
   showVoiceNotification({engine, voice, speaking: false, forceToast: notify});
 }
 
-async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote, signal}) {
+async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote, localOnly = false, signal, voiceSession = ""}) {
   // During 10-minute cooldown after a 429/503 from Gemini/OpenAI/ElevenLabs,
   // route directly to free Microsoft Edge Neural TTS (zero 503 spam & zero repeated toasts).
   if (engine !== "local" && engine !== "edge" && remoteTtsCooldownUntil[engine] > Date.now()
@@ -721,7 +760,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
       const edgeVoice = applied("edgeVoice") || byId("edgeTtsVoice")?.value
         || (language === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural");
       const res = await api("/speech", {
-        data: {text, language, voice: edgeVoice, rate, engine: "edge"},
+        data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice: edgeVoice, rate, engine: "edge"},
         sendRemote: false,
         output: "speech",
         signal,
@@ -739,7 +778,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
     }
   }
   try {
-    const res = await api("/speech", {data: {text, language, voice, rate, engine}, sendRemote, output: "speech", signal});
+    const res = await api("/speech", {data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice, rate, engine, local_only: Boolean(localOnly)}, sendRemote, output: "speech", signal});
     return {
       ...res,
       speechEngine: res.speechEngine || engine,
@@ -761,7 +800,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
             || (language === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural");
           clientLog("SPEECH_FALLBACK", `requested=${engine} -> edge (${error.message || "error"})`, "warn");
           const res = await api("/speech", {
-            data: {text, language, voice: edgeVoice, rate, engine: "edge"},
+            data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice: edgeVoice, rate, engine: "edge"},
             sendRemote: false,
             output: "speech",
             signal,
@@ -783,7 +822,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
           const kVoice = applied("kokoroVoice") || (language === "en" ? "af_heart" : "ff_siwis");
           clientLog("SPEECH_FALLBACK", `requested=${engine} -> kokoro (${error.message || "error"})`, "warn");
           const res = await api("/speech", {
-            data: {text, language, voice: kVoice, rate, engine: "kokoro"},
+            data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice: kVoice, rate, engine: "kokoro"},
             sendRemote: false,
             output: "speech",
             signal,
@@ -802,7 +841,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
       }
       clientLog("SPEECH_FALLBACK", `requested=${engine} -> local (${error.message || "error"})`, "warn");
       const localVoice = selectedVoice(language);
-      const res = await api("/speech", {data: {text, language, voice: localVoice, rate, engine: "local"}, sendRemote: false, output: "speech", signal});
+      const res = await api("/speech", {data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice: localVoice, rate, engine: "local", local_only: true}, sendRemote: false, output: "speech", signal});
       return {
         ...res,
         speechEngine: res.speechEngine || "local",
@@ -816,11 +855,125 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
   }
 }
 
+let cachedSessionState = null;
+let sessionSaveTimer = 0;
+
+function readLocalSessionState() {
+  try {
+    const raw = localStorage.getItem(preference("lastSessionState"));
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === "object") {
+      return {
+        last_doc: String(parsed.last_doc || ""),
+        last_panel: String(parsed.last_panel || ""),
+        per_doc: parsed.per_doc && typeof parsed.per_doc === "object" ? parsed.per_doc : {},
+        updated: String(parsed.updated || ""),
+      };
+    }
+  } catch {}
+  return {last_doc: "", last_panel: "", per_doc: {}, updated: ""};
+}
+
+function writeLocalSessionState(next) {
+  try {
+    localStorage.setItem(preference("lastSessionState"), JSON.stringify(next));
+  } catch {}
+}
+
+function mergeSessionStates(serverState, localState) {
+  const s = serverState && typeof serverState === "object" ? serverState : {};
+  const l = localState && typeof localState === "object" ? localState : {};
+  const sUpd = String(s.updated || "");
+  const lUpd = String(l.updated || "");
+  const mergedPerDoc = {...(s.per_doc || {})};
+  for (const [docId, entry] of Object.entries(l.per_doc || {})) {
+    const prev = mergedPerDoc[docId];
+    if (!prev || String(entry?.updated || "") > String(prev.updated || "")) {
+      mergedPerDoc[docId] = entry;
+    }
+  }
+  const preferLocal = l.last_doc && (!s.last_doc || lUpd > sUpd);
+  return {
+    last_doc: preferLocal ? String(l.last_doc) : String(s.last_doc || l.last_doc || ""),
+    last_panel: preferLocal ? String(l.last_panel || s.last_panel || "") : String(s.last_panel || l.last_panel || ""),
+    per_doc: mergedPerDoc,
+    updated: preferLocal ? lUpd : (sUpd || lUpd),
+  };
+}
+
+async function ensureSessionStateLoaded(forceRefresh = false) {
+  if (cachedSessionState && !forceRefresh) return cachedSessionState;
+  const local = readLocalSessionState();
+  let server = null;
+  try {
+    server = await api("/settings/session-state");
+  } catch {}
+  cachedSessionState = mergeSessionStates(server, local);
+  writeLocalSessionState(cachedSessionState);
+  return cachedSessionState;
+}
+
+function getSavedDocState(docId) {
+  if (!docId) return {};
+  const base = cachedSessionState || readLocalSessionState();
+  return (base.per_doc && base.per_doc[docId]) || {};
+}
+
+function persistSessionState(patch = {}, {immediate = false} = {}) {
+  const now = new Date().toISOString();
+  const base = cachedSessionState || readLocalSessionState();
+  const next = {
+    last_doc: patch.last_doc !== undefined ? String(patch.last_doc || "") : String(base.last_doc || ""),
+    last_panel: patch.last_panel !== undefined ? String(patch.last_panel || "") : String(base.last_panel || ""),
+    per_doc: {...(base.per_doc || {})},
+    updated: now,
+  };
+  if (patch.doc_id) {
+    const prev = next.per_doc[patch.doc_id] || {};
+    next.per_doc[patch.doc_id] = {
+      ...prev,
+      ...(patch.page != null ? {page: Math.max(1, Math.trunc(Number(patch.page) || 1))} : {}),
+      ...(patch.chapter_index != null ? {chapter_index: Math.trunc(Number(patch.chapter_index))} : {}),
+      ...(patch.session_id !== undefined ? {session_id: String(patch.session_id || "")} : {}),
+      ...(patch.board_topic !== undefined ? {board_topic: String(patch.board_topic || "")} : {}),
+      updated: now,
+    };
+  }
+  cachedSessionState = next;
+  writeLocalSessionState(next);
+
+  const payload = {
+    ...(patch.last_doc !== undefined ? {last_doc: next.last_doc} : {}),
+    ...(patch.last_panel !== undefined ? {last_panel: next.last_panel} : {}),
+    ...(patch.doc_id ? {
+      doc_id: patch.doc_id,
+      ...(patch.page != null ? {page: next.per_doc[patch.doc_id].page} : {}),
+      ...(patch.chapter_index != null ? {chapter_index: next.per_doc[patch.doc_id].chapter_index} : {}),
+      ...(next.per_doc[patch.doc_id].session_id !== undefined ? {session_id: next.per_doc[patch.doc_id].session_id} : {}),
+      ...(patch.board_topic !== undefined ? {board_topic: next.per_doc[patch.doc_id].board_topic} : {}),
+    } : {}),
+  };
+  const sendNow = () => {
+    void api("/settings/session-state", {data: payload}).catch(() => {});
+  };
+  clearTimeout(sessionSaveTimer);
+  if (immediate) sendNow();
+  else sessionSaveTimer = setTimeout(sendNow, 250);
+}
+
 async function loadLibrary(preferred = state.doc) {
-  const {documents} = await api("/documents");
+  const [{documents}, savedSession] = await Promise.all([
+    api("/documents"),
+    ensureSessionStateLoaded(!preferred),
+  ]);
   byId("libraryCount").textContent = documents.length;
+  const docIds = new Set(documents.map(doc => doc.id));
+  const savedDocId = savedSession?.last_doc && docIds.has(savedSession.last_doc) ? savedSession.last_doc : "";
+  const chosenDocId = (preferred && docIds.has(preferred))
+    ? preferred
+    : (savedDocId || documents[0]?.id || "");
   optionList(byId("documents"), [["", t("Choisir un support", "Select a source")],
-    ...documents.map(doc => [doc.id, doc.name])], preferred || documents[0]?.id);
+    ...documents.map(doc => [doc.id, doc.name])], chosenDocId);
   const udemyAppend = byId("udemyAppendDoc");
   if (udemyAppend) {
     optionList(udemyAppend, [["", t("Créer un nouveau cours Udemy", "Create a new Udemy course")],
@@ -1272,7 +1425,7 @@ function hideReaderSelectionPop() {
 
 let passageExplainSeq = 0;
 
-async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl = null, customPrompt = "", customNotice = "", fullscreenVisual = null, fullscreenZoneIdx = -1, preserveLessonSeq = false} = {}) {
+async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl = null, customPrompt = "", customNotice = "", fullscreenVisual = null, fullscreenZoneIdx = -1, preserveLessonSeq = false, onBoard = false} = {}) {
   const clean = String(excerpt || "").replace(/\s+/g, " ").trim().slice(0, 1200);
   if (!clean || !state.doc) return;
   const mySeq = ++passageExplainSeq;
@@ -1292,7 +1445,7 @@ async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl =
   dismissReaderQuiz();
   stopSpeaking();
   const isEn = byId("language")?.value === "en";
-  const prompt = customPrompt || (exampleOnly
+  const passagePrompt = customPrompt || (exampleOnly
     ? (isEn
       ? `Give a clear, concrete real-world example to illustrate this exact passage from page ${page}: "${clean}"`
       : `Donne un exemple concret et très simple de la vie réelle pour illustrer exactement ce paragraphe (page ${page}) : « ${clean} »`)
@@ -1300,6 +1453,12 @@ async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl =
       ? `Re-explain this exact paragraph from page ${page} in very simple, clear words with a concrete example so the student understands it completely: "${clean}"`
       : `Réexplique très clairement et simplement ce paragraphe précis de la page ${page}, en mots accessibles avec un exemple concret, pour que l’élève comprenne parfaitement : « ${clean} »`));
 
+  const useBoard = !fullscreenVisual && (onBoard || !customPrompt);
+  const prompt = onBoard
+    ? passagePrompt + "\n\n" + t(
+        "Réponds directement en deux ou trois phrases. Appuie la réponse sur le support. Propose un schéma seulement si cela aide à comprendre.",
+        "Answer directly in two or three sentences. Ground the answer in the course material. Suggest a diagram if it helps explain the answer.")
+    : useBoard ? lessonWithBoardPrompt(passagePrompt) : passagePrompt;
   const label = customNotice || (exampleOnly
     ? t("💡 Le professeur prépare un exemple concret pour ce paragraphe…", "💡 Professor is preparing a concrete example for this paragraph…")
     : t("💬 Le professeur réexplique le paragraphe sélectionné…", "💬 Professor is re-explaining the selected paragraph…"));
@@ -1331,15 +1490,20 @@ async function explainSelectedPassage(excerpt, {exampleOnly = false, sectionEl =
       cbCap.textContent = "🎓 " + cleanReply;
       cbCap.hidden = false;
     }
-    audio = playTutorReply({text: r.answer, language: r.language || (isEn ? "en" : "fr")});
+    const language = r.language || (isEn ? "en" : "fr");
+    const boardPlayback = useBoard ? window.ProfesseurBoard?.narrateLesson({
+      title: exampleOnly ? t("Exemple du cours", "Course example") : t("Explication du passage", "Passage explanation"),
+      answer: r.answer, visual: r.visual, language,
+    }) : null;
+    audio = boardPlayback ?? playTutorReply({text: r.answer, language});
   };
   try {
     try {
-      reply = await sendTutor("question", prompt, [page], false, false, false, undefined, false, speakAnswer, undefined, true);
+      reply = await sendTutor("question", prompt, [page], onBoard, false, false, undefined, false, speakAnswer, undefined, true);
     } catch {
       // Automatic fallback to local AI if online provider fails (502/503/429)
       try {
-        reply = await sendTutor("question", prompt, [page], false, true, false, undefined, false, speakAnswer, undefined, true);
+        reply = await sendTutor("question", prompt, [page], onBoard, true, false, undefined, false, speakAnswer, undefined, true);
       } catch {
         const directSpeech = isEn
           ? `Let us focus closely on this passage: ${clean}. Read each key term carefully and connect it to the main goal of this chapter.`
@@ -1548,7 +1712,7 @@ function renderTeachingTeleprompter() {
     barEl.style.width = Math.round((activeIdx / clips.length) * 100) + "%";
   }
   if (activeClipEl) {
-    activeClipEl.scrollIntoView({behavior: "smooth", block: "nearest"});
+    scrollInsideReader(activeClipEl, "nearest");
   }
   if (readerHighlightState.speaking && !player.paused) updateKaraokeProgress();
 }
@@ -1656,11 +1820,6 @@ function applyReaderHighlightToDom() {
   if (byId("readerStopAudio")) byId("readerStopAudio").hidden = !readerHighlightState.speaking;
   const isSpeakingNow = Boolean(readerHighlightState.speaking);
   banner.classList.toggle("is-live-popup", isSpeakingNow);
-  if (isSpeakingNow) {
-    // When live reading starts, hide the Sommaire so the framed reading pop-up & active lesson text take focus
-    const roadmapDock = byId("readerRoadmapDock");
-    if (roadmapDock) roadmapDock.hidden = true;
-  }
   banner.hidden = false;
 
   if (!byId("pdfImage").hidden) {
@@ -1716,9 +1875,43 @@ function applyReaderHighlightToDom() {
     if (bestIdx === 0) {
       scrollReaderToTop();
     } else {
-      sections[bestIdx]?.scrollIntoView({behavior: "smooth", block: "center"});
+      scrollInsideReader(sections[bestIdx], "center");
     }
   }
+}
+
+// Round 10 (owner video test 2026-12-21): when the learner asked a question, the highlighted
+// source section was scrolled into view with scrollIntoView, which scrolled the whole page
+// down to the course text under the board. While the interactive board is open, the source
+// text only scrolls inside its own scrollable box; the page (and the board) stays in place.
+function boardIsOpen() {
+  const board = byId("interactiveBoard");
+  return Boolean(board && !board.hidden);
+}
+
+function scrollableAncestor(el) {
+  for (let node = el?.parentElement; node && node !== document.body; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 1) return node;
+  }
+  return null;
+}
+
+function scrollInsideReader(el, block = "nearest") {
+  if (!el) return;
+  if (!boardIsOpen()) {
+    el.scrollIntoView({behavior: "smooth", block});
+    return;
+  }
+  const box = scrollableAncestor(el);
+  if (!box) return;
+  const boxRect = box.getBoundingClientRect();
+  const rect = el.getBoundingClientRect();
+  let delta = 0;
+  if (block === "center") delta = rect.top - boxRect.top - (box.clientHeight - rect.height) / 2;
+  else if (rect.top < boxRect.top) delta = rect.top - boxRect.top;
+  else if (rect.bottom > boxRect.bottom) delta = rect.bottom - boxRect.bottom;
+  if (delta) box.scrollBy({top: delta, behavior: "smooth"});
 }
 
 function highlightReaderSection(text, pageNum, {caption = "", speaking = false, clips = null, activeClip = 0, timing = null} = {}) {
@@ -2496,6 +2689,15 @@ function showReaderVisual(visual, isIllustration = false) {
     return;
   }
   lastReaderVisual = {visual, isIllustration};
+  // Owner remark (23 Dec, 04:07-04:09 UTC): during a lesson the illustration also stayed in
+  // this dock, BELOW the board, after its explanation. While the board is open, the
+  // illustration is shown on the board's stage only and goes away when it is explained.
+  const board = byId("interactiveBoard");
+  if (board && !board.hidden) {
+    dock.hidden = true;
+    body.replaceChildren();
+    return;
+  }
   if (byId("readerVisualTitle")) {
     byId("readerVisualTitle").textContent = visual.title || t("Illustration de la section expliquée", "Visual explanation of this section");
   }
@@ -2511,7 +2713,8 @@ function showReaderVisual(visual, isIllustration = false) {
   }
 }
 
-async function displayPage(page) {
+async function displayPage(page, {fromRestore = false} = {}) {
+  chapterQuestions?.abort();
   pageRequest?.abort();
   if (pageUrl) URL.revokeObjectURL(pageUrl);
   pageUrl = undefined;
@@ -2531,9 +2734,18 @@ async function displayPage(page) {
     dismissReaderQuiz();
   }
   byId("pageNumber").value = current;
+  let activeOutlineIdx = -1;
   if (courseOutlineChapters.length && !guidedLesson) {
-    const activeOutlineIdx = Math.max(0, courseOutlineChapters.findIndex(ch => current >= ch.start && current <= ch.end));
+    activeOutlineIdx = Math.max(0, courseOutlineChapters.findIndex(ch => current >= ch.start && current <= ch.end));
     renderCourseRoadmap(courseOutlineChapters, activeOutlineIdx);
+  }
+  if (state.doc && !fromRestore) {
+    persistSessionState({
+      last_doc: state.doc,
+      doc_id: state.doc,
+      page: current,
+      ...(activeOutlineIdx >= 0 ? {chapter_index: activeOutlineIdx} : {}),
+    }, {immediate: true});
   }
   const unit = preview.units?.[current - 1];
   if (unit) {
@@ -2600,7 +2812,96 @@ async function displayPage(page) {
   }
 }
 
-async function launchEndOfChapterQuiz(chapterSpec, pageTitle, myLessonSeq, guide = null) {
+// Same rule as learning._INTRO_TITLE: an introduction (course objectives) has no quiz.
+const INTRO_CHAPTER_TITLE = /^\W*(?:#+\s*)?(?:(?:chapitre|unit[ée]|module|chapter|unit)\s*\d*\s*[:.\-–]?\s*)?(?:\d+[.)]?\s*)?(?:introduction|intro\b|pr[ée]sentation\s+(?:du\s+cours|g[ée]n[ée]rale|du\s+module)|aper[çc]u\s+du\s+cours|course\s+(?:introduction|overview)|overview\b|welcome\b|bienvenue\b)/i;
+function isIntroChapterTitle(title) {
+  return INTRO_CHAPTER_TITLE.test(String(title || "").trim());
+}
+
+function offerChapterQuestions(chapterSpec, sequence, standalone = false, intro = false) {
+  chapterQuestions?.abort();
+  const box = byId("boardUnderstanding");
+  const question = byId("boardOwnAnswer");
+  const ask = byId("boardCheckAnswer");
+  const next = byId("boardNextScene");
+  const answer = byId("boardCheckReference");
+  if (!box || !window.ProfesseurBoard) return Promise.resolve(true);
+  const pending = new AbortController();
+  chapterQuestions = pending;
+  const quizChoice = byId("boardQuizChoice");
+  // Owner (23 Dec 06:17 UTC): at the end of a chapter the professor offers the quiz, the
+  // learner chooses; "on continue, j'ai pas de questions" goes on to the next chapter.
+  const offerQuiz = Boolean(guidedLesson && !standalone && !intro && quizChoice);
+  const prompt = offerQuiz
+    ? t("As-tu des questions sur le chapitre ? Si tu veux vérifier que tu as bien compris, appuie sur « Faire le quiz ». Sinon, on passe au chapitre suivant.",
+        "Do you have any questions about the chapter? If you want to check that you understood, press \"Take the quiz\". Otherwise, we move on to the next chapter.")
+    : t("As-tu des questions sur le chapitre ?", "Do you have any questions about the chapter?");
+  byId("boardCheckQuestion").textContent = prompt;
+  question.value = "";
+  answer.hidden = true;
+  ask.disabled = false;
+  window.ProfesseurBoard.openBoard();
+  box.hidden = false;
+  box.scrollIntoView({block: "nearest"});
+  const oldLabel=next.textContent;
+  if (standalone) next.textContent=t("Fermer","Close");
+  else void playTutorReply({text: prompt, language: byId("language").value});
+  // Owner (23 Dec 04:08 UTC): after an introduction the course goes on to the next chapter.
+  if (intro && !standalone && guidedLesson) next.textContent = t("Chapitre suivant ▶", "Next chapter ▶");
+  if (offerQuiz) {
+    next.textContent = t("Chapitre suivant ▶", "Next chapter ▶");
+    quizChoice.hidden = false;
+  }
+  return new Promise(resolve => {
+    if (offerQuiz) {
+      quizChoice.addEventListener("click", () => {
+        resolve(true);
+        pending.abort();
+        stopSpeaking();
+      }, {once: true, signal: pending.signal});
+    }
+    next.addEventListener("click", () => {
+      if ((intro || offerQuiz) && !standalone && guidedLesson) { void continueToNextChapter(next); return; }
+      resolve(true);
+      pending.abort();
+      stopSpeaking();
+    }, {once: true, signal: pending.signal});
+    byId("boardStopBtn")?.addEventListener("click", () => pending.abort(), {once: true, signal: pending.signal});
+    ask.addEventListener("click", async () => {
+      const text = question.value.trim();
+      if (!text || pending.signal.aborted) return;
+      if (offerQuiz && wantsQuiz(text)) { quizChoice.click(); return; }
+      if (wantsToMoveOn(text)) { await continueToNextChapter(next); return; }
+      ask.disabled = true;
+      try {
+        const result = await api("/study/tutor", {
+          data: {...context(), mode: "question", source_mode: "source", chapter: chapterSpec, question: text,
+            session: state.session || null},
+          signal: pending.signal, sendRemote: remote(),
+        });
+        if (pending.signal.aborted || sequence !== activeLessonSeq) return;
+        state.session = result.session;
+        persistSessionState({doc_id:state.doc, session_id:state.session},{immediate:true});
+        answer.textContent = result.answer;
+        answer.hidden = false;
+        void playTutorReply({text: result.answer, language: result.language});
+      } catch (error) {
+        if (!pending.signal.aborted) notice(error.message);
+      } finally {
+        if (!pending.signal.aborted) ask.disabled = false;
+      }
+    }, {signal: pending.signal});
+    pending.signal.addEventListener("abort", () => {
+      box.hidden = true;
+      if (quizChoice) quizChoice.hidden = true;
+      next.textContent=oldLabel;
+      if (chapterQuestions === pending) chapterQuestions = null;
+      resolve(false);
+    }, {once: true});
+  });
+}
+
+async function launchEndOfChapterQuiz(chapterSpec, pageTitle, myLessonSeq, guide = null, preparedQuizId = null) {
   if (!state.doc || myLessonSeq !== activeLessonSeq) return false;
   if (guide && guide !== guidedLesson) return false;
   const rawPageText = (byId("pdfText")?.textContent || "").trim();
@@ -2615,13 +2916,16 @@ async function launchEndOfChapterQuiz(chapterSpec, pageTitle, myLessonSeq, guide
   if (activeLessonContext && activeLessonContext.seq === myLessonSeq) {
     activeLessonContext.quizLaunched = true;
   }
+  const introChapter = isIntroChapterTitle(chapterSpec?.title) || isIntroChapterTitle(pageTitle);
+  if (!await offerChapterQuestions(chapterSpec, myLessonSeq, false, introChapter)) return false;
+  if (myLessonSeq !== activeLessonSeq || (guide && guide !== guidedLesson)) return false;
   notice(t("Préparation du quiz du chapitre…", "Preparing the chapter quiz…"));
   processingBar.start(t("📝 Préparation du quiz du chapitre…", "📝 Preparing chapter quiz…"), "quiz", 9);
   try {
     dismissedReaderQuizId = "";
-    let result;
+    let result = preparedQuizId ? {id: preparedQuizId} : null;
     try {
-      result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: chapterSpec}, sendRemote: remote()});
+      if (!result) result = await api("/study/quizzes", {data: {...context(), count: 3, chapter: chapterSpec}, sendRemote: remote()});
     } catch (remoteErr) {
       if (myLessonSeq !== activeLessonSeq) return false;
       if (remote()) {
@@ -2637,12 +2941,7 @@ async function launchEndOfChapterQuiz(chapterSpec, pageTitle, myLessonSeq, guide
     await loadDashboard();
     if (myLessonSeq !== activeLessonSeq || (guide && guide !== guidedLesson)) return false;
     const createdQuiz = state.data?.quizzes.find(q => q.id === result.id) || result;
-    showQuiz(createdQuiz);
-    showPanel("quiz");
-    if (createdQuiz) showReaderQuiz(createdQuiz, {force: true});
-    if (!byId("readerQuizDock")?.hidden) {
-      byId("readerQuizDock").scrollIntoView({behavior: "smooth", block: "start"});
-    }
+    if (createdQuiz) showChapterQuizOnBoard(createdQuiz, pageTitle || chapterSpec?.title);
     processingBar.done(t("Mini-quiz prêt", "Mini quiz ready"));
     notice(t("Mini-quiz · ", "Mini quiz · ") + (pageTitle || chapterSpec?.title || ""));
     maybeOfferCloudbenchLabForCurrentCourse({title: pageTitle || chapterSpec?.title || ""});
@@ -2655,6 +2954,221 @@ async function launchEndOfChapterQuiz(chapterSpec, pageTitle, myLessonSeq, guide
     }
     return false;
   }
+}
+
+function chapterBoardSource(start, end = start) {
+  const documentId = state.doc;
+  if (!documentId || !preview || !start) return null;
+  return {
+    start,
+    end: Math.min(end, preview.pages),
+    loadPage: (page, signal) => api(`/documents/${documentId}/pages/${page}`, {signal}),
+  };
+}
+
+function savedBoardLesson() {
+  try {
+    const key = preference("board-resume:" + state.doc);
+    const resume = JSON.parse(sessionStorage.getItem(key) || localStorage.getItem(key) || "null");
+    return resume?.documentId === state.doc ? resume : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderBoardSourceFigures(guide, chapter) {
+  const disclosure = byId("boardSourceFigures");
+  const list = byId("boardSourceFiguresList");
+  const documentId = state.doc;
+  const figures = (guide?.sourceFigures || []).filter(figure =>
+    figure.page >= chapter.start && figure.page <= chapter.end);
+  disclosure.open = false;
+  disclosure.hidden = !figures.length;
+  list.replaceChildren();
+  for (const figure of figures) {
+    const details = node("details");
+    details.append(node("summary", `p. ${figure.page} · ${figure.caption}`));
+    details.addEventListener("toggle", async () => {
+      if (!details.open || details.querySelector("img") || details.dataset.loading) return;
+      details.dataset.loading = "true";
+      try {
+        const blob = await api(`/documents/${documentId}/figures/${figure.index}`, {output: "blob"});
+        if (!details.isConnected || documentId !== state.doc) return;
+        const url = URL.createObjectURL(blob);
+        const image = node("img");
+        image.alt = figure.caption;
+        image.addEventListener("load", () => URL.revokeObjectURL(url), {once: true});
+        image.addEventListener("error", () => URL.revokeObjectURL(url), {once: true});
+        image.src = url;
+        details.append(image);
+      } catch {
+        notice(t("La figure du support est indisponible.", "The source figure is unavailable."));
+      } finally {
+        delete details.dataset.loading;
+      }
+    });
+    list.append(details);
+  }
+}
+
+function renderBoardSourceTables(guide, chapter) {
+  const disclosure = byId("boardSourceTables");
+  const list = byId("boardSourceTablesList");
+  const tables = (guide?.sourceTables || []).filter(table =>
+    table.page >= chapter.start && table.page <= chapter.end);
+  disclosure.open = false;
+  disclosure.hidden = !tables.length;
+  list.replaceChildren();
+  for (const {rows, page} of tables) {
+    const table = node("table");
+    table.append(node("caption", t("Tableau du support", "Source table") + " · p. " + page));
+    const head = node("thead");
+    const headings = node("tr");
+    for (const label of rows[0]) {
+      const cell = node("th", label);
+      cell.scope = "col";
+      headings.append(cell);
+    }
+    head.append(headings);
+    const body = node("tbody");
+    for (const values of rows.slice(1)) {
+      const row = node("tr");
+      row.append(...values.map(value => node("td", value)));
+      body.append(row);
+    }
+    table.append(head, body);
+    const frame = node("div", undefined, "board-source-table-scroll");
+    frame.append(table);
+    list.append(frame);
+  }
+}
+
+function sourceFigureReferences(text) {
+  return [...String(text || "").matchAll(/\b(?:figure|fig\.?|schéma|diagram)\s+(\d+(?:[-–.]\d+)*)\b/giu)]
+    .map(match => match[1].replace(/[.–]/g, "-"));
+}
+
+function activateNarrationFigures(answer, figures, documentId) {
+  const panel = byId("interactiveBoard");
+  const frame = byId("boardNarrationFigure");
+  const image = byId("boardNarrationFigureImage");
+  const caption = byId("boardNarrationFigureCaption");
+  const references = new Map();
+  for (const figure of figures) {
+    const [reference] = sourceFigureReferences(figure.caption);
+    if (!reference || !Number.isInteger(figure.index)) continue;
+    const candidates = references.get(reference) || [];
+    candidates.push(figure);
+    references.set(reference, candidates);
+  }
+  const resolve = text => sourceFigureReferences(text)
+    .map(reference => references.get(reference))
+    .find(candidates => candidates?.length === 1)?.[0];
+  const pending = new AbortController();
+  const resources = new Map();
+  let activeFigure = null;
+  const load = figure => {
+    if (!resources.has(figure.index)) {
+      resources.set(figure.index, api(`/documents/${documentId}/figures/${figure.index}`, {
+        output: "blob", signal: pending.signal,
+      }).then(blob => pending.signal.aborted ? null : URL.createObjectURL(blob)).catch(() => null));
+    }
+    return resources.get(figure.index);
+  };
+  frame.hidden = true;
+  for (const reference of new Set(sourceFigureReferences(answer))) {
+    const candidates = references.get(reference);
+    if (candidates?.length === 1) void load(candidates[0]);
+  }
+  panel.addEventListener("board-narration-clip", async ({detail}) => {
+    const figure = resolve(detail?.text);
+    if (!figure || activeFigure === figure.index) return;
+    activeFigure = figure.index;
+    const url = await load(figure);
+    if (!url || pending.signal.aborted || state.doc !== documentId || activeFigure !== figure.index) return;
+    image.alt = figure.caption;
+    image.src = url;
+    caption.textContent = `${figure.caption} · p. ${figure.page}`;
+    frame.hidden = false;
+  }, {signal: pending.signal});
+  return () => {
+    pending.abort();
+    frame.hidden = true;
+    image.removeAttribute("src");
+    for (const resource of resources.values()) {
+      void resource.then(url => { if (url) URL.revokeObjectURL(url); });
+    }
+  };
+}
+
+let disposeNarrationFigures = null;
+let activeBoardCheckpoint = null;
+
+function playBoardLesson(options, page, endPage = page, startScene = 0, startStep = 0) {
+  const board = window.ProfesseurBoard;
+  if (!board) return null;
+  const key = preference("board-resume:" + state.doc);
+  const saved = {title: options.title, answer: options.answer, visual: options.visual, composition: options.composition, language: options.language,
+    page, endPage, scene: startScene, step: startStep, documentId: state.doc,
+    lessonSegments: options.lessonSegments || [],
+    preparedQuizId: options.preparedQuizId || null,
+    sourceFigures: options.sourceFigures || [], id: crypto.randomUUID()};
+  const persist = () => {
+    try {
+      localStorage.setItem(key, JSON.stringify(saved));
+      sessionStorage.removeItem(key);
+    } catch { try { sessionStorage.setItem(key, JSON.stringify(saved)); } catch {} }
+  };
+  persist();
+  activeBoardCheckpoint = saved;
+  const listener = new AbortController();
+  byId("interactiveBoard").addEventListener("board-narration-clip", ({detail}) => {
+    if (activeBoardCheckpoint !== saved || !Number.isInteger(detail?.step) || detail.step < 0) return;
+    if (saved.step !== detail.step) {
+      saved.step = detail.step;
+      persist();
+    }
+  }, {signal: listener.signal});
+  disposeNarrationFigures?.();
+  const dispose = activateNarrationFigures(saved.answer, saved.sourceFigures, state.doc);
+  disposeNarrationFigures = dispose;
+  const playback = board.narrateCourse({
+    ...options, source: chapterBoardSource(page, endPage), startScene, startStep,
+    onScene: scene => {
+      if (saved.scene !== scene) saved.step = 0;
+      saved.scene = scene;
+      persist();
+    },
+  });
+  const disposeIfCurrent = () => {
+    listener.abort();
+    if (activeBoardCheckpoint === saved) activeBoardCheckpoint = null;
+    if (disposeNarrationFigures === dispose) {
+      dispose();
+      disposeNarrationFigures = null;
+    }
+  };
+  if (playback == null) {
+    disposeIfCurrent();
+    return playback;
+  }
+  return Promise.resolve(playback).then(completed => {
+    if (completed) {
+      try {
+        for (const cache of [sessionStorage,localStorage]) {
+          if (JSON.parse(cache.getItem(key) || "null")?.id === saved.id) cache.removeItem(key);
+        }
+      } catch {}
+    }
+    return completed;
+  }).finally(disposeIfCurrent);
+}
+
+function lessonWithBoardPrompt(prompt) {
+  return prompt + "\n\n" + t(
+    "Enseigne en t’appuyant sur le tableau. Couvre dans leur ordre les notions et les exemples importants du passage demandé. Consacre un court paragraphe à chaque notion avec son intitulé en gras. Dans un processus, indique le trajet des éléments entre chaque acteur dans l’ordre. Dans une comparaison, donne un cas concret de chaque côté. Introduis les exemples par « Par exemple » et raconte le cas lui-même. Reste fidèle au support.",
+    "Teach using the board. Cover the important concepts and examples from the requested passage in order. Give each concept a short paragraph with a bold heading. In a process, describe what moves between each actor in order. In a comparison, give one concrete case on each side. Introduce examples with “For example” and describe what actually happens. Stay faithful to the source."
+  );
 }
 
 async function teachPageNow(targetPage, myLessonSeq) {
@@ -2674,8 +3188,6 @@ async function teachPageNow(targetPage, myLessonSeq) {
     const pageTitle = preview.units?.[targetPage - 1]?.title
       || matchedCh?.title
       || t("Page " + targetPage, "Page " + targetPage);
-    const roadmapDock = byId("readerRoadmapDock");
-    if (roadmapDock) roadmapDock.hidden = true;
     scrollReaderToTop();
 
     // If the newly navigated page is an interactive Knowledge Check, launch the real official questions!
@@ -2706,12 +3218,13 @@ async function teachPageNow(targetPage, myLessonSeq) {
       fullSpoken: "",
       quizLaunched: false,
     };
-    const prompt = t(
+    const prompt = lessonWithBoardPrompt(t(
       "Explique uniquement cette page du cours en mots simples, avec un exemple concret : ",
       "Explain only this page of the course in plain language, with a concrete example: "
-    ) + pageTitle;
+    ) + pageTitle);
 
     let audio;
+    let boardPlayback;
     let lessonReply = null;
     const onReply = reply => {
       if (myLessonSeq !== activeLessonSeq) return;
@@ -2720,7 +3233,10 @@ async function teachPageNow(targetPage, myLessonSeq) {
         activeLessonContext.fullSpoken = fullSpoken;
         activeLessonContext.language = reply.language || lang;
       }
-      audio = playTutorReply({text: fullSpoken, language: reply.language || lang});
+      boardPlayback = playBoardLesson({
+        title: pageTitle, answer: reply.answer, visual: reply.visual, composition: reply.composition, lessonSegments: reply.lesson_segments, prefix: transitionBrief, language: reply.language || lang,
+      }, targetPage);
+      audio = boardPlayback ?? playTutorReply({text: fullSpoken, language: reply.language || lang});
     };
 
     try {
@@ -2738,10 +3254,11 @@ async function teachPageNow(targetPage, myLessonSeq) {
     processingBar.done(t("Leçon prête", "Lesson ready"));
 
     const completedText = await audio;
+    if (boardPlayback && completedText !== true) return;
     if (myLessonSeq !== activeLessonSeq) return;
     rememberExplainedChapter(pageTitle, targetPage, lessonReply);
 
-    if (lessonReply?.visual) {
+    if (!boardPlayback && lessonReply?.visual) {
       showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
       if (completedText) {
         await presentFullscreenVisual(lessonReply.visual, {
@@ -2858,6 +3375,7 @@ async function loadDocument() {
   endVoiceConversation();
   stopSpeaking();
   state.doc = byId("documents").value;
+  window.ProfesseurBoard?.refreshContext();
   state.session = "";
   state.quiz = "";
   state.noteId = "";
@@ -2881,15 +3399,29 @@ async function loadDocument() {
   byId("toggleReader").hidden = !state.doc;
   await loadDashboard();
   if (state.doc) {
+    const docSaved = getSavedDocState(state.doc);
+    if (docSaved.session_id && (state.data?.sessions || []).some(s => s.id === docSaved.session_id)) {
+      state.session = docSaved.session_id;
+      optionList(byId("sessions"), [["", t("Nouvelle conversation", "New conversation")],
+        ...(state.data.sessions || []).map(s => [s.id, s.turns[0].question.slice(0, 60)])], state.session);
+      showConversation(state.data.sessions.find(s => s.id === state.session)?.turns || []);
+    }
     preview = await api("/documents/" + state.doc + "/preview");
     byId("pageNumber").max = preview.pages;
     byId("pageTotal").textContent = "/ " + preview.pages;
+    const restoredPage = Math.min(preview.pages, Math.max(1, Math.trunc(Number(docSaved.page) || 1)));
     optionList(byId("learnUnits"), (preview.units || []).map((unit, index) =>
-      [String(index + 1), unit.title]), "1");
+      [String(index + 1), unit.title]), String(restoredPage));
     byId("pdfDownload").hidden = !preview.original;
     byId("pdfZoom").disabled = !preview.original;
     readerLayout(true);
-    void displayPage(1);
+    persistSessionState({last_doc: state.doc, doc_id: state.doc, page: restoredPage}, {immediate: true});
+    void displayPage(restoredPage, {fromRestore: true});
+    const savedLesson=savedBoardLesson();
+    if (savedLesson?.answer && !savedLesson.closed && savedLesson.page===restoredPage && savedLesson.step>=0 && savedLesson.documentId===state.doc && !activeLessonRunning) {
+      window.ProfesseurBoard?.narrateCourse({...savedLesson,autoplay:false,startScene:savedLesson.scene,startStep:savedLesson.step});
+      window.ProfesseurBoard?.applyProgress(savedLesson.step,1);
+    }
     void loadCourseOutlineSommaire();
     void loadQuizChapters();
     if (!byId("cards").hidden) void loadPdfFigures();
@@ -2927,7 +3459,7 @@ function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
   root.append(constellation, node("span", visual.title));
   const left = node("ul", undefined, "mindmap-branches mindmap-left");
   const right = node("ul", undefined, "mindmap-branches mindmap-right");
-  const sizes = [50, 60, 75, 100, 125, 150];
+  const sizes = [50, 60, 75, 100, 125, 150, 200, 250];
   const zoomValue = node("output");
   zoomValue.setAttribute("aria-label", t("Niveau de zoom", "Zoom level"));
   let zoom = sizes.indexOf(100);
@@ -2936,9 +3468,12 @@ function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
   smaller.setAttribute("aria-label", t("Réduire le zoom", "Zoom out"));
   larger.setAttribute("aria-label", t("Augmenter le zoom", "Zoom in"));
 
+  let zoomCanvas = null;  // set once the drawing exists (declared later in this function)
   function setZoom(index) {
     zoom = Math.min(sizes.length - 1, Math.max(0, index));
     tree.dataset.zoom = sizes[zoom];
+    // Owner (23 Dec 07:00 UTC): "augmente un peu la police" — zoom enlarges the drawing too.
+    if (zoomCanvas) zoomCanvas.style.width = sizes[zoom] + "%";
     zoomValue.textContent = sizes[zoom] + " %";
     smaller.disabled = zoom === 0;
     larger.disabled = zoom === sizes.length - 1;
@@ -2976,9 +3511,33 @@ function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
     const label = item.label.toLowerCase();
     icon.dataset.icon = symbols.find(([pattern]) => pattern.test(label))?.[1] || "topic";
     icon.setAttribute("aria-hidden", "true");
+    if (item.step) {
+      const badge = node("span", t("Étape ", "Step ") + item.step, "mindmap-step-badge");
+      heading.append(badge);
+    }
     heading.append(icon, node("span", item.label));
-    detail.append(heading, node("p", item.detail),
-      sourceButtons([item.page || visual.page]));
+    detail.append(heading, node("p", item.detail));
+    if ((item.children || []).length) {
+      const list = node("ul", undefined, "mindmap-notions");
+      for (const child of item.children) {
+        const li = node("li");
+        li.append(node("strong", child.label));
+        if (child.detail) li.append(document.createTextNode(" — " + child.detail));
+        list.append(li);
+      }
+      detail.append(list);
+    }
+    if (item.example) {
+      const example = node("p", undefined, "mindmap-example");
+      example.append(node("strong", t("Exemple du cours : ", "Course example: ")), document.createTextNode(item.example));
+      detail.append(example);
+    }
+    if ((item.keywords || []).length) {
+      const chips = node("p", undefined, "mindmap-keywords");
+      for (const word of item.keywords) chips.append(node("span", word));
+      detail.append(chips);
+    }
+    detail.append(sourceButtons([item.page || visual.page]));
     branch.append(detail);
     (index % 2 === 0 ? left : right).append(branch);
     branchDetails.push(detail);
@@ -3014,6 +3573,14 @@ function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
   toolbar.append(saveMapPng);
   const visualStage = node("div", undefined, "mindmap-visual-stage");
   visualStage.append(visualCanvas);
+  zoomCanvas = visualCanvas;
+  visualCanvas.style.width = sizes[zoom] + "%";
+  if (!expanded) {
+    // In the narrow column the drawing is a preview: a click opens it large.
+    visualCanvas.title = t("Cliquer pour agrandir la carte", "Click to enlarge the map");
+    visualCanvas.classList.add("mindmap-canvas-preview");
+    visualCanvas.addEventListener("click", () => toolbar.querySelector(".mindmap-maximize")?.click());
+  }
   tree.append(left, root, right);
   let drag;
   viewport.addEventListener("pointerdown", event => {
@@ -3034,6 +3601,25 @@ function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
   }, {passive: false});
   viewport.append(tree);
   frame.append(toolbar, visualStage, viewport);
+  if (visual.layout === "study_map") {
+    // Owner (23 Dec): a study plan to follow step by step, with the links between notions.
+    const path = node("ol", undefined, "mindmap-study-path");
+    path.setAttribute("aria-label", t("Parcours d'étude", "Study path"));
+    for (const item of visual.items) path.append(node("li", item.label));
+    const pathBox = node("div", undefined, "mindmap-study-box");
+    pathBox.append(node("h4", t("Ton parcours d'étude, dans l'ordre", "Your study path, in order")), path);
+    if ((visual.connections || []).length) {
+      const links = node("ul", undefined, "mindmap-connections");
+      for (const link of visual.connections) {
+        const li = node("li");
+        li.append(node("strong", link.a + " ↔ " + link.b));
+        if (link.detail) li.append(document.createTextNode(" — " + link.detail));
+        links.append(li);
+      }
+      pathBox.append(node("h4", t("Comment les notions sont liées", "How the notions connect")), links);
+    }
+    frame.insertBefore(pathBox, viewport);
+  }
   return frame;
 }
 
@@ -3155,7 +3741,15 @@ function showStudyAids(sessions) {
     .flatMap(session => (session.turns || []).map((turn, turnIndex) => ({sessionId: session.id, turnIndex, turn})))
     .reverse()
     .filter(entry => entry.turn.mode === "mindmap" && entry.turn.visual);
-  byId("mindmapResults").replaceChildren(...mindmapEntries.map(entry => renderMindmap(entry.turn.visual, false, {
+  // Owner (23 Dec 07:00 UTC): "Ils sont tous en anglais." Maps made in the other language
+  // (English test maps) are not shown in a French session, and the reverse.
+  const mapLanguage = byId("language")?.value || "fr";
+  const shownMindmaps = mindmapEntries.filter(entry => !entry.turn.language || entry.turn.language === mapLanguage);
+  const hiddenMindmaps = mindmapEntries.length - shownMindmaps.length;
+  byId("mindmapResults").replaceChildren(...(hiddenMindmaps ? [node("p",
+    t(`${hiddenMindmaps} carte(s) mentale(s) en anglais masquée(s) : passe la langue en anglais pour les voir.`,
+      `${hiddenMindmaps} French mind map(s) hidden: switch the language to French to see them.`), "mindmap-hidden-note")] : []),
+    ...shownMindmaps.map(entry => renderMindmap(entry.turn.visual, false, {
     onDelete: async () => {
       const title = entry.turn.visual?.title || t("cette carte mentale", "this mind map");
       if (!window.confirm(t(`Supprimer définitivement la carte mentale « ${title} » ?`, `Permanently delete mind map "${title}"?`))) {
@@ -3205,6 +3799,10 @@ async function generateStudyAid(mode) {
     const result = await api("/study/tutor", {data: payload, sendRemote: remote()});
     activeSummaryIndex = 0;
     await loadDashboard();
+    if (mode === "mindmap" && result.visual) {
+      // The new map opens large: the side column is too narrow to read it.
+      byId("mindmapResults")?.querySelector(".mindmap-maximize")?.click();
+    }
     if (illustration && !result.visual) notice(t("Résumé disponible. Aucune illustration adaptée trouvée.",
       "Summary ready. No suitable illustration was found."));
   } finally {
@@ -3458,7 +4056,96 @@ function drawGlowingCurve(ctx, x1, y1, cx1, cy1, cx2, cy2, x2, y2, color, arrow 
   ctx.restore();
 }
 
+function drawStudyMap(canvas, visual) {
+  // Owner (23 Dec): « comme une cervelle » — a central idea, numbered steps around it joined
+  // by the study route, each step with its sketch, key idea and notions, and the links
+  // between notions. Every text comes from the course (illustration_plan.study_map).
+  const items = visual.items || [];
+  const n = items.length;
+  // Seven or eight steps: a wider ring, rotated half a step, so that no two cards overlap.
+  const many = n > 6;
+  canvas.width = many ? 1960 : 1800;
+  canvas.height = many ? 1900 : 1500;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  drawSpaceCanvasBg(ctx, w, h);
+  wrapCanvasText(ctx, t("CARTE MENTALE · PLAN D'ÉTUDE ÉTAPE PAR ÉTAPE", "MIND MAP · STEP-BY-STEP STUDY PLAN"),
+    w / 2, 46, 1300, "700 22px system-ui", "#38bdf8", 26, 1, "center");
+  const cx = w / 2, cy = h / 2 + 10;
+  // Owner (23 Dec 07:00 UTC): "augmente un peu la police" — larger cards and text.
+  const rx = many ? 690 : w / 2 - 300, ry = many ? 680 : h / 2 - 260;
+  const cardW = 500, cardH = 360;
+  const spots = items.map((item, index) => {
+    const angle = -Math.PI / 2 + (many ? Math.PI / n : 0) + (index * 2 * Math.PI) / Math.max(n, 1);
+    const x = cx + rx * Math.cos(angle) - cardW / 2;
+    const y = cy + ry * Math.sin(angle) - cardH / 2;
+    return {item, x: Math.max(20, Math.min(w - cardW - 20, x)), y: Math.max(64, Math.min(h - cardH - 20, y)),
+            palette: VISUAL_PALETTES[index % VISUAL_PALETTES.length]};
+  });
+  // Neural branches from the core to each step, then the study route between steps.
+  spots.forEach(({x, y, palette}) => {
+    const ex = x + cardW / 2, ey = y + cardH / 2;
+    drawGlowingCurve(ctx, cx, cy, (cx + ex) / 2, cy, (cx + ex) / 2, ey, ex, ey, palette.main, false);
+  });
+  ctx.save();
+  ctx.setLineDash([10, 9]);
+  ctx.strokeStyle = "rgba(250,204,21,0.75)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  spots.forEach(({x, y}, index) => {
+    const px = x + cardW / 2, py = y + cardH / 2;
+    if (index === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+  ctx.restore();
+  // Core
+  ctx.save();
+  for (const [r, alpha] of [[170, 0.18], [148, 0.4]]) {
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(125,211,252,${alpha})`; ctx.lineWidth = 2; ctx.stroke();
+  }
+  const core = ctx.createRadialGradient(cx, cy, 10, cx, cy, 130);
+  core.addColorStop(0, "rgba(168,85,247,0.95)");
+  core.addColorStop(1, "rgba(15,23,60,0.98)");
+  ctx.fillStyle = core;
+  ctx.beginPath(); ctx.arc(cx, cy, 132, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#a5f3fc"; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.restore();
+  wrapCanvasText(ctx, visual.title, cx, cy - 40, 230, "800 24px system-ui", "#ffffff", 29, 4, "center");
+  wrapCanvasText(ctx, t(n + " étapes", n + " steps"), cx, cy + 96, 180, "700 18px system-ui", "#fde68a", 22, 1, "center");
+  // Step cards
+  spots.forEach(({item, x, y, palette}) => {
+    ctx.save();
+    const g = ctx.createLinearGradient(x, y, x + cardW, y + cardH);
+    g.addColorStop(0, "rgba(18,30,66,0.96)"); g.addColorStop(1, "rgba(10,18,40,0.97)");
+    ctx.beginPath(); ctx.roundRect(x, y, cardW, cardH, 18);
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = palette.edge; ctx.lineWidth = 2; ctx.stroke();
+    // Step number
+    ctx.beginPath(); ctx.arc(x + 4, y + 4, 26, 0, Math.PI * 2);
+    ctx.fillStyle = "#facc15"; ctx.fill();
+    ctx.restore();
+    wrapCanvasText(ctx, String(item.step || ""), x + 4, y + 13, 44, "800 24px system-ui", "#111827", 24, 1, "center");
+    drawRichArtwork(ctx, conceptIcon(item), x + 50, y + 58, 30, palette);
+    wrapCanvasText(ctx, item.label, x + 96, y + 44, cardW - 112, "700 23px system-ui", "#ffffff", 27, 2);
+    let top = y + 112;
+    top += 23 * wrapCanvasText(ctx, item.detail, x + 22, top, cardW - 44, "18px system-ui", "#dbe4ff", 23, 3) + 8;
+    for (const child of (item.children || []).slice(0, 3)) {
+      if (top > y + cardH - 48) break;
+      wrapCanvasText(ctx, "• " + child.label, x + 26, top, cardW - 52, "700 17px system-ui", palette.edge, 21, 1);
+      top += 24;
+    }
+    if (item.example && top <= y + cardH - 30) {
+      wrapCanvasText(ctx, "💡 " + item.example, x + 22, top, cardW - 44, "italic 16px system-ui", "#fde68a", 20, 1);
+    }
+    if (item.page) wrapCanvasText(ctx, "p. " + item.page, x + cardW - 16, y + cardH - 14, 80, "700 15px system-ui", palette.edge, 18, 1, "right");
+  });
+  const links = (visual.connections || []).slice(0, 4).map(link => link.a + " ↔ " + link.b).join("   ·   ");
+  if (links) wrapCanvasText(ctx, t("Liens : ", "Links: ") + links, w / 2, h - 26, w - 120, "600 20px system-ui", "#93c5fd", 24, 1, "center");
+}
+
 function drawIllustratedMindmap(canvas, visual) {
+  if (visual.layout === "study_map") return drawStudyMap(canvas, visual);
   const items = visual.items || [];
   const leftItems = items.filter((_, i) => i % 2 === 0);
   const rightItems = items.filter((_, i) => i % 2 === 1);
@@ -4220,7 +4907,7 @@ function showConversation(turns) {
   state.lastSpeech = turns.length ? {text: turns.at(-1).answer, language: turns.at(-1).language || byId("language").value} : null;
   byId("conversation").replaceChildren(...turns.map(turn => {
     const block = node("article", undefined, "turn");
-    block.append(node("p", turn.question, "learner"), node("div", turn.answer, "answer"),
+    block.append(node("p", String(turn.question || "").split(/\n\n(?:Enseigne en t’appuyant sur le tableau\.|Teach using the board\.)/)[0], "learner"), node("div", turn.answer, "answer"),
       sourceButtons(turn.sources));
     const webLinks = webSourceBadges(turn.web_sources);
     if (webLinks) block.append(webLinks);
@@ -4229,7 +4916,7 @@ function showConversation(turns) {
   }));
   byId("voiceTranscript").replaceChildren(...turns.filter(turn => turn.conversational).map(turn => {
     const block = node("article", undefined, "turn");
-    block.append(node("p", turn.question, "learner"), node("div", turn.answer, "answer"),
+    block.append(node("p", String(turn.question || "").split(/\n\n(?:Enseigne en t’appuyant sur le tableau\.|Teach using the board\.)/)[0], "learner"), node("div", turn.answer, "answer"),
       sourceButtons(turn.sources));
     const webLinks = webSourceBadges(turn.web_sources);
     if (webLinks) block.append(webLinks);
@@ -4241,13 +4928,25 @@ function showConversation(turns) {
   followLatestTurn(byId("voiceTranscript"), previousVoiceCount);
 }
 
-async function sendTutor(mode, question, pages = [], visual = false, automatic = false, illustration = false, signal, conversational = Boolean(signal), onReply, chapter, deferVisual = false, generateImage = false) {
+async function sendTutor(mode, question, pages = [], visual = false, automatic = false, illustration = false, signal, conversational = Boolean(signal), onReply, chapter, deferVisual = false, generateImage = false, prepareQuiz = false, preparedSourceId = null, preparedLessonId = null) {
+  const requestId = newTutorRequestId();
+  const epoch = nextTutorEpoch();
   const web_fallback = Boolean(byId("allowWebFallback")?.checked);
   const source_mode = mode === "question" && !conversational ? state.sourceMode : "source";
-  const result = await api("/study/tutor", {data: {...context(), mode, source_mode, question, pages, visual, illustration, generate_image: Boolean(generateImage), conversational, web_fallback, chapter,
-    session: state.session || null}, signal, sendRemote: (!automatic || conversational) && remote()});
+  let result;
+  try {
+    result = await api("/study/tutor", {data: {...context(), mode, source_mode, question, pages, visual, illustration, generate_image: Boolean(generateImage), conversational, web_fallback, chapter, prepare_quiz: prepareQuiz, prepared_source_id: preparedSourceId, prepared_lesson_id: preparedLessonId,
+      request_id: requestId, session: state.session || null,
+      ...(mode === "question" ? {pending_heard: lessonPendingHeard()} : {})}, signal, sendRemote: (!automatic || conversational) && remote()});
+  } catch (error) {
+    if (epoch !== tutorUiEpoch || signal?.aborted) return null;
+    throw error;
+  }
+  if (epoch !== tutorUiEpoch || signal?.aborted) return result;
+  if (result && typeof updateProfessorProviderStatus === "function") updateProfessorProviderStatus(result);
   if (visual && !result.visual) notice(t("Aucun visuel fiable trouvé pour ce passage.", "No reliable visual was available for this passage."));
   state.session = result.session;
+  persistSessionState({doc_id:state.doc, session_id:state.session},{immediate:true});
   byId("question").value = "";
   if (!signal?.aborted) onReply?.(result);
   await loadDashboard();
@@ -4308,14 +5007,14 @@ function buildQuizDebrief(quiz) {
 
   res.details.forEach((row, index) => {
     const userIdx = answers[index];
-    const ok = userIdx === row.answer;
+    const ok = quizRowOk(row, userIdx);
     const page = Number(row.page) || 1;
     const unitTitle = unitTitleForPage(page);
     const entry = {
       index: index + 1,
       question: String(row.question || "").replace(/\s+/g, " ").trim(),
-      chosen: row.options?.[userIdx] ?? t("Aucune réponse", "No answer"),
-      expected: row.options?.[row.answer] ?? "",
+      chosen: quizChosenText(row, userIdx),
+      expected: quizExpectedText(row),
       explanation: String(row.explanation || "").replace(/\s+/g, " ").trim(),
       page,
       unitTitle,
@@ -4674,7 +5373,7 @@ function buildCourseMemory(quizzes = state.data?.quizzes || []) {
     const answers = Array.isArray(quiz.result.answers) ? quiz.result.answers : [];
     quiz.result.details.forEach((row, idx) => {
       const page = Number(row.page) || 1;
-      const ok = answers[idx] === row.answer;
+      const ok = quizRowOk(row, answers[idx]);
       totalQuestions += 1;
       if (ok) totalCorrect += 1;
       let bucket = byPage.get(page);
@@ -4699,8 +5398,8 @@ function buildCourseMemory(quizzes = state.data?.quizzes || []) {
           bucket.missed.push({
             index: idx + 1,
             question: qText,
-            chosen: row.options?.[answers[idx]] ?? t("Aucune réponse", "No answer"),
-            expected: row.options?.[row.answer] ?? "",
+            chosen: quizChosenText(row, answers[idx]),
+            expected: quizExpectedText(row),
             explanation: String(row.explanation || "").replace(/\s+/g, " ").trim(),
             page,
             unitTitle: bucket.title,
@@ -4789,9 +5488,6 @@ async function reteachWeakness(weakItem) {
   if (preview) await displayPage(page);
   scrollReaderToTop();
 
-  const roadmapDock = byId("readerRoadmapDock");
-  if (roadmapDock) roadmapDock.hidden = true;
-
   const isEn = byId("language")?.value === "en";
   let prompt;
   if (sampleMissed) {
@@ -4876,6 +5572,37 @@ function rememberExplainedChapter(title, page, lessonReply) {
     page: Number(page) || 1,
     keyPoints,
   };
+}
+
+function chapterRecap(reply) {
+  const items = (reply?.visual?.items || [])
+    .filter(item => item?.label?.trim() && item?.detail?.trim()
+      && !/^(?:extrait|excerpt|scène|scene|point|objectif|objective|exemple|example)(?:\s+\d+)?\s*[:.]?$/iu.test(item.label.trim()))
+    .slice(0, 3);
+  if (items.length >= 2) {
+    const positions = new Map(items.map((item, index) => [reply.visual.items.indexOf(item) + 1, index + 1]));
+    const links = (reply.visual.links || [])
+      .filter(link => positions.has(link.from) && positions.has(link.to))
+      .map(link => ({...link, from: positions.get(link.from), to: positions.get(link.to)}));
+    return {
+      answer: items.map(item => `**${item.label.replace(/\*\*/g, "")}**. ${item.detail}`).join("\n\n"),
+      visual: {...reply.visual, items, links},
+    };
+  }
+  const text = spokenText(reply?.answer || "");
+  const sentences = typeof Intl.Segmenter === "function"
+    ? [...new Intl.Segmenter(reply?.language || "fr", {granularity: "sentence"}).segment(text)].map(item => item.segment.trim())
+    : text.split(/(?<=[.!?])\s+/);
+  return {answer: sentences.filter(sentence => sentence.length >= 35).slice(0, 3).join("\n\n"), visual: null};
+}
+
+function playChapterRecap(reply, language) {
+  const recap = chapterRecap(reply);
+  return recap.answer ? window.ProfesseurBoard.narrateLesson({
+    ...recap,
+    title: t("À retenir", "Key takeaways"),
+    language,
+  }) : true;
 }
 
 function buildChapterTransitionBriefing(nextTitle, nextPage, language = byId("language")?.value || "fr") {
@@ -4979,8 +5706,6 @@ async function launchInteractiveKnowledgeCheck(pageNum, title = "", {announce = 
   showReaderVisual(null);
   closeFullscreenVisual({stopAudio: false});
   clearReaderHighlight();
-  const roadmapDock = byId("readerRoadmapDock");
-  if (roadmapDock) roadmapDock.hidden = true;
   notice(t(`📝 Chargement des vraies questions interactives : ${label} (p. ${p})…`, `📝 Loading real interactive questions: ${label} (p. ${p})…`));
   processingBar.start(t(`📝 Chargement des questions officielles (p. ${p})…`, `📝 Loading official questions (p. ${p})…`), "quiz", 7);
   try {
@@ -5022,7 +5747,7 @@ async function syncQuizMistakesToSpacedRepetition(quiz) {
   const details = Array.isArray(quiz.result.details) ? quiz.result.details : [];
   const answers = Array.isArray(quiz.result.answers) ? quiz.result.answers : [];
   const existingQs = new Set((state.data?.cards || []).map(c => normalizeHighlightKey(c.question)));
-  const mistakes = details.filter((row, idx) => answers[idx] !== row.answer);
+  const mistakes = details.filter((row, idx) => !quizRowOk(row, answers[idx]));
   if (!mistakes.length || !state.doc) return 0;
   let added = 0;
   const deckLabel = t("⚠️ Faiblesses (SM-2)", "⚠️ Weaknesses (SM-2)");
@@ -5030,7 +5755,7 @@ async function syncQuizMistakesToSpacedRepetition(quiz) {
     const qText = String(row.question || "").trim();
     if (!qText || existingQs.has(normalizeHighlightKey(qText))) continue;
     existingQs.add(normalizeHighlightKey(qText));
-    const expected = row.options?.[row.answer] ?? "";
+    const expected = quizExpectedText(row);
     const exp = row.explanation ? ` — ${row.explanation}` : "";
     try {
       await api("/study/cards/manual", {
@@ -5107,7 +5832,7 @@ function attachExamSimulator(quiz, containerEl, formEl, fieldsets) {
   const syncHud = () => {
     let answeredCount = 0;
     fieldsets.forEach((fs, idx) => {
-      const answered = Boolean(fs.querySelector('input[type="radio"]:checked'));
+      const answered = fs.classList.contains("is-answered") || fs.classList.contains("quiz-type-order");
       if (answered) answeredCount++;
       const isFlagged = flagged.has(idx);
       pills[idx].classList.toggle("is-answered", answered);
@@ -5194,28 +5919,115 @@ function createQuizProgressTracker(total) {
   };
 }
 
+// Agent 5: what the learner answered and what the key says, for every question type
+function quizRowOk(row, answer) {
+  return typeof row?.correct === "boolean" ? row.correct : answer === row?.answer;
+}
+function quizChosenText(row, answer) {
+  return row?.chosen_text ?? row?.options?.[answer] ?? t("Aucune réponse", "No answer");
+}
+function quizExpectedText(row) {
+  return row?.expected_text ?? row?.options?.[row?.answer] ?? "";
+}
+const QUIZ_TYPE_LABELS = {
+  single: ["Choix unique", "Single choice"], multi: ["Plusieurs réponses", "Several answers"],
+  truefalse: ["Vrai ou faux", "True or false"], cloze: ["Mot manquant", "Missing word"],
+  order: ["Remettre dans l’ordre", "Put in order"], match: ["Associer", "Match"],
+  short: ["Réponse courte", "Short answer"], case: ["Cas pratique", "Practical case"],
+};
+function collectQuizAnswers(entries) {
+  return entries.map((entry, index) => {
+    const value = entry.quizValue ? entry.quizValue() : null;
+    const empty = value === null || value === undefined || value === "" || (Array.isArray(value) && (!value.length || value.includes(-1)));
+    if (empty) {
+      entry.scrollIntoView?.({block: "center"});
+      throw Error(t(`Réponds à la question ${index + 1} avant de remettre.`, `Answer question ${index + 1} before submitting.`));
+    }
+    return value;
+  });
+}
+
 function buildQuizQuestionCard(row, index, radioName, {includeDictate = false, onAnswered = null} = {}) {
-  const entry = node("fieldset", undefined, "quiz-question-card");
-  entry.append(node("legend", (index + 1) + ". " + row.question));
+  const kind = row.type || "single";
+  const entry = node("fieldset", undefined, "quiz-question-card quiz-type-" + kind);
+  const [questionHead, ...questionRest] = String(row.question || "").split("\n");
+  entry.append(node("legend", (index + 1) + ". " + questionHead));
+  if (questionRest.length) entry.append(node("p", questionRest.join(" "), "quiz-question-text"));
   const metaRow = node("div", undefined, "quiz-card-meta");
   const axis = quizSkillAxisMeta(index);
-  metaRow.append(node("span", axis.label, "quiz-axis-pill " + axis.cls));
+  const typeLabel = QUIZ_TYPE_LABELS[kind] || QUIZ_TYPE_LABELS.single;
+  metaRow.append(node("span", t(typeLabel[0], typeLabel[1]), "quiz-type-pill"), node("span", axis.label, "quiz-axis-pill " + axis.cls));
   entry.append(metaRow);
+  const answered = () => { entry.classList.add("is-answered"); onAnswered?.(index); };
+
+  if (kind === "short") {
+    const area = node("textarea");
+    area.rows = 2;
+    area.maxLength = 600;
+    area.placeholder = t("Écris ta réponse en quelques mots…", "Write your answer in a few words…");
+    area.addEventListener("input", () => { if (area.value.trim()) answered(); });
+    entry.append(area);
+    entry.quizValue = () => area.value.trim();
+    return entry;
+  }
+  if (kind === "order") {
+    const list = node("ol", undefined, "quiz-order-list");
+    const order = (row.items || []).map((_, i) => i);
+    const draw = () => {
+      list.replaceChildren(...order.map((itemIdx, pos) => {
+        const li = node("li", undefined, "quiz-order-item");
+        const up = button("▲", () => { [order[pos - 1], order[pos]] = [order[pos], order[pos - 1]]; answered(); draw(); });
+        const down = button("▼", () => { [order[pos + 1], order[pos]] = [order[pos], order[pos + 1]]; answered(); draw(); });
+        up.type = down.type = "button";
+        up.disabled = pos === 0;
+        down.disabled = pos === order.length - 1;
+        up.setAttribute("aria-label", t("Monter", "Move up"));
+        down.setAttribute("aria-label", t("Descendre", "Move down"));
+        li.append(node("span", row.items[itemIdx], "quiz-opt-text"), up, down);
+        return li;
+      }));
+    };
+    draw();
+    entry.append(list);
+    entry.quizValue = () => [...order];
+    return entry;
+  }
+  if (kind === "match") {
+    const selects = (row.left || []).map(left => {
+      const line = node("label", undefined, "quiz-match-row");
+      const select = node("select");
+      select.append(new Option(t("— choisir —", "— choose —"), "-1"));
+      (row.options || []).forEach((value, i) => select.append(new Option(value, String(i))));
+      select.addEventListener("change", () => { if (selects.every(s => s.value !== "-1")) answered(); });
+      line.append(node("strong", left), select);
+      entry.append(line);
+      return select;
+    });
+    entry.quizValue = () => selects.map(s => Number(s.value));
+    return entry;
+  }
 
   const letters = ["A", "B", "C", "D", "E", "F"];
   const labels = [];
+  const multi = kind === "multi";
   row.options.forEach((value, answerIdx) => {
     const label = node("label", undefined, "quiz-option-row");
     const choice = node("input");
-    choice.type = "radio";
+    choice.type = multi ? "checkbox" : "radio";
+    choice.setAttribute("aria-label", value);
     choice.name = radioName;
     choice.value = String(answerIdx);
-    choice.required = true;
+    choice.required = !multi;
     choice.addEventListener("change", () => {
+      if (multi) {
+        label.classList.toggle("is-selected", choice.checked);
+        if (entry.querySelector("input:checked")) answered();
+        else entry.classList.remove("is-answered");
+        return;
+      }
       labels.forEach(l => l.classList.remove("is-selected"));
       label.classList.add("is-selected");
-      entry.classList.add("is-answered");
-      onAnswered?.(index);
+      answered();
     });
     label.append(
       choice,
@@ -5226,7 +6038,10 @@ function buildQuizQuestionCard(row, index, radioName, {includeDictate = false, o
     entry.append(label);
   });
 
-  if (includeDictate) {
+  entry.quizValue = multi
+    ? () => [...entry.querySelectorAll("input:checked")].map(input => Number(input.value))
+    : () => { const picked = entry.querySelector("input:checked"); return picked ? Number(picked.value) : null; };
+  if (includeDictate && !multi) {
     entry.append(button(t("Dicter un choix", "Dictate a choice"), event => {
       dictate(event.currentTarget, text => {
         const normalized = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N} ]/gu, "").trim();
@@ -5243,8 +6058,8 @@ function buildQuizQuestionCard(row, index, radioName, {includeDictate = false, o
 }
 
 function createMistakeCoachButton(row, chosenIdx) {
-  const chosenText = row.options?.[chosenIdx] || "";
-  const rightText = row.options?.[row.answer] || "";
+  const chosenText = quizChosenText(row, chosenIdx);
+  const rightText = quizExpectedText(row);
   const btn = button(t("🎙️ Demander au professeur d’expliquer mon erreur", "🎙️ Ask professor to explain my mistake"), () => {
     const isEn = byId("language")?.value === "en";
     const prompt = isEn
@@ -5304,12 +6119,12 @@ function showReaderQuiz(quiz, {force = false} = {}) {
       "quiz-score-banner " + (pct >= 70 ? "is-high" : "is-mid"));
     body.append(scoreBanner);
     details.forEach((row, index) => {
-      const ok = quiz.result.answers[index] === row.answer;
+      const ok = quizRowOk(row, quiz.result.answers[index]);
       const card = node("article", undefined, "study-item quiz-result-card " + (ok ? "is-pass" : "is-miss"));
       card.append(
         node("strong", (index + 1) + ". " + row.question),
-        node("p", t("Votre choix : ", "Your choice: ") + row.options[quiz.result.answers[index]]),
-        node("p", t("Bonne réponse : ", "Correct answer: ") + row.options[row.answer]),
+        node("p", t("Votre choix : ", "Your choice: ") + quizChosenText(row, quiz.result.answers[index])),
+        node("p", t("Bonne réponse : ", "Correct answer: ") + quizExpectedText(row)),
         node("strong", ok ? t("Correct", "True") : t("Faux", "False"), "quiz-verdict " + (ok ? "quiz-correct" : "quiz-incorrect")),
         node("p", row.explanation),
         sourceButtons([row.page])
@@ -5354,7 +6169,7 @@ function showReaderQuiz(quiz, {force = false} = {}) {
       event.preventDefault();
       stopExamTimers();
       void run(async () => {
-        const answers = [...new FormData(form).values()].map(Number);
+        const answers = collectQuizAnswers(fieldsets);
         state.quiz = quiz.id;
         await api("/study/" + requireDoc() + "/quizzes/" + quiz.id + "/submit", {data: {answers}});
         await loadDashboard();
@@ -5373,6 +6188,7 @@ function showReaderQuiz(quiz, {force = false} = {}) {
 }
 
 function showQuiz(quiz) {
+  byId("boardQuizNavigation")?.remove();
   byId("quizQuestions").replaceChildren();
   byId("quizResults").replaceChildren();
   byId("submitQuiz").hidden = !quiz || Boolean(quiz.result);
@@ -5382,7 +6198,13 @@ function showQuiz(quiz) {
     ? t("🎓 Mode Examen · Évaluation complète avec débriefing Avatar", "🎓 Exam Mode · Full Assessment with Avatar Debrief")
     : (chapterIndex === undefined ? "" : chapterQuizLabel(quizChapters[chapterIndex], chapterIndex));
   byId("nextChapterQuiz").hidden = !(quiz?.result && chapterIndex !== undefined && quizChapters[chapterIndex + 1]);
-  showReaderQuiz(quiz);
+  if (boardQuiz && boardQuiz.id === quiz?.id) {
+    byId("chapterQuizTitle").textContent =
+      (quiz.result ? t("Résultats", "Results") : t("Quiz du chapitre", "Chapter quiz"))
+      + (boardQuiz.title ? " · " + boardQuiz.title : "");
+    dismissReaderQuiz();
+  }
+  else showReaderQuiz(quiz);
   if (!quiz) return;
   if (quiz.result) {
     const {details, correct, total} = quiz.result;
@@ -5399,12 +6221,12 @@ function showQuiz(quiz) {
       node("p", grading)
     );
     details.forEach((row, index) => {
-      const correctAnswer = quiz.result.answers[index] === row.answer;
+      const correctAnswer = quizRowOk(row, quiz.result.answers[index]);
       const block = node("article", undefined, "study-item quiz-result-card " + (correctAnswer ? "is-pass" : "is-miss"));
       const verdict = correctAnswer ? t("Correct", "True") : t("Faux", "False");
       block.append(node("h3", row.question),
-        node("p", t("Votre choix", "Your choice") + " · " + row.options[quiz.result.answers[index]]),
-        node("p", t("Corrigé", "Answer key") + " · " + row.options[row.answer]),
+        node("p", t("Votre choix", "Your choice") + " · " + quizChosenText(row, quiz.result.answers[index])),
+        node("p", t("Corrigé", "Answer key") + " · " + quizExpectedText(row)),
         node("strong", verdict, "quiz-verdict " + (correctAnswer ? "quiz-correct" : "quiz-incorrect")),
         node("p", row.explanation), sourceButtons([row.page]));
       if (!correctAnswer) block.append(createMistakeCoachButton(row, quiz.result.answers[index]));
@@ -5429,6 +6251,8 @@ function showQuiz(quiz) {
     mainFieldsets.push(entry);
     byId("quizQuestions").append(entry);
   });
+  byId("quizForm").quizEntries = mainFieldsets;
+  if (boardQuiz?.id === quiz.id) configureBoardQuizNavigation(mainFieldsets);
   if (quiz.exam && byId("readerQuizDock")?.hidden) {
     attachExamSimulator(quiz, byId("quizQuestions"), byId("quizForm"), mainFieldsets);
   }
@@ -5723,15 +6547,21 @@ function showPodcasts(podcasts) {
     const details = node("details");
     details.append(node("summary", t("Lire le script", "Show script")), node("p", podcast.script, "script"),
       node("small", sourceLabel(podcast.sources)));
-    const playButton = button(t("Écouter", "Play"), () => play({text: podcast.script, language: podcast.language, continuous: true}));
+    const playButton = button(t("Écouter", "Play"), () => play({text: podcast.script, language: podcast.language, continuous: true, rate: 0.92}));
     const downloadButton = button(t("Télécharger le WAV", "Download WAV"), () => run(async () => {
-      const {engine, sendRemote} = readingOptions();
+      const {engine, sendRemote, localOnly} = readingOptions();
       const blob = await api("/speech", {data: {text: podcast.script, language: podcast.language,
-        voice: selectedVoice(podcast.language), engine}, sendRemote, output: "blob"});
+        voice: selectedVoice(podcast.language), engine, local_only: Boolean(localOnly), rate: 0.92},
+        sendRemote, output: "blob"});
       download(blob, podcast.format + ".wav");
     }));
+    const deleteButton = button(t("Supprimer", "Delete"), () => run(async () => {
+      if (!confirm(t("Supprimer ce podcast ?", "Delete this podcast?"))) return;
+      await api("/documents/" + requireDoc() + "/podcasts/" + encodeURIComponent(podcast.id), {method: "DELETE"});
+      await loadDashboard();
+    }));
     const controls = node("div", undefined, "actions");
-    controls.append(playButton, downloadButton);
+    controls.append(playButton, downloadButton, deleteButton);
     const meta = [];
     if (podcast.duration && durLabels[podcast.duration]) meta.push(durLabels[podcast.duration]);
     if (podcast.chapter_titles?.length) meta.push(podcast.chapter_titles.join(" · "));
@@ -5778,10 +6608,194 @@ function showProgress(progress) {
   }
 }
 
+const boardPanel = byId("interactiveBoard");
+byId("boardFullscreen")?.addEventListener("click", async () => {
+  try {
+    if (document.fullscreenElement === boardPanel) await document.exitFullscreen();
+    else await boardPanel.requestFullscreen();
+  } catch {
+    notice(t("Le plein écran est indisponible dans ce navigateur.", "Fullscreen is unavailable in this browser."));
+  }
+});
+const boardAvatar = byId("professorAvatarDock");
+const avatarHome = boardAvatar?.parentNode;
+const avatarNext = boardAvatar?.nextSibling;
+const courseRoadmap = byId("readerRoadmapDock");
+const roadmapHome = courseRoadmap?.parentNode;
+const roadmapNext = courseRoadmap?.nextSibling;
+const boardReader = byId("reader");
+const readerHome = boardReader?.parentNode;
+const readerNext = boardReader?.nextSibling;
+
+const boardQuizMount = byId("boardQuizMount");
+const boardQuizFields = ["chapterQuizTitle", "quizForm", "quizResults", "continueLesson"]
+  .map(id => byId(id));
+let boardQuiz = null;
+
+function showChapterQuizOnBoard(quiz, title) {
+  if (!boardQuiz) {
+    boardQuizFields.forEach(element => {
+      const placeholder = document.createComment(element.id);
+      element.before(placeholder);
+      boardQuizMount.append(element);
+      element.boardQuizPlaceholder = placeholder;
+    });
+  }
+  boardQuiz = {id: quiz.id, title, index: 0, answers: new Map()};
+  showPanel("interactiveBoard");
+  boardPanel.classList.add("is-chapter-quiz");
+  boardQuizMount.hidden = false;
+  showQuiz(quiz);
+  boardQuizMount.scrollIntoView({block: "nearest"});
+}
+
+function closeBoardQuiz() {
+  if (!boardQuiz) return;
+  boardQuiz = null;
+  boardQuizMount.hidden = true;
+  boardPanel.classList.remove("is-chapter-quiz");
+  byId("boardQuizNavigation")?.remove();
+  boardQuizFields.forEach(element => element.boardQuizPlaceholder.replaceWith(element));
+  showQuiz(state.data?.quizzes.find(quiz => quiz.id === state.quiz));
+}
+
+function configureBoardQuizNavigation(cards) {
+  const session = boardQuiz;
+  const navigation = node("div", undefined, "board-quiz-navigation");
+  navigation.id = "boardQuizNavigation";
+  const counter = node("output");
+  const previous = button(t("Précédent", "Previous"), () => {
+    session.index--;
+    update();
+  });
+  const next = button(t("Suivant", "Next"), () => {
+    const card = cards[session.index];
+    if (!card.classList.contains("is-answered") && !card.classList.contains("quiz-type-order")) {
+      card.querySelector("input, select, textarea")?.reportValidity?.();
+      notice(t("Réponds à cette question avant de passer à la suivante.", "Answer this question before moving on."));
+      return;
+    }
+    session.index++;
+    update();
+  });
+  previous.type = next.type = "button";
+  navigation.append(previous, counter, next);
+  const submit = byId("submitQuiz");
+  submit.before(navigation);
+  cards.forEach((card, index) => {
+    const choices = [...card.querySelectorAll("input")];
+    const saved = session.answers.get(index);
+    if (saved !== undefined && choices[saved]) {
+      choices[saved].checked = true;
+      choices[saved].dispatchEvent(new Event("change"));
+    }
+    card.addEventListener("change", () => {
+      const choice = choices.find(input => input.checked);
+      if (choice) session.answers.set(index, Number(choice.value));
+    });
+  });
+  function update() {
+    cards.forEach((card, index) => { card.hidden = index !== session.index; });
+    previous.disabled = session.index === 0;
+    next.hidden = session.index >= cards.length - 1;
+    submit.hidden = !next.hidden;
+    counter.textContent = t(`Question ${session.index + 1} sur ${cards.length}`,
+      `Question ${session.index + 1} of ${cards.length}`);
+  }
+  update();
+}
+
+function syncBoardPlanToggle() {
+  const btn = byId("boardTogglePlanBtn");
+  if (!btn || !boardPanel) return;
+  const hidden = boardPanel.classList.contains("board-plan-hidden");
+  btn.setAttribute("aria-expanded", String(!hidden));
+  btn.textContent = hidden ? t("Sommaire", "Summary") : t("Masquer le sommaire", "Hide summary");
+  btn.dataset.en = hidden ? "Summary" : "Hide summary";
+}
+
+function setBoardPlanVisible(visible) {
+  if (!boardPanel) return;
+  boardPanel.classList.toggle("board-plan-hidden", !visible);
+  if (visible) {
+    const dock = byId("readerRoadmapDock");
+    if (dock && byId("readerRoadmapList")?.childElementCount) dock.hidden = false;
+    const outline = byId("boardChapterOutline");
+    if (outline && byId("boardChapterSections")?.childElementCount) outline.hidden = false;
+  }
+  syncBoardPlanToggle();
+}
+
+const voiceAvatarHome = boardAvatar ? {parent: boardAvatar.parentNode, next: boardAvatar.nextSibling} : null;
 function showPanel(name) {
   if (name !== "voiceRoom") {
     stopConversationLesson();
     endVoiceConversation();
+  }
+  // Owner 2026-12-22: in Conversation the professor is seen, large, above what she says.
+  const voiceMount = byId("voiceAvatarMount");
+  if (boardAvatar && voiceMount) {
+    if (name === "voiceRoom") {
+      voiceMount.append(boardAvatar);
+      if (boardAvatar.hidden) setProfessorAvatar("classroom-ready");
+    } else if (boardAvatar.parentNode === voiceMount && voiceAvatarHome) {
+      voiceAvatarHome.parent.insertBefore(boardAvatar, voiceAvatarHome.next);
+      if (name !== "interactiveBoard") setProfessorAvatar("hidden");
+    }
+  }
+  if (name === "interactiveBoard") {
+    window.ProfesseurBoard?.refreshContext();
+    if (boardPanel) boardPanel.hidden = false;
+    // the summary stays as it is (hidden when a lesson starts, owner 2026-12-22)
+    syncBoardPlanToggle();
+    if (boardReader && state.doc) {
+      const mount = byId("boardReaderMount");
+      if (mount && boardReader.parentNode !== mount) mount.append(boardReader);
+      boardReader.hidden = false;
+    }
+    if (boardAvatar) {
+      byId("boardAvatarMount").append(boardAvatar);
+      if (boardAvatar.hidden && boardPanel.classList.contains("is-guided-board")) setProfessorAvatar("classroom-ready");
+    }
+    if (courseRoadmap) byId("boardRoadmapMount").append(courseRoadmap);
+    requestAnimationFrame(() => {
+      if (!boardPanel?.hidden) {
+        if (boardPanel.classList.contains("is-guided-board")) {
+          window.scrollTo({top: 0, left: 0, behavior: "auto"});
+        } else {
+          boardPanel.scrollIntoView({block: "start"});
+        }
+      }
+    });
+    return;
+  }
+  if (boardPanel && !boardPanel.hidden) {
+    // An explicit exit keeps the resume point without reopening the board on F5.
+    const saved = savedBoardLesson();
+    if (saved && state.doc) {
+      const key=preference("board-resume:" + state.doc);
+      if (activeBoardCheckpoint?.id===saved.id) activeBoardCheckpoint.closed=true;
+      try {
+        const cache=sessionStorage.getItem(key)?sessionStorage:localStorage;
+        cache.setItem(key,JSON.stringify({...saved,closed:true}));
+      } catch {}
+    }
+    closeBoardQuiz();
+    chapterQuestions?.abort();
+    window.ProfesseurBoard?.handleSpeechStop();
+    if (document.fullscreenElement === boardPanel) void document.exitFullscreen().catch(() => {});
+    disposeNarrationFigures?.();
+    disposeNarrationFigures = null;
+    renderBoardSourceFigures(null, {});
+    renderBoardSourceTables(null, {});
+    boardPanel.hidden = true;
+    setProfessorAvatar("hidden");
+    if (boardAvatar) avatarHome.insertBefore(boardAvatar, avatarNext);
+    if (courseRoadmap) roadmapHome.insertBefore(courseRoadmap, roadmapNext);
+    if (boardReader && readerHome && boardReader.parentNode !== readerHome) {
+      readerHome.insertBefore(boardReader, readerNext);
+    }
+    if (name === "quiz" || name === "tutor") window.revealStudyPanel?.();
   }
   document.querySelectorAll("[data-panel]").forEach(item => {
     const isTarget = item.dataset.panel === name;
@@ -5864,7 +6878,7 @@ let avatarSilentSince = 0;
 
 function isMaleVoiceActive() {
   const lang = byId("language")?.value || "fr";
-  const chosen = applied("readingEngine") || (state.settings.edge_tts ? "edge" : "local");
+  const chosen = applied("readingEngine") || (state.settings.kokoro_tts ? "kokoro" : "local");
   const activeV = chosen === "edge"
     ? (applied("edgeVoice") || "")
     : chosen === "kokoro"
@@ -6037,39 +7051,11 @@ function ensureAvatarAnalyser() {
   try {
     avatarAudioCtx = new AudioContext();
     const src = avatarAudioCtx.createMediaElementSource(player);
-    // Studio voice clarity chain: cut low hum, lift vocal presence, tame high-frequency buzz, prevent clipping
-    const highpass = avatarAudioCtx.createBiquadFilter();
-    highpass.type = "highpass";
-    highpass.frequency.value = 80;
-    highpass.Q.value = 0.7;
-
-    const presence = avatarAudioCtx.createBiquadFilter();
-    presence.type = "peaking";
-    presence.frequency.value = 2800;
-    presence.Q.value = 1.0;
-    presence.gain.value = 1.8;
-
-    const deBuzz = avatarAudioCtx.createBiquadFilter();
-    deBuzz.type = "highshelf";
-    deBuzz.frequency.value = 7500;
-    deBuzz.gain.value = -3.0;
-
-    const limiter = avatarAudioCtx.createDynamicsCompressor();
-    limiter.threshold.value = -14;
-    limiter.knee.value = 18;
-    limiter.ratio.value = 3;
-    limiter.attack.value = 0.004;
-    limiter.release.value = 0.14;
-
     avatarAnalyser = avatarAudioCtx.createAnalyser();
     avatarAnalyser.fftSize = 128;
     avatarData = new Uint8Array(avatarAnalyser.frequencyBinCount);
-
-    src.connect(highpass);
-    highpass.connect(presence);
-    presence.connect(deBuzz);
-    deBuzz.connect(limiter);
-    limiter.connect(avatarAnalyser);
+    // Transparent bit-exact passthrough: preserves natural vocal timbre and avoids compressor release artifacts
+    src.connect(avatarAnalyser);
     avatarAnalyser.connect(avatarAudioCtx.destination);
   } catch {
     avatarAnalyser = null;
@@ -6095,8 +7081,10 @@ function setProfessorAvatar(mode) {
     avatarRaf = 0;
   }
   const labOverlayOpen = Boolean(byId("cloudbenchLabOverlay") && !byId("cloudbenchLabOverlay").hidden);
-  if (mode === "hidden" && labOverlayOpen && avatarStyle !== "off") {
-    mode = "lab-ready";
+  if (mode === "hidden" && avatarStyle !== "off") {
+    if (labOverlayOpen) mode = "lab-ready";
+    else if (!boardPanel?.hidden && boardPanel.classList.contains("is-guided-board")) mode = "classroom-ready";
+    else if (byId("voiceAvatarMount")?.contains(dock) && !byId("voiceRoom")?.hidden) mode = "classroom-ready";
   }
   if (mode === "hidden") {
     dock.hidden = true;
@@ -6112,11 +7100,13 @@ function setProfessorAvatar(mode) {
   dock.hidden = false;
   document.body.classList.add("avatar-dock-visible");
   dock.classList.toggle("is-lab-coach", labOverlayOpen);
-  if (mode === "lab-ready") {
+  if (mode === "lab-ready" || mode === "classroom-ready") {
     dock.classList.remove("is-speaking", "is-paused", "is-listening");
     dock.style.setProperty("--voice-lvl", "0.08");
     setAvatarPoseLayer(0);
-    if (badge) badge.textContent = t("🧪 Coach Labo · Maintenez 🎤", "🧪 Lab Coach · Hold 🎤");
+    if (badge) badge.textContent = mode === "classroom-ready"
+      ? t("Posez votre question au micro", "Ask a question using the microphone")
+      : t("🧪 Coach Labo · Maintenez 🎤", "🧪 Lab Coach · Hold 🎤");
     if (ppBtn) ppBtn.textContent = "▶";
     mouths.forEach(m => { m.style.transform = "scaleY(0.30)"; });
     eqBars.forEach(bar => { bar.style.height = "3px"; });
@@ -6312,7 +7302,42 @@ async function resumeInterruptedLesson(resumePlan, myLessonSeq) {
         quizLaunched: false,
       };
   try {
+    const progressive = resumePlan.progressive;
+    if (progressive) {
+      if (progressive.guide !== guidedLesson || progressive.player.signal.aborted) {
+        abandonSuspendedProgressiveLesson(progressive);
+        return;
+      }
+      progressive.owner.seq = myLessonSeq;
+      activeProgressiveLesson = progressive;
+      if (progressive.boardCheckpoint) window.ProfesseurBoard?.restoreProgressiveCheckpoint?.(progressive.boardCheckpoint);
+      notice(t("▶️ Le professeur reprend la leçon là où il s’était arrêté…",
+        "▶️ Your teacher is resuming the lesson where it stopped…"));
+      progressive.player.resumeFromInterruption();
+      const result = await progressive.promise;
+      if (!result?.completed || myLessonSeq !== activeLessonSeq) return;
+      if (lessonCtx?.quizLaunched) return;
+      const quizId = await progressiveQuizId(progressive.guide, progressive.chapter, result);
+      if (myLessonSeq !== activeLessonSeq) return;
+      if (activeLessonContext?.seq === myLessonSeq) activeLessonContext.quizLaunched = true;
+      await launchEndOfChapterQuiz(progressive.chapter, progressive.title, myLessonSeq, progressive.guide || null,
+                                   quizId || result.turn?.prepared_quiz_id || null);
+      return;
+    }
     let completedResume = true;
+    const checkpoint = resumePlan.boardCheckpoint;
+    if (checkpoint?.documentId === state.doc) {
+      completedResume = await playBoardLesson(checkpoint, checkpoint.page, checkpoint.endPage,
+                                               checkpoint.scene, checkpoint.step);
+      if (!completedResume || myLessonSeq !== activeLessonSeq) return;
+      if (lessonCtx?.chapterSpec && !lessonCtx.quizLaunched) {
+        const recapped = await playChapterRecap(checkpoint, checkpoint.language || lessonCtx.language);
+        if (recapped === false || myLessonSeq !== activeLessonSeq) return;
+        await launchEndOfChapterQuiz(lessonCtx.chapterSpec, lessonCtx.title, myLessonSeq, lessonCtx.guide || null,
+                                     checkpoint.preparedQuizId);
+      }
+      return;
+    }
     const rem = String(resumePlan.remainingText || "").trim();
     if (rem) {
       const lang = resumePlan.language || byId("language")?.value || "fr";
@@ -6320,7 +7345,7 @@ async function resumeInterruptedLesson(resumePlan, myLessonSeq) {
       const lead = isEn
         ? "Now let us continue the lesson right where we left off."
         : "Reprenons maintenant le cours exactement là où nous nous étions arrêtés.";
-      notice(t("▶️ Le professeur reprend le cours là où il s’était arrêté…", "▶️ Professor is resuming the lesson right where he left off…"));
+      notice(t("▶️ Le professeur reprend le cours là où il s’était arrêté…", "▶️ Your teacher is resuming the lesson where it stopped…"));
       completedResume = await playTutorReply({
         text: `${lead}\n\n${rem}`,
         language: lang,
@@ -6393,9 +7418,23 @@ async function startAvatarMicRecording({pressStartedAt = performance.now(), hold
   if (!remainingText && savedCtx?.fullSpoken) {
     remainingText = String(savedCtx.fullSpoken).trim();
   }
-  const resumePlan = wasTeachingBeforeMic && (remainingText || (savedCtx && !savedCtx.quizLaunched))
+  // CL-R8-06: a progressive lesson is suspended (not cancelled) and resumed in place.
+  const progressiveSuspendToken = {};
+  const progressiveLesson = suspendProgressiveLessonForQuestion(progressiveSuspendToken);
+  const boardCheckpoint = !progressiveLesson && activeBoardCheckpoint?.documentId === state.doc
+    ? {...activeBoardCheckpoint} : null;
+  const resumePlan = progressiveLesson
+    ? {
+        progressive: progressiveLesson,
+        remainingText: "",
+        boardCheckpoint: null,
+        language: savedCtx?.language || progressiveLesson.lang || byId("language")?.value || "fr",
+        lessonCtx: savedCtx,
+      }
+    : wasTeachingBeforeMic && (boardCheckpoint || remainingText || (savedCtx && !savedCtx.quizLaunched))
     ? {
         remainingText,
+        boardCheckpoint,
         language: savedCtx?.language || byId("language")?.value || "fr",
         lessonCtx: savedCtx,
       }
@@ -6429,6 +7468,13 @@ async function startAvatarMicRecording({pressStartedAt = performance.now(), hold
     }, 25000);
 
     recorder.addEventListener("stop", async () => {
+      try { await handleRecordedQuestion(); }
+      finally {
+        // A suspended progressive lesson is either resumed or released, never leaked.
+        abandonSuspendedProgressiveLesson(progressiveLesson, "question_not_resumed", progressiveSuspendToken);
+      }
+    });
+    const handleRecordedQuestion = async () => {
       clearTimeout(safetyTimer);
       stream.getTracks().forEach(track => track.stop());
       const wasCancelled = Boolean(avatarMicState?.cancelled);
@@ -6437,6 +7483,10 @@ async function startAvatarMicRecording({pressStartedAt = performance.now(), hold
       micBtn.textContent = "🎤";
       micBtn.title = t("Maintenir pour poser une question (ou cliquer) — le professeur s’arrête, répond puis reprend le cours", "Hold to ask a question (or click) — professor stops, answers, then resumes the lesson");
       if (wasCancelled) {
+        if (progressiveLesson && resumePlan && micResumeSeq === activeLessonSeq) {
+          await resumeInterruptedLesson(resumePlan, micResumeSeq);
+          return;
+        }
         setProfessorAvatar("hidden");
         return;
       }
@@ -6469,12 +7519,37 @@ async function startAvatarMicRecording({pressStartedAt = performance.now(), hold
           return;
         }
         if (byId("question")) byId("question").value = heard;
+        const quizOffer = byId("boardQuizChoice");
+        if (chapterQuestions && quizOffer && !quizOffer.hidden && wantsQuiz(heard)) {
+          setProfessorAvatar("hidden");
+          quizOffer.click();
+          return;
+        }
+        if (wantsToMoveOn(heard) && !(byId("cloudbenchLabOverlay") && !byId("cloudbenchLabOverlay").hidden)) {
+          notice(t("▶️ D'accord, on continue le cours.", "▶️ All right, let's continue the course."));
+          if (resumePlan && micResumeSeq === activeLessonSeq) {
+            await resumeInterruptedLesson(resumePlan, micResumeSeq);
+            return;
+          }
+          const questionsBox = byId("boardUnderstanding");
+          if (chapterQuestions && questionsBox && !questionsBox.hidden) {
+            setProfessorAvatar("hidden");
+            await continueToNextChapter(byId("boardNextScene"));
+            return;
+          }
+          if (guidedLesson) {
+            setProfessorAvatar("hidden");
+            await nextChapter();
+            return;
+          }
+        }
         const inCloudLab = Boolean(byId("cloudbenchLabOverlay") && !byId("cloudbenchLabOverlay").hidden);
         const effectivePrompt = inCloudLab ? buildCloudbenchCoachPrompt(heard) : heard;
         await explainSelectedPassage(heard, {
           customPrompt: effectivePrompt,
           customNotice: t(`🎙️ Question posée : « ${heard.slice(0, 72)} »…`, `🎙️ Question asked: "${heard.slice(0, 72)}"…`),
           preserveLessonSeq: true,
+          onBoard: Boolean(boardCheckpoint || progressiveLesson),
         });
         if (resumePlan && micResumeSeq === activeLessonSeq) {
           await resumeInterruptedLesson(resumePlan, micResumeSeq);
@@ -6486,7 +7561,7 @@ async function startAvatarMicRecording({pressStartedAt = performance.now(), hold
           await resumeInterruptedLesson(resumePlan, micResumeSeq);
         }
       }
-    });
+    };
 
     avatarMicState = {recorder, stream, pressStartedAt, holdMode, micResumeSeq};
     recorder.start(100);
@@ -6503,6 +7578,13 @@ async function startAvatarMicRecording({pressStartedAt = performance.now(), hold
     micBtn.textContent = "🎤";
     setProfessorAvatar("hidden");
     notice(err?.message || t("Accès au micro refusé ou indisponible.", "Microphone access denied or unavailable."));
+    if (resumePlan && micResumeSeq === activeLessonSeq) {
+      void resumeInterruptedLesson(resumePlan, micResumeSeq)
+        .catch(error => notice(error.message))
+        .finally(() => abandonSuspendedProgressiveLesson(progressiveLesson, "question_not_resumed", progressiveSuspendToken));
+    } else {
+      abandonSuspendedProgressiveLesson(progressiveLesson, "question_not_resumed", progressiveSuspendToken);
+    }
   } finally {
     avatarMicStarting = false;
   }
@@ -6712,6 +7794,41 @@ function speechClips(text, language, maxChunkChars = 160) {
   if (current) clips.push(current);
   return clips;
 }
+function shortSpeechClips(text, language, maxChunkChars = 110) {
+  // Round 8 Loop 1: a long sentence must not delay the first sound. One sentence
+  // is cut at clause boundaries into short clips (<= ~110 chars) that are
+  // synthesized and played in order, so the first clip starts in ~1 s while the
+  // next one is already being prepared.
+  const base = speechClips(text, language, Math.max(maxChunkChars, 160));
+  const clips = [];
+  for (const clip of base) {
+    if (clip.length <= maxChunkChars) {
+      clips.push(clip);
+      continue;
+    }
+    const clauses = clip.split(/(?<=[,;:])\s+|(?<=\.)\s+(?=[A-ZÀ-Ý])/).filter(part => part && part.trim());
+    let current = "";
+    const flush = () => { if (current.trim()) clips.push(current.trim()); current = ""; };
+    for (const clause of clauses) {
+      if (current && current.length + clause.length + 1 > maxChunkChars) flush();
+      current = current ? current + " " + clause : clause;
+      while (current.length > maxChunkChars) {
+        const words = current.split(/\s+/);
+        let piece = "";
+        let index = 0;
+        for (; index < words.length; index += 1) {
+          const candidate = piece ? piece + " " + words[index] : words[index];
+          if (piece && candidate.length > maxChunkChars) break;
+          piece = candidate;
+        }
+        if (piece.trim()) clips.push(piece.trim());
+        current = words.slice(index).join(" ");
+      }
+    }
+    flush();
+  }
+  return clips.filter(Boolean);
+}
 async function play(entry, onClip = null) {
   const hasSegments = Array.isArray(entry?.segments) && entry.segments.length > 0;
   if (!hasSegments && !entry?.text) return;
@@ -6722,7 +7839,7 @@ async function play(entry, onClip = null) {
   stopSpeaking();
   const controller = new AbortController();
   state.speech = controller;
-  const {engine, sendRemote, remoteVoice} = readingOptions();
+  const {engine, sendRemote, remoteVoice, localOnly} = readingOptions();
   const maxClipChars = (engine === "local" || entry.oneSentenceClips) ? 160 : 480;
   const clips = [];
   const clipMetas = [];
@@ -6731,9 +7848,12 @@ async function play(entry, onClip = null) {
       const segText = spokenText(seg?.text || "");
       if (!segText) continue;
       const segClips = speechClips(segText, entry.language, maxClipChars);
+      const segmentLength = segClips.reduce((length, clip) => length + clip.length, 0);
+      let segmentOffset = 0;
       for (const c of segClips) {
         clips.push(c);
-        clipMetas.push({zoneIdx: seg.zoneIdx, phase: seg.phase});
+        clipMetas.push({zoneIdx: seg.zoneIdx, phase: seg.phase, segmentOffset, segmentLength});
+        segmentOffset += c.length;
       }
     }
   } else {
@@ -6745,7 +7865,7 @@ async function play(entry, onClip = null) {
   const voice = remoteVoice !== undefined ? remoteVoice : selectedVoice(entry.language);
   const rate = entry.rate ?? (entry.continuous ? 1 : 0.9);
   const fetchClip = text => fetchSpeechBlob({text, language: entry.language, voice, rate, engine,
-    sendRemote, signal: controller.signal}).then(
+    sendRemote, localOnly, signal: controller.signal}).then(
       ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason}) =>
         ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, text}),
       error => ({error})
@@ -6795,17 +7915,25 @@ async function play(entry, onClip = null) {
       });
       try {
         if (entry.audioStatus) entry.audioStatus.textContent = "";
-        onClip?.(clipText, currentIndex, allClips.length, allClips, timing, currentMeta);
+        if (entry.boardNarration) {
+          player.addEventListener("playing", () => {
+            onClip?.(clipText, currentIndex, allClips.length, allClips, timing, currentMeta);
+          }, {once: true, signal: controller.signal});
+        } else {
+          onClip?.(clipText, currentIndex, allClips.length, allClips, timing, currentMeta);
+        }
         await player.play();
+        clientLog("AUDIO_PLAY", `clip=${currentIndex} engine=${speechEngine || engine} chars=${String(clipText || "").length}`);
         updateKaraokeProgress();
         startKaraokeLoop();
       } catch (error) {
+        clientLog("AUDIO_BLOCKED", `${error?.name || "Error"} ${String(error?.message || "").slice(0, 120)}`, "warn");
         if (!entry.mount || error.name !== "NotAllowedError") throw error;
         entry.audioStatus.textContent = t("Audio prêt. Cliquez sur Lecture dans le lecteur.",
           "Audio ready. Press Play in the player.");
         player.addEventListener("playing", () => {
           entry.audioStatus.textContent = "";
-          onClip?.(clipText, currentIndex, allClips.length, allClips, timing, currentMeta);
+          if (!entry.boardNarration) onClip?.(clipText, currentIndex, allClips.length, allClips, timing, currentMeta);
           updateKaraokeProgress();
           startKaraokeLoop();
         }, {once: true, signal: controller.signal});
@@ -6872,6 +8000,11 @@ async function dictate(control, done) {
 }
 
 let voiceSession = null;
+let courseVoiceSessionId = "";
+function courseVoiceSession() {
+  if (!courseVoiceSessionId) courseVoiceSessionId = "course-" + newTutorRequestId();
+  return courseVoiceSessionId;
+}
 const voiceButton = byId("voiceConversation");
 const voiceState = byId("voiceState");
 const voiceLabel = byId("voiceLabel");
@@ -6903,6 +8036,36 @@ function asksToExplainCourse(question) {
 function isContinueReply(text) {
   const words = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
   return /^(?:non|non merci|pas de question\w*|aucune question|continue\w*|poursui\w*|suivant\w*|vas[- ]y|ok|d['’]accord|oui|go|next|no|no questions?|keep going)[\s.!?,]*$/.test(words);
+}
+
+// Owner video 12 (22 Dec): « OK, on peut continuer, on continue le cours, j'ai pas de
+// questions » was sent to the professor as an answer and the lesson stayed blocked. A spoken
+// request to move on (without a question in it) moves the course on instead.
+function wantsToMoveOn(text) {
+  const words = String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  if (!words || words.includes("?") || words.split(/\s+/).length > 22) return false;
+  if (/\b(?:pourquoi|comment|qu['’]est|c['’]est quoi|explique|why|how|what is|explain)\b/.test(words)) return false;
+  return /\b(?:on (?:peut )?continu\w*|continu(?:e|ons|ez|er)\b|passons|passe(?:z)? (?:a la suite|au (?:chapitre|cours) suivant)|chapitre suivant|(?:on )?passe a la suite|(?:j['’]?ai |je n['’]ai )?(?:pas|aucune?) (?:de )?questions?|no (?:more )?questions?|let['’]?s (?:continue|move on|go on)|keep going|move on|next chapter|go on)\b/.test(words);
+}
+
+// Owner (23 Dec, 04:08 UTC): "on continue le cours, j'ai pas de questions" means: go on to
+// the next chapter and keep explaining (the chapter quiz stays available in the course).
+function wantsQuiz(text) {
+  // "je veux faire le quiz", "teste-moi", "quiz please"; not a question about a quiz answer.
+  const words = String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  if (/\b(?:reponse|answer|mal repondu|wrong|trompe|faux)\b/.test(words)) return false;
+  return /\b(?:quiz+|questionnaire|teste[- ]?moi|interroge[- ]?moi|test me|quiz me)\b/.test(words) && words.split(/\s+/).length <= 10;
+}
+
+async function continueToNextChapter(nextButton) {
+  if (guidedLesson) {
+    chapterQuestions?.abort();
+    stopSpeaking();
+    guidedLesson.quiz = null;
+    await nextChapter();
+    return;
+  }
+  nextButton?.click();
 }
 
 function isStopCourseReply(text) {
@@ -7034,7 +8197,14 @@ bind("voiceQuestionForm", async () => {
   if (!question) return;
   endVoiceConversation();
   if (asksToExplainCourse(question)) await followConversationLesson(question);
-  else await sendTutor("question", question, preview ? [selectedPage()] : [], false, true, false, undefined, true);
+  else if (preview && window.ProfesseurBoard) {
+    await sendTutor("question", lessonWithBoardPrompt(question), [selectedPage()], false, true, false, undefined, true, reply => {
+      window.ProfesseurBoard.narrateLesson({
+        title: t("Réponse du professeur", "Professor’s answer"),
+        answer: reply.answer, visual: reply.visual, language: reply.language,
+      });
+    }, undefined, true);
+  } else await sendTutor("question", question, [], false, true, false, undefined, true);
   input.value = "";
 }, "submit");
 
@@ -7189,6 +8359,773 @@ function showCitedPage(text, sources) {
   }
 }
 
+function newTutorRequestId() {
+  try { if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID(); } catch {}
+  return "req-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+}
+
+let activeTutorRequest = null;
+let tutorUiEpoch = 0;
+function nextTutorEpoch() { tutorUiEpoch += 1; return tutorUiEpoch; }
+
+function reportTutorPlayback(requestId, event, {clipIndex = 0, totalClips = 0, elapsedMs = null, session = null} = {}) {
+  const sid = session || state.session;
+  if (!requestId || !state.doc || !sid) return;
+  try {
+    const headers = {"Content-Type": "application/json", "X-Study-Profile": selection()};
+    const body = JSON.stringify({
+      document_id: state.doc, session: sid, request_id: requestId, event,
+      clip_index: Number(clipIndex) || 0, total_clips: Number(totalClips) || 0,
+      elapsed_ms: Number.isFinite(elapsedMs) ? Math.max(0, Math.round(elapsedMs)) : null,
+    });
+    void fetch("/study/tutor/playback", {method: "POST", headers, body, keepalive: true}).catch(() => {});
+  } catch {}
+}
+
+function cancelTutorRequestOnServer(requestId) {
+  if (!requestId) return;
+  try {
+    const headers = {"Content-Type": "application/json", "X-Study-Profile": selection()};
+    void fetch("/study/tutor/cancel", {method: "POST", headers, body: JSON.stringify({request_id: requestId}), keepalive: true}).catch(() => {});
+  } catch {}
+}
+
+function supersedeTutorRequest(previous, reason = "cancelled") {
+  if (!previous || previous.superseded) return;
+  previous.superseded = true;
+  try { previous.streamer?.abort(reason); } catch {}
+  try { previous.controller?.abort(); } catch {}
+  try { previous.reader?.cancel?.(); } catch {}
+  try { window.ProfesseurBoard?.handleSpeechStop?.(); } catch {}
+  if (previous.liveBlock && !previous.completed) previous.liveBlock.remove();
+  if (!previous.completed) cancelTutorRequestOnServer(previous.requestId);
+}
+
+function createVoiceStreamPlayer(language, mount, audioStatus, onClip, playback = {}) {
+  stopSpeaking();
+  const controller = new AbortController();
+  state.speech = controller;
+  const {engine, sendRemote, remoteVoice, localOnly} = readingOptions();
+  const voice = remoteVoice !== undefined ? remoteVoice : selectedVoice(language);
+  const queue = [];
+  const allClips = [];
+  let clipIndex = 0;
+  let finished = false;
+  let wake = null;
+  let started = false;
+  let playbackStarted = false;
+  let playingClip = false;
+  let completedReported = false;
+  let queuedReported = false;
+  let interruptedReported = false;
+  let abortReason = "";
+  const startedAt = performance.now();
+  const isCurrent = () => !playback.isCurrent || playback.isCurrent();
+  const report = (event, extra = {}) => {
+    if (typeof playback.report !== "function") return;
+    if (!isCurrent() && !["playback_interrupted", "playback_cancelled"].includes(event)) return;
+    try {
+      playback.report(event, {clipIndex, totalClips: allClips.length,
+        elapsedMs: Math.round(performance.now() - startedAt), ...extra});
+    } catch {}
+  };
+  const reportAbort = () => {
+    if (interruptedReported || completedReported) return;
+    interruptedReported = true;
+    const cancelled = !playbackStarted || abortReason === "cancelled" || abortReason === "superseded";
+    report(cancelled ? "playback_cancelled" : "playback_interrupted");
+  };
+  controller.signal.addEventListener("abort", reportAbort, {once: true});
+  const notify = () => { if (wake) { const fn = wake; wake = null; fn(); } };
+  const reportStarted = () => {
+    if (playbackStarted) return;
+    playbackStarted = true;
+    report("playback_started");
+  };
+  const maybeComplete = () => {
+    if (completedReported || controller.signal.aborted || !finished || queue.length || playingClip || !playbackStarted) return;
+    completedReported = true;
+    report("playback_completed");
+  };
+
+  function push(rawText) {
+    if (controller.signal.aborted || !isCurrent()) return;
+    const text = spokenText(rawText);
+    if (!text) return;
+    started = true;
+    if (!queuedReported) { queuedReported = true; report("queued"); }
+    // Short clause clips: the first clip is synthesized while the rest of the
+    // sentence is still being prepared, so audible speech starts immediately.
+    for (const clip of shortSpeechClips(text, language, 110)) {
+      allClips.push(clip);
+      const promise = fetchSpeechBlob({
+        text: clip, language, voice, rate: 0.9, engine, sendRemote, localOnly, signal: controller.signal
+      }).then(
+        ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason}) =>
+          ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, text: clip}),
+        error => ({error})
+      );
+      queue.push(promise);
+    }
+    notify();
+  }
+
+  function finish() {
+    finished = true;
+    maybeComplete();
+    notify();
+  }
+
+  function abort(reason = "cancelled") {
+    if (controller.signal.aborted) return;
+    abortReason = reason;
+    controller.abort();
+  }
+
+  const done = (async () => {
+    try {
+      while (!controller.signal.aborted) {
+        if (!queue.length) {
+          if (finished) break;
+          await new Promise(resolve => {
+            wake = resolve;
+            controller.signal.addEventListener("abort", resolve, {once: true});
+          });
+          continue;
+        }
+        const {blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, error, text: clipText} = await queue.shift();
+        if (error) { if (!controller.signal.aborted && isCurrent()) throw error; break; }
+        if (controller.signal.aborted || !isCurrent()) break;
+        const currentIndex = clipIndex++;
+        if (currentIndex === 0 || fallback) {
+          showVoiceNotification({
+            engine: speechEngine || engine,
+            voice: speechVoice || voice,
+            fallback,
+            fallbackReason,
+            requestedEngine: engine,
+            speaking: true,
+            forceToast: currentIndex === 0 || fallback,
+          });
+        }
+        const timing = wordTimes?.length
+          ? {wordTimes, exact: Boolean(wordTimesExact), duration: wordTimes[wordTimes.length - 1]?.end || 0}
+          : await analyzeSpeechTiming(blob, clipText);
+        if (controller.signal.aborted || !isCurrent()) break;
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        audioUrl = URL.createObjectURL(blob);
+        (mount || audioHome).append(player);
+        player.src = audioUrl;
+        player.playbackRate = engine === "local" && voice === "Pocket TTS Estelle" ? 0.85 : 1;
+        player.hidden = false;
+        const keepPlaying = new Promise(resolve => {
+          player.addEventListener("ended", resolve, {once: true, signal: controller.signal});
+          controller.signal.addEventListener("abort", resolve, {once: true});
+        });
+        playingClip = true;
+        try {
+          if (audioStatus) audioStatus.textContent = "";
+          if (isCurrent()) onClip?.(clipText, currentIndex, allClips.length, [...allClips], timing);
+          await player.play();
+          reportStarted();
+          updateKaraokeProgress();
+          startKaraokeLoop();
+        } catch (error) {
+          if (error?.name === "AbortError" || controller.signal.aborted) { playingClip = false; break; }
+          if (!mount || error.name !== "NotAllowedError") throw error;
+          audioStatus.textContent = t("Audio prêt. Cliquez sur Lecture dans le lecteur.",
+            "Audio ready. Press Play in the player.");
+          player.addEventListener("playing", () => {
+            audioStatus.textContent = "";
+            if (!isCurrent()) return;
+            reportStarted();
+            onClip?.(clipText, currentIndex, allClips.length, [...allClips], timing);
+            updateKaraokeProgress();
+            startKaraokeLoop();
+          }, {once: true, signal: controller.signal});
+        }
+        await keepPlaying;
+        playingClip = false;
+        if (controller.signal.aborted || !isCurrent()) break;
+        maybeComplete();
+      }
+      return !controller.signal.aborted && started && isCurrent();
+    } catch (error) {
+      if (!controller.signal.aborted && isCurrent()) {
+        if (audioStatus) audioStatus.textContent = error.message;
+        else notice(error.message);
+      }
+      return false;
+    } finally {
+      maybeComplete();
+      if (state.speech === controller) stopSpeaking();
+    }
+  })();
+
+  return {push, finish, done, hasAudio: () => started, abort};
+}
+
+// Round 10 (owner video test 2026-12-21): board cards showed labels cut inside a word
+// ("C'est comme un système de surveillance pou"). A card now names the notion (the subject
+// of the first sentence) or shows whole words followed by an ellipsis, never a cut word.
+function wordSafeLabel(text, max) {
+  const clean = String(text || "").trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max + 1).replace(/\s+\S*$/, "").replace(/[\s,;:.!?'’-]+$/, "");
+  return (cut || clean.slice(0, max)) + "…";
+}
+
+function progressiveStepLabel(text, order) {
+  const clean = spokenText(text).replace(/^[-*#\d.)\s]+/, "");
+  const first = (clean.split(/(?<=[.!?])\s+/)[0] || "").replace(/[.!?]+$/, "");
+  if (!first) return t("Étape " + (order + 1), "Step " + (order + 1));
+  const subject = first.match(/^((?:l['’]|la |le |les |the )?[^,;:]{3,48}?)\s+(?:est|sont|permet|permettent|utilise|se concentre|s['’]exécute|fonctionne|applique|is|are|allows|runs)\b/i);
+  if (subject && !/^(?:vous|nous|tu|il|elle|on|ils|elles|cela|ce|c['’]|you|we|it|this)\b/i.test(subject[1])) {
+    return wordSafeLabel(subject[1], 48);
+  }
+  return wordSafeLabel(first, 40);
+}
+
+function createProgressiveBoardPlayer({language, title, requestId}) {
+  stopSpeaking();
+  const controller = new AbortController();
+  state.speech = controller;
+  const board = window.ProfesseurBoard;
+  const {engine, sendRemote, remoteVoice, localOnly} = readingOptions();
+  const voice = remoteVoice !== undefined ? remoteVoice : selectedVoice(language);
+  const mount = byId("boardAudioMount") || audioHome;
+  const audioStatus = byId("boardAudioStatus");
+  const queue = [];
+  const MAX_QUEUE = 2;
+  const seen = new Set();
+  const startWall = performance.now();
+  let lastOrder = -1;
+  let finished = false;
+  let wake = null;
+  let spaceWaiters = [];
+  let started = false;
+  let fallbackNotified = false;
+  let prefetch = null;
+  let segmentIndex = 0;
+  // CL-R8-06: interruption checkpoint. While suspended the lesson keeps its stream,
+  // queue and prefetched audio; the shared <audio> element is lent to the answer.
+  let suspended = false;
+  let resumeWake = null;
+  let segmentControl = null;
+  let current = null;
+  const announced = new Set();
+  const metrics = {
+    requestId, title, language, startedAt: new Date().toISOString(), startedEpochMs: Date.now(),
+    startPerfMs: startWall, queueMaxObserved: 0, segments: [], completed: false, aborted: false, error: "",
+  };
+  const click = window.__R8_LESSON_CLICK__;
+  if (click && startWall - click.atPerfMs >= 0 && startWall - click.atPerfMs < 120000) {
+    metrics.click_to_player_ms = Math.round(startWall - click.atPerfMs);
+    metrics.clickPerfMs = click.atPerfMs;
+  }
+  window.__R8_PROGRESSIVE__ = metrics;
+  const sinceStart = () => performance.now() - startWall;
+  // CL-R8-03/04: "audible" = the element's media clock has really advanced (sound is
+  // coming out), back-dated by the played duration; "visible" = the board itself shows
+  // the segment (board-owned caption) and a frame has been painted after it.
+  function watchAudible(signal, onAudible, limitMs = 10000) {
+    const begun = sinceStart();
+    const tick = () => {
+      if (signal.aborted) return;
+      if (player.currentTime > 0 && !player.paused) {
+        const rate = player.playbackRate || 1;
+        onAudible(Math.max(0, Math.round(sinceStart() - (player.currentTime * 1000) / rate)));
+        return;
+      }
+      if (sinceStart() - begun > limitMs) return;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  function watchBoardVisible(text, signal, onVisible, limitMs = 10000) {
+    const begun = sinceStart();
+    const expected = String(text || "").trim();
+    const tick = () => {
+      if (signal.aborted) return;
+      if ((byId("boardNarrationCaption")?.textContent || "").trim() === expected) {
+        requestAnimationFrame(() => onVisible(Math.round(sinceStart())));
+        return;
+      }
+      if (sinceStart() - begun > limitMs) return;
+      requestAnimationFrame(tick);
+    };
+    tick();
+  }
+  function finalizeSync(record) {
+    if (record.audible_at_ms == null || record.board_visible_at_ms == null) return;
+    record.sync_delta_ms = record.board_visible_at_ms - record.audible_at_ms;
+    record.sync_abs_ms = Math.abs(record.sync_delta_ms);
+    if (record.sync_abs_ms > 500) clientLog("PROGRESSIVE_SYNC", `delta_ms=${record.sync_delta_ms}`, "warn");
+  }
+  controller.signal.addEventListener("abort", () => {
+    if (!metrics.completed) {
+      metrics.aborted = true;
+      metrics.abortReason = metrics.abortReason || "interrupted";
+      metrics.abortedAtMs = Math.round(performance.now() - startWall);
+    }
+  }, {once: true});
+  const isCurrent = () => !controller.signal.aborted;
+  const notify = () => { if (wake) { const fn = wake; wake = null; fn(); } };
+  const releaseSpace = () => { while (spaceWaiters.length) spaceWaiters.shift()(); };
+  const fetchSegment = item => {
+    if (metrics.first_audio_request_at_ms == null) {
+      metrics.first_audio_request_at_ms = Math.round(performance.now() - startWall);
+    }
+    // CL-R8-03 (mission §7): each stage is timed on its own event: request sent,
+    // audio available, decoded, playback started, media clock advancing, board visible.
+    const requestedAt = Math.round(sinceStart());
+    return fetchSpeechBlob({
+      text: item.text, language, voice, rate: 0.9, engine, sendRemote, localOnly, signal: controller.signal,
+      // Owner video 7: a new voice session per chapter gave each chapter's first
+      // sentence the short first-clip window, and Vivienne dropped at chapter 2. One
+      // voice session per page keeps the lesson voice for the whole course.
+      voiceSession: courseVoiceSession(),
+    }).then(result => ({...result, item, requestedAt, availableAt: Math.round(sinceStart())}),
+            error => ({error, item}));
+  };
+
+  async function push(raw) {
+    if (!isCurrent()) return false;
+    const text = spokenText(raw?.text || "");
+    if (!text) return false;
+    const key = raw?.segment_id || `${raw?.revision || "rev"}:${Number.isInteger(raw?.order) ? raw.order : raw?.index}:${text}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (Number.isInteger(raw?.order)) {
+      if (raw.order < lastOrder) return false;
+      lastOrder = raw.order;
+    }
+    while (queue.length >= MAX_QUEUE && isCurrent()) {
+      await new Promise(resolve => {
+        spaceWaiters.push(resolve);
+        controller.signal.addEventListener("abort", resolve, {once: true});
+      });
+    }
+    if (!isCurrent()) return false;
+    started = true;
+    queue.push({...raw, text, key, receivedAt: raw?.receivedAt || performance.now()});
+    metrics.queueMaxObserved = Math.max(metrics.queueMaxObserved, queue.length);
+    notify();
+    return true;
+  }
+
+  function finish() { finished = true; notify(); releaseSpace(); }
+  function abort(reason = "cancelled") {
+    if (controller.signal.aborted) return;
+    metrics.aborted = true;
+    metrics.abortReason = reason;
+    suspended = false;
+    controller.abort();
+    releaseSpace();
+    notify();
+    if (resumeWake) { const fn = resumeWake; resumeWake = null; fn(); }
+  }
+  function pauseForInterruption() {
+    if (controller.signal.aborted || metrics.completed || suspended) return false;
+    suspended = true;
+    metrics.interruptions = (metrics.interruptions || 0) + 1;
+    metrics.suspendedAtMs = Math.round(performance.now() - startWall);
+    if (current) {
+      current.positionS = Number(player.currentTime) || 0;
+      // Round 10 owner test (video 5): a question asked as a sentence was ending replayed
+      // the whole sentence after the answer ("Cette méthode permet…" said twice). A
+      // sentence already heard to its last ~0.8 s is counted as said.
+      const duration = Number(player.duration) || 0;
+      current.heard = duration > 0 && current.positionS >= Math.max(duration * 0.9, duration - 0.8);
+    }
+    // Detach this segment's listeners first so the answer's playback on the shared
+    // element can never be taken for the end of the lesson segment.
+    segmentControl?.abort();
+    segmentControl = null;
+    if (state.speech === controller) state.speech = null;
+    player.pause();
+    stopKaraokeLoop?.();
+    return true;
+  }
+  function resumeFromInterruption() {
+    if (controller.signal.aborted || !suspended) return false;
+    suspended = false;
+    metrics.resumes = (metrics.resumes || 0) + 1;
+    metrics.resumedAtMs = Math.round(performance.now() - startWall);
+    if (state.speech !== controller) {
+      stopSpeaking();
+      state.speech = controller;
+    }
+    if (resumeWake) { const fn = resumeWake; resumeWake = null; fn(); }
+    return true;
+  }
+  function waitForResume() {
+    if (!suspended || controller.signal.aborted) return Promise.resolve();
+    return new Promise(resolve => { resumeWake = resolve; });
+  }
+
+  // The classroom shows this lesson as narrating and its Pause button drives this voice
+  // (the board's own narration state only covers board-driven clips).
+  let boardNarrating = false;
+  function markBoardNarrating() {
+    if (boardNarrating) { board?.setExternalNarrationState?.("playing"); return; }
+    boardNarrating = true;
+    board?.beginExternalNarration?.({
+      pause: () => player.pause(),
+      resume: () => player.play(),
+    });
+  }
+  function releaseBoardNarration() {
+    if (!boardNarrating) return;
+    boardNarrating = false;
+    board?.endExternalNarration?.();
+  }
+
+  async function playSegment(item, blob, {speechEngine, speechVoice, fallback}) {
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    audioUrl = URL.createObjectURL(blob);
+    mount.append(player);
+    let decodedAt = null;
+    player.addEventListener("loadeddata", () => { decodedAt = Math.round(sinceStart()); }, {once: true});
+    player.src = audioUrl;
+    player.playbackRate = engine === "local" && voice === "Pocket TTS Estelle" ? 0.85 : 1;
+    player.hidden = false;
+    if (audioStatus) audioStatus.textContent = "";
+    const segCtl = new AbortController();
+    segmentControl = segCtl;
+    const ended = new Promise(resolve => {
+      player.addEventListener("ended", () => resolve("ended"), {once: true, signal: segCtl.signal});
+      segCtl.signal.addEventListener("abort", () => resolve(controller.signal.aborted ? "aborted" : "suspended"), {once: true});
+      controller.signal.addEventListener("abort", () => resolve("aborted"), {once: true});
+    });
+    const onPlaying = () => {
+      if (!isCurrent() || suspended) return;
+      markBoardNarrating();
+      const actionStart = performance.now();
+      const order = Number.isInteger(item.order) ? item.order : segmentIndex;
+      if (announced.has(item.key)) {
+        // Resumed segment: the board step already exists; only restore its caption.
+        const caption = byId("boardNarrationCaption");
+        if (caption) caption.textContent = item.text;
+        board?.markProgressivePlan?.(order, "active");
+        metrics.resumePlayingAtMs = Math.round(actionStart - startWall);
+        watchAudible(segCtl.signal, at => { metrics.resumeAudibleAtMs = at; });
+        startKaraokeLoop?.();
+        return;
+      }
+      announced.add(item.key);
+      const label = progressiveStepLabel(item.text, order);
+      let appended = false;
+      try {
+        const stepIndex = item.illustration && board?.appendIllustratedStep
+          ? board.appendIllustratedStep({text: item.text, illustration: item.illustration, blocks: item.board_blocks, conceptMap: item.concept_map, accent: "#2563eb"})
+          : board?.appendNarrationStep?.({text: item.text, label, detail: item.text, accent: "#2563eb"});
+        appended = Number.isInteger(stepIndex) && stepIndex >= 0;
+      } catch (error) {
+        clientLog("PROGRESSIVE_BOARD", String(error?.message || error).slice(0, 120), "warn");
+      }
+      board?.markProgressivePlan?.(order, "active");
+      byId("interactiveBoard")?.dispatchEvent(new CustomEvent("board-narration-clip", {
+        detail: {text: item.text, step: order, segmentId: item.segment_id || null,
+          requestId, order, validated: true},
+      }));
+      const actionEnd = performance.now();
+      const record = {
+        segment_id: item.segment_id || null, order, key: item.key, chars: item.text.length,
+        validated_at_ms: item.receivedAt != null ? Math.round(item.receivedAt - startWall) : null,
+        audio_requested_at_ms: item.timing?.audio_requested_at_ms ?? null,
+        audio_available_at_ms: item.timing?.audio_available_at_ms ?? null,
+        decoded_at_ms: decodedAt,
+        playing_at_ms: Math.round(actionStart - startWall),
+        physically_audible: "NOT_TESTED",
+        audio_started_at_ms: Math.round(actionStart - startWall),
+        board_action_ms: Math.round(actionEnd - actionStart),
+        audible_at_ms: null, board_visible_at_ms: null,
+        sync_delta_ms: null, sync_abs_ms: null, appended,
+        speech_engine: speechEngine || engine, speech_voice: speechVoice || voice,
+        fallback: Boolean(fallback),
+      };
+      current.record = record;
+      metrics.segments.push(record);
+      if (metrics.first_playing_ms == null) metrics.first_playing_ms = record.playing_at_ms;
+      watchAudible(segCtl.signal, at => {
+        record.audible_at_ms = at;
+        if (metrics.first_audible_ms == null) {
+          metrics.first_audible_ms = at;
+          if (metrics.clickPerfMs != null) {
+            metrics.click_to_first_audible_ms = Math.round(startWall + at - metrics.clickPerfMs);
+          }
+          if (item.receivedAt != null) {
+            metrics.first_validated_to_audible_ms = Math.max(0, Math.round(startWall + at - item.receivedAt));
+          }
+        }
+        finalizeSync(record);
+      });
+      watchBoardVisible(item.text, segCtl.signal, at => {
+        record.board_visible_at_ms = at;
+        finalizeSync(record);
+      });
+      segmentIndex += 1;
+      updateKaraokeProgress?.();
+      startKaraokeLoop?.();
+    };
+    player.addEventListener("playing", onPlaying, {once: true, signal: segCtl.signal});
+    try {
+      await player.play();
+      if (current?.record && current.record.play_promise_resolved_ms == null) {
+        current.record.play_promise_resolved_ms = Math.round(performance.now() - startWall);
+      }
+    } catch (error) {
+      if (segCtl.signal.aborted) return ended;
+      if (error?.name === "AbortError" || controller.signal.aborted) return "aborted";
+      if (!mount || error.name !== "NotAllowedError") throw error;
+      if (audioStatus) audioStatus.textContent = t("Audio prêt. Cliquez sur Lecture dans le lecteur.",
+        "Audio ready. Press Play in the player.");
+    }
+    const outcome = await ended;
+    if (segmentControl === segCtl) segmentControl = null;
+    return outcome;
+  }
+
+  const done = (async () => {
+    try {
+      while (isCurrent()) {
+        if (!queue.length) {
+          if (finished) {
+            // Never complete (and never let the quiz start) while the learner is
+            // being answered: completion waits for the resumption.
+            if (suspended) { await waitForResume(); continue; }
+            break;
+          }
+          await new Promise(resolve => {
+            wake = resolve;
+            controller.signal.addEventListener("abort", resolve, {once: true});
+          });
+          continue;
+        }
+        const item = queue.shift();
+        releaseSpace();
+        let prep;
+        if (prefetch && prefetch.key === item.key) { prep = prefetch.promise; prefetch = null; }
+        else prep = fetchSegment(item);
+        if (!prefetch && queue[0] && isCurrent()) {
+          prefetch = {key: queue[0].key, promise: fetchSegment(queue[0])};
+        }
+        const result = await prep;
+        if (!isCurrent()) break;
+        if (result.error) throw result.error;
+        const {blob, speechEngine, speechVoice, fallback, fallbackReason, requestedAt, availableAt} = result;
+        item.timing = {audio_requested_at_ms: requestedAt ?? null, audio_available_at_ms: availableAt ?? null};
+        if (!fallbackNotified || fallback) {
+          fallbackNotified = true;
+          showVoiceNotification({engine: speechEngine || engine, voice: speechVoice || voice,
+            fallback, fallbackReason, requestedEngine: engine, speaking: true, forceToast: true});
+        }
+        // Play the segment; an interruption suspends it and the same blob is replayed
+        // from the start of the segment (sentence) once the learner's answer is over.
+        current = {item, blob, positionS: 0};
+        let outcome = "suspended";
+        while (outcome === "suspended" && isCurrent()) {
+          if (suspended) await waitForResume();
+          if (!isCurrent()) break;
+          if (current?.heard) { outcome = "done"; break; }
+          outcome = await playSegment(item, blob, {speechEngine, speechVoice, fallback});
+        }
+        // A check question the learner has actually heard (see lessonPendingHeard).
+        if (/\?\s*$/.test(String(item.text || ""))) metrics.askedQuestion = true;
+        current = null;
+        if (!isCurrent()) break;
+        board?.markProgressivePlan?.(Number.isInteger(item.order) ? item.order : -1, "done");
+      }
+      if (isCurrent() && !controller.signal.aborted) metrics.completed = true;
+      return isCurrent() && started && metrics.completed;
+    } catch (error) {
+      metrics.error = String(error?.message || error).slice(0, 240);
+      if (!controller.signal.aborted) {
+        clientLog("PROGRESSIVE_AUDIO", metrics.error, "warn");
+        if (audioStatus) audioStatus.textContent = error.message;
+      }
+      return false;
+    } finally {
+      releaseBoardNarration();
+      if (prefetch?.promise) prefetch.promise.catch(() => {});
+      if (state.speech === controller) stopSpeaking();
+      if (audioStatus) audioStatus.textContent = "";
+    }
+  })();
+
+  return {
+    push, finish, done, abort, signal: controller.signal, metrics,
+    pauseForInterruption, resumeFromInterruption,
+    get suspended() { return suspended; },
+    get streamFinished() { return finished; },
+  };
+}
+
+async function sendTutorStream(question, pages, signal, onStartPlayer) {
+  const requestId = newTutorRequestId();
+  const internal = new AbortController();
+  const epoch = nextTutorEpoch();
+  const token = {requestId, controller: internal, streamer: null, reader: null,
+    liveBlock: null, session: null, superseded: false, completed: false, startedAt: performance.now()};
+  const previous = activeTutorRequest;
+  if (previous) supersedeTutorRequest(previous, "cancelled");
+  activeTutorRequest = token;
+  const forwardAbort = () => { if (!internal.signal.aborted) internal.abort(); };
+  if (signal?.aborted) forwardAbort();
+  else signal?.addEventListener("abort", forwardAbort, {once: true});
+  const isCurrent = () => !token.superseded && activeTutorRequest === token && !internal.signal.aborted;
+  const sendRemote = remote();
+  const headers = {"X-Study-Profile": selection(), "Content-Type": "application/json",
+    "X-Study-Request-Id": requestId};
+  if (applied("model")) headers["X-Study-Model"] = applied("model");
+  if (sendRemote) {
+    headers["X-Study-Remote-Consent"] = "yes";
+    headers["X-Study-Provider"] = applied("onlineProvider") || "ollama";
+  }
+  const body = JSON.stringify({
+    ...context(), mode: "question", question, pages,
+    visual: false, illustration: false, conversational: true, stream: true,
+    request_id: requestId,
+    web_fallback: Boolean(byId("allowWebFallback")?.checked),
+    session: state.session || null,
+    pending_heard: lessonPendingHeard(),
+  });
+  let response;
+  try {
+    response = await fetch("/study/tutor", {method: "POST", headers, body, signal: internal.signal});
+  } catch (error) {
+    signal?.removeEventListener("abort", forwardAbort);
+    if (activeTutorRequest === token) activeTutorRequest = null;
+    if (internal.signal.aborted || epoch !== tutorUiEpoch) return null;
+    throw error;
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    signal?.removeEventListener("abort", forwardAbort);
+    if (activeTutorRequest === token) activeTutorRequest = null;
+    if (!isCurrent()) return null;
+    throw Error(typeof error.detail === "string" && byId("language").value === "fr"
+      ? error.detail : t("Cette opération a échoué.", "The operation failed.") + " (" + response.status + ")");
+  }
+  if (!isCurrent()) {
+    try { void response.body?.cancel?.()?.catch?.(() => {}); } catch {}
+    return null;
+  }
+  const lang = byId("language").value;
+  const transcript = byId("voiceTranscript");
+  const liveBlock = node("article", undefined, "turn");
+  const liveAnswer = node("div", "", "answer");
+  liveBlock.append(node("p", question, "learner"), liveAnswer);
+  token.liveBlock = liveBlock;
+  transcript.append(liveBlock);
+  renderTurnPager("voiceTranscript", "voicePager", true);
+  liveBlock.scrollIntoView({block: "start", inline: "nearest"});
+
+  let streamSources = pages.length ? [...pages] : [];
+  const streamer = createVoiceStreamPlayer(lang, byId("voicePlayer"), voiceState, (clipText, clipIdx, totalClips, allClips, timing) => {
+    if (!isCurrent()) return;
+    voiceState.textContent = t("Le professeur répond. Clique sur « Interrompre et parler » pour reprendre la parole.",
+      "The tutor is replying. Select Interrupt and speak to take your turn.");
+    showCitedPage(clipText, streamSources);
+    if (clipText) {
+      highlightReaderSection(clipText, streamSources[0] || selectedPage(), {
+        caption: clipText, speaking: true, clips: allClips, activeClip: clipIdx, timing
+      });
+    }
+  }, {
+    isCurrent,
+    report: (event, meta) => reportTutorPlayback(requestId, event, {...meta, session: token.session || state.session}),
+  });
+  token.streamer = streamer;
+  onStartPlayer?.(streamer);
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  token.reader = reader;
+  let pending = "";
+  let completedTurn = null;
+  let dashboardRefresh = null;
+
+  try {
+    while (isCurrent()) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      if (!isCurrent()) break;
+      const lines = (pending + value).split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        if (!isCurrent()) break;
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.request_id && event.request_id !== requestId) continue;
+        if (event.session) token.session = event.session;
+        if (event.type === "error") {
+          if (["state_update_rejected", "superseded", "cancelled"].includes(event.value)) {
+            token.superseded = true;
+            if (!token.completed) liveBlock.remove();
+            streamer.abort("cancelled");
+            return null;
+          }
+          throw Error(event.value);
+        }
+        if (!isCurrent()) break;
+        if (event.type === "delta") {
+          liveAnswer.textContent += event.value;
+        } else if (event.type === "sentence") {
+          if (!dashboardRefresh) dashboardRefresh = loadDashboard();
+          if (!streamer.hasAudio()) {
+            voiceState.textContent = t("Préparation de la voix…", "Preparing the voice…");
+            voiceInterrupt.hidden = false;
+          }
+          streamer.push(event.value);
+        } else if (event.type === "complete") {
+          completedTurn = event.turn;
+          token.completed = true;
+          if (completedTurn?.request_id && completedTurn.request_id !== requestId) continue;
+          streamSources = completedTurn.sources || streamSources;
+          state.session = completedTurn.session;
+          token.session = state.session || token.session;
+          persistSessionState({doc_id: state.doc, session_id: state.session}, {immediate: true});
+          if (!streamer.hasAudio() && completedTurn.answer) {
+            voiceInterrupt.hidden = false;
+            streamer.push(completedTurn.answer);
+          }
+          if (completedTurn.visual?.image_url) {
+            showReaderVisual(completedTurn.visual, true);
+            void presentFullscreenVisual(completedTurn.visual, {
+              isIllustration: true,
+              narration: completedTurn.answer || "",
+              language: completedTurn.language || byId("language")?.value || "fr",
+              autoExplain: false,
+            });
+          }
+          if (typeof updateProfessorProviderStatus === "function") updateProfessorProviderStatus(completedTurn);
+          if (!dashboardRefresh) dashboardRefresh = loadDashboard();
+        }
+      }
+    }
+    if (!isCurrent()) {
+      streamer.abort("cancelled");
+      return null;
+    }
+    streamer.finish();
+    if (dashboardRefresh) await dashboardRefresh;
+    return completedTurn;
+  } catch (error) {
+    if (!completedTurn) liveBlock.remove();
+    if (!isCurrent() || error?.name === "AbortError") {
+      streamer.abort("cancelled");
+      return null;
+    }
+    streamer.abort("interrupted");
+    throw error;
+  } finally {
+    signal?.removeEventListener("abort", forwardAbort);
+    if (activeTutorRequest === token && !token.completed) activeTutorRequest = null;
+    try { void reader.cancel().catch(() => {}); } catch {}
+  }
+}
+
 voiceButton.addEventListener("click", async () => {
   if (voiceSession) {
     endVoiceConversation();
@@ -7256,212 +9193,6 @@ voiceButton.addEventListener("click", async () => {
         }
         continue;
       }
-function createVoiceStreamPlayer(language, mount, audioStatus, onClip) {
-  stopSpeaking();
-  const controller = new AbortController();
-  state.speech = controller;
-  const {engine, sendRemote, remoteVoice} = readingOptions();
-  const voice = remoteVoice !== undefined ? remoteVoice : selectedVoice(language);
-  const queue = [];
-  const allClips = [];
-  let clipIndex = 0;
-  let finished = false;
-  let wake = null;
-  let started = false;
-
-  const notify = () => { if (wake) { const fn = wake; wake = null; fn(); } };
-
-  function push(rawText) {
-    if (controller.signal.aborted) return;
-    const text = spokenText(rawText);
-    if (!text) return;
-    started = true;
-    allClips.push(text);
-    const promise = fetchSpeechBlob({
-      text, language, voice, rate: 0.9, engine, sendRemote, signal: controller.signal
-    }).then(
-      ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason}) =>
-        ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, text}),
-      error => ({error})
-    );
-    queue.push(promise);
-    notify();
-  }
-
-  function finish() {
-    finished = true;
-    notify();
-  }
-
-  const done = (async () => {
-    try {
-      while (!controller.signal.aborted) {
-        if (!queue.length) {
-          if (finished) break;
-          await new Promise(resolve => {
-            wake = resolve;
-            controller.signal.addEventListener("abort", resolve, {once: true});
-          });
-          continue;
-        }
-        const {blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, error, text: clipText} = await queue.shift();
-        if (error) throw error;
-        if (controller.signal.aborted) break;
-        const currentIndex = clipIndex++;
-        if (currentIndex === 0 || fallback) {
-          showVoiceNotification({
-            engine: speechEngine || engine,
-            voice: speechVoice || voice,
-            fallback,
-            fallbackReason,
-            requestedEngine: engine,
-            speaking: true,
-            forceToast: currentIndex === 0 || fallback,
-          });
-        }
-        const timing = wordTimes?.length
-          ? {wordTimes, exact: Boolean(wordTimesExact), duration: wordTimes[wordTimes.length - 1]?.end || 0}
-          : await analyzeSpeechTiming(blob, clipText);
-        if (controller.signal.aborted) break;
-        if (audioUrl) URL.revokeObjectURL(audioUrl);
-        audioUrl = URL.createObjectURL(blob);
-        (mount || audioHome).append(player);
-        player.src = audioUrl;
-        player.playbackRate = engine === "local" && voice === "Pocket TTS Estelle" ? 0.85 : 1;
-        player.hidden = false;
-        const keepPlaying = new Promise(resolve => {
-          player.addEventListener("ended", resolve, {once: true, signal: controller.signal});
-          controller.signal.addEventListener("abort", resolve, {once: true});
-        });
-        try {
-          if (audioStatus) audioStatus.textContent = "";
-          onClip?.(clipText, currentIndex, allClips.length, [...allClips], timing);
-          await player.play();
-          updateKaraokeProgress();
-          startKaraokeLoop();
-        } catch (error) {
-          if (!mount || error.name !== "NotAllowedError") throw error;
-          audioStatus.textContent = t("Audio prêt. Cliquez sur Lecture dans le lecteur.",
-            "Audio ready. Press Play in the player.");
-          player.addEventListener("playing", () => {
-            audioStatus.textContent = "";
-            onClip?.(clipText, currentIndex, allClips.length, [...allClips], timing);
-            updateKaraokeProgress();
-            startKaraokeLoop();
-          }, {once: true, signal: controller.signal});
-        }
-        await keepPlaying;
-      }
-      return !controller.signal.aborted && started;
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        if (audioStatus) audioStatus.textContent = error.message;
-        else notice(error.message);
-      }
-      return false;
-    } finally {
-      if (state.speech === controller) stopSpeaking();
-    }
-  })();
-
-  return {push, finish, done, hasAudio: () => started, abort: () => controller.abort()};
-}
-
-async function sendTutorStream(question, pages, signal, onStartPlayer) {
-  const sendRemote = remote();
-  const headers = {"X-Study-Profile": selection(), "Content-Type": "application/json"};
-  if (applied("model")) headers["X-Study-Model"] = applied("model");
-  if (sendRemote) {
-    headers["X-Study-Remote-Consent"] = "yes";
-    headers["X-Study-Provider"] = applied("onlineProvider") || "ollama";
-  }
-  const body = JSON.stringify({
-    ...context(), mode: "question", question, pages,
-    visual: false, illustration: false, conversational: true, stream: true,
-    web_fallback: Boolean(byId("allowWebFallback")?.checked),
-    session: state.session || null
-  });
-  const response = await fetch("/study/tutor", {method: "POST", headers, body, signal});
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw Error(typeof error.detail === "string" && byId("language").value === "fr"
-      ? error.detail : t("Cette opération a échoué.", "The operation failed.") + " (" + response.status + ")");
-  }
-  const lang = byId("language").value;
-  const transcript = byId("voiceTranscript");
-  const liveBlock = node("article", undefined, "turn");
-  const liveAnswer = node("div", "", "answer");
-  liveBlock.append(node("p", question, "learner"), liveAnswer);
-  transcript.append(liveBlock);
-  renderTurnPager("voiceTranscript", "voicePager", true);
-  liveBlock.scrollIntoView({block: "start", inline: "nearest"});
-
-  let streamSources = pages.length ? [...pages] : [];
-  const streamer = createVoiceStreamPlayer(lang, byId("voicePlayer"), voiceState, (clipText, clipIdx, totalClips, allClips, timing) => {
-    voiceState.textContent = t("Le professeur répond. Clique sur « Interrompre et parler » pour reprendre la parole.",
-      "The tutor is replying. Select Interrupt and speak to take your turn.");
-    showCitedPage(clipText, streamSources);
-    if (clipText) {
-      highlightReaderSection(clipText, streamSources[0] || selectedPage(), {
-        caption: clipText, speaking: true, clips: allClips, activeClip: clipIdx, timing
-      });
-    }
-  });
-  onStartPlayer?.(streamer);
-
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let pending = "";
-  let completedTurn = null;
-  let dashboardRefresh = null;
-  try {
-    while (!signal?.aborted) {
-      const {value, done} = await reader.read();
-      if (done) break;
-      const lines = (pending + value).split("\n");
-      pending = lines.pop();
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const event = JSON.parse(line);
-        if (event.type === "error") throw Error(event.value);
-        if (event.type === "delta") {
-          liveAnswer.textContent += event.value;
-        } else if (event.type === "sentence") {
-          if (!streamer.hasAudio()) {
-            voiceState.textContent = t("Préparation de la voix…", "Preparing the voice…");
-            voiceInterrupt.hidden = false;
-          }
-          streamer.push(event.value);
-        } else if (event.type === "complete") {
-          completedTurn = event.turn;
-          streamSources = completedTurn.sources || streamSources;
-          state.session = completedTurn.session;
-          if (!streamer.hasAudio() && completedTurn.answer) {
-            voiceInterrupt.hidden = false;
-            streamer.push(completedTurn.answer);
-          }
-          if (completedTurn.visual?.image_url) {
-            showReaderVisual(completedTurn.visual, true);
-            void presentFullscreenVisual(completedTurn.visual, {
-              isIllustration: true,
-              narration: completedTurn.answer || "",
-              language: completedTurn.language || byId("language")?.value || "fr",
-              autoExplain: false,
-            });
-          }
-          dashboardRefresh = loadDashboard();
-        }
-      }
-    }
-    streamer.finish();
-    if (dashboardRefresh) await dashboardRefresh;
-    return completedTurn;
-  } catch (error) {
-    streamer.abort();
-    throw error;
-  } finally {
-    void reader.cancel().catch(() => {});
-  }
-}
 
       let playback;
       await run(async () => {
@@ -7641,6 +9372,7 @@ bind("linkForm", async () => {
 bind("documents", loadDocument, "change");
 bind("sessions", async () => {
   state.session = byId("sessions").value;
+  persistSessionState({doc_id:state.doc, session_id:state.session},{immediate:true});
   stopSpeaking();
   showConversation(state.data?.sessions.find(s => s.id === state.session)?.turns || []);
 }, "change");
@@ -7687,16 +9419,25 @@ bind("webQuestionForm", async () => {
 }, "submit");
 bind("questionForm", async () => {
   const question = byId("question").value.trim();
-  if (question) await sendTutor("question", question);
+  if (!question) return;
+  if (!preview || state.sourceMode !== "source" || !window.ProfesseurBoard) {
+    await sendTutor("question", question);
+    return;
+  }
+  const autoplay = byId("autoRead").checked;
+  await sendTutor("question", lessonWithBoardPrompt(question), [], false, false, false, undefined, false, reply => {
+    window.ProfesseurBoard.narrateLesson({
+      title: t("Réponse du professeur", "Professor’s answer"),
+      answer: reply.answer, visual: reply.visual, language: reply.language, autoplay,
+    });
+  }, undefined, true);
 }, "submit");
-function requestVisual(illustration) {
+function requestVisual() {
   const question = byId("question").value.trim();
   const page = Number(byId("pageNumber").value);
   const pages = preview && page >= 1 && page <= preview.pages ? [page] : [];
-  const prompt = illustration
-    ? t("Illustre la notion principale de la page affichée.", "Illustrate the main idea of the selected page.")
-    : t("Explique la notion principale de la page affichée.", "Explain the main idea of the selected page.");
-  const task = () => sendTutor("question", question || prompt, pages, true, false, illustration);
+  const prompt = t("Explique la notion principale de la page affichée.", "Explain the main idea of the selected page.");
+  const task = () => sendTutor("question", question || prompt, pages, true);
   if (state.busy) {
     queuedVisual = task;
     notice(t("Visuel demandé. Il sera généré après la réponse en cours.",
@@ -7735,35 +9476,42 @@ async function generateContextualAiImage({prompt = "", page = null, forceRefresh
   return res;
 }
 
-byId("requestVisual").addEventListener("click", () => requestVisual(false));
-byId("requestIllustration").addEventListener("click", () => requestVisual(true));
+byId("requestVisual").addEventListener("click", requestVisual);
 byId("requestAiImage")?.addEventListener("click", () => {
   const prompt = byId("question")?.value.trim() || "";
   const page = Number(byId("pageNumber")?.value) || 1;
   void run(() => generateContextualAiImage({prompt, page, autoExplain: true}));
 });
-function buildCourseRoadmapSpeech(chapters, currentIndex, language = byId("language")?.value || "fr") {
-  if (!Array.isArray(chapters) || !chapters.length) return "";
-  const isEn = language === "en";
-  const total = chapters.length;
-  const maxSpoken = 18;
-  const labels = chapters.map((ch, i) => {
-    const clean = String(ch?.title || (isEn ? `Lesson ${i + 1}` : `Leçon ${i + 1}`)).replace(/\s+/g, " ").trim();
-    return isEn ? `Lesson ${i + 1}: ${clean}` : `Leçon ${i + 1} : ${clean}`;
-  });
-  let enumerated;
-  if (total <= maxSpoken) {
-    enumerated = labels.join(". ");
-  } else {
-    enumerated = labels.slice(0, maxSpoken - 1).join(". ") + (isEn
-      ? `. And so on through the final step, ${labels[total - 1]}`
-      : `. Et ainsi de suite jusqu’à la dernière étape, ${labels[total - 1]}`);
+function isCourseContents(title) {
+  const heading = String(title || "").trim().replace(/^\d+[.)]\s+/, "");
+  return /^(?:table\s+(?:des\s+matières|of\s+contents)|sommaire|contents|índice|plan du cours|course outline)(?:\s*[:(·–—-].*)?$/iu.test(heading);
+}
+
+// Owner test 2026-12-21 (SQL course, applies to every course): presentation, certificate,
+// career, enrolment, exam and feature pages were taught as lessons with a quiz. Pages whose
+// heading names such promotional or administrative matter are not lessons.
+function isAdministrativeHeading(title) {
+  const heading = String(title || "").trim().replace(/^\d+[.)]\s+/, "").replace(/^#{1,6}\s+/, "").replace(/\*\*/g, "");
+  return /^(?:pr[ée]sentation\s+du\s+(?:cours|programme|module)|caract[ée]ristiques\s+du\s+(?:cours|programme)|(?:pourquoi\s+un\s+)?certificats?\s+(?:en\s+\d+\s+langues|de\s+r[ée]ussite|officiel|de\s+(?:fin\s+de\s+)?(?:formation|cours))|avantages?\s+(?:de|pour\s+(?:ta|votre))\s+carri[èe]re|boost(?:ez|e)\s+(?:votre|ta)\s+carri[èe]re|examen\s+officiel|examen\s*[–—:-]|inscription\b|tarifs?\b|t[ée]moignages?\b|mentions\s+l[ée]gales|droits?\s+d.auteur|copyright|remerciements|[àa]\s+propos\s+(?:de\s+(?:ce|notre)\s+cours|de\s+nous)|questions\s+fr[ée]quentes\s*\(faq\)|faq$|course\s+(?:overview|features)|certificates?\s+(?:of\s+(?:completion|achievement)|in\s+\d+\s+languages)|career\s+(?:benefits?|boost)|official\s+exam|enrol(?:l)?ment|pricing|testimonials|acknowledg(?:e)?ments|about\s+(?:this\s+course|us))/iu.test(heading);
+}
+
+async function isImportedFrontMatterPage(documentId, page) {
+  if (!preview || preview.units?.length) return false;
+  try {
+    const {text} = await api("/documents/" + documentId + "/pages/" + page);
+    const lines = String(text || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const heading = lines[0]?.replace(/^#{1,6}\s+/, "").replace(/\*\*/g, "");
+    if (isAdministrativeHeading(heading)) return true;
+    if (page === 1 && lines.length <= 5
+      && /^(?:page de couverture|page de titre|couverture|cover page|title page)$/iu.test(heading || "")
+      && lines.slice(1).every(line => line.length <= 130 && !/[.!?]$/.test(line))) return true;
+    if (!isCourseContents(heading)) return false;
+    return lines.slice(1).filter(line =>
+      /^(?:[-*]\s+|\d+[.)]\s+)|\.{2,}\s*\d+\s*$|\s+\d+\s*$/.test(line)
+    ).length >= 2;
+  } catch {
+    return false;
   }
-  const activeNum = Math.min(total, Math.max(1, currentIndex + 1));
-  const activeTitle = String(chapters[activeNum - 1]?.title || (isEn ? `Lesson ${activeNum}` : `Leçon ${activeNum}`)).trim();
-  return isEn
-    ? `Welcome to this course! To complete the entire course, we will go through ${total} steps: ${enumerated}. Let’s start now with Lesson ${activeNum}: ${activeTitle}.`
-    : `Bienvenue dans ce cours ! Pour le compléter entièrement, nous allons parcourir ${total} étapes : ${enumerated}. Commençons tout de suite par la leçon ${activeNum} : ${activeTitle}.`;
 }
 
 async function loadCourseOutlineSommaire() {
@@ -7837,13 +9585,17 @@ function renderCourseRoadmap(chapters, activeIndex = 0) {
   list.querySelector(".is-current")?.scrollIntoView({block: "nearest", inline: "nearest"});
 }
 
-byId("toggleRoadmapListBtn")?.addEventListener("click", () => {
+function setRoadmapCompact(compact) {
   const dock = byId("readerRoadmapDock");
   const btn = byId("toggleRoadmapListBtn");
   if (!dock || !btn) return;
-  const compact = dock.classList.toggle("is-compact");
+  dock.classList.toggle("is-compact", compact);
   btn.setAttribute("aria-expanded", String(!compact));
-  btn.textContent = compact ? t("Afficher les étapes", "Show steps") : t("Réduire", "Compact");
+  btn.textContent = compact ? t("Agrandir", "Expand") : t("Réduire", "Collapse");
+  btn.dataset.en = compact ? "Expand" : "Collapse";
+}
+byId("toggleRoadmapListBtn")?.addEventListener("click", () => {
+  setRoadmapCompact(!byId("readerRoadmapDock")?.classList.contains("is-compact"));
 });
 byId("closeRoadmapDockBtn")?.addEventListener("click", () => {
   const dock = byId("readerRoadmapDock");
@@ -7867,12 +9619,393 @@ byId("readerShowRoadmapBtn")?.addEventListener("click", () => {
   }
 });
 
+function setBoardPreparation(label, cancellable = false) {
+  byId("boardPreparationStatus").textContent = label;
+  byId("boardPreparation").hidden = !label;
+  byId("cancelCoursePreparation").hidden = !cancellable;
+  boardPanel.classList.toggle("is-preparing-classroom", Boolean(label));
+}
+
+function chapterLessonPrompt(title) {
+  return lessonWithBoardPrompt(t(
+    "Commence par la première notion sans réciter le sommaire. Explique le mécanisme puis donne un cas concret. Termine avec une question qui change un détail du cas et demande à l’élève de justifier sa prédiction. Chapitre : ",
+    "Start with the first concept and skip the outline. Explain how it works through a concrete example. Change one detail and ask the learner to predict and explain the outcome. Chapter: "
+  ) + title);
+}
+
+async function nextTeachingChapter(chapters, index, firstPage, documentId, isCurrent) {
+  while (index < chapters.length && isCurrent()) {
+    const candidate = chapters[index];
+    const page = firstPage ?? candidate.start;
+    const contentsTitle = isCourseContents(candidate.title)
+      || (candidate.start === candidate.end && isAdministrativeHeading(candidate.title));
+    const contentsPage = isCourseContents(preview?.units?.[page - 1]?.title)
+      || isAdministrativeHeading(preview?.units?.[page - 1]?.title)
+      || await isImportedFrontMatterPage(documentId, page);
+    if (!isCurrent()) return null;
+    if (!contentsTitle && !contentsPage) {
+      return {index, chapter: {...candidate, start: page}};
+    }
+    if (!contentsTitle && page < candidate.end) firstPage = page + 1;
+    else { index++; firstPage = null; }
+  }
+  return {index, chapter: null};
+}
+
+function chapterPlanTitle(chapter, index) {
+  return chapter.title || t("Section " + index, "Section " + index);
+}
+
+function registerPlan(guide, chapter, promise) {
+  guide.planPromises = guide.planPromises || new Map();
+  if (!guide.planPromises.has(chapter.start)) guide.planPromises.set(chapter.start, promise);
+  return guide.planPromises.get(chapter.start);
+}
+
+async function prepareChapterPlan(guide, documentId, language, chapter, index, isCurrent, signal, withQuiz = false) {
+  const title = chapterPlanTitle(chapter, index);
+  const ready = guide.preparedLessons?.get(chapter.start);
+  if (!withQuiz && ready) return ready;
+  if (withQuiz && !ready) return null;
+  const result = await api("/study/tutor", {data: {
+    ...context(), document_id: documentId, language, mode: "lesson", source_mode: "source",
+    question: chapterLessonPrompt(title), chapter, prepared_source_id: guide.preparedSourceId,
+    prepare_only: true, prepare_quiz: withQuiz, prepared_lesson_id: withQuiz ? ready : null,
+  }, signal, sendRemote: Boolean(guide.allowFirstChapter && !withQuiz && !guide.preparedLessons.size)});
+  if (!result?.prepared_lesson_id) return null;
+  if (!withQuiz) guide.preparedLessons.set(chapter.start, result.prepared_lesson_id);
+  if (result.prepared_quiz_id) guide.preparedQuizzes.set(chapter.start, result.prepared_quiz_id);
+  clientLog("COURSE_PREPARATION",
+    `${withQuiz ? "quiz" : "narration"} chapter=${chapter.start} cached=${Boolean(result.cached)} quiz_ready=${Boolean(result.quiz_ready)}`);
+  return result;
+}
+
+async function prepareProgramme(guide, documentId, language, isCurrent, signal) {
+  // Le cours démarre dès que la narration du premier chapitre est prête ; le reste suit en fond.
+  // Round 8: when the learner authorized the online provider for this first chapter,
+  // the narration is streamed live through /study/tutor/stream-chapter as validated
+  // segments instead of a pre-generated local lesson, so the authorized provider is
+  // the one teaching and the first audible segment arrives without a full generation wait.
+  if (guide.allowFirstChapter) {
+    clientLog("COURSE_PREPARATION", "première leçon en lecture progressive en ligne (consentement ponctuel)");
+    guide.streamedChapter = true;
+    return true;
+  }
+  let firstPage = guide.firstPage;
+  let index = guide.index;
+  while (index < guide.chapters.length && isCurrent()) {
+    const entry = await nextTeachingChapter(guide.chapters, index, firstPage, documentId, isCurrent);
+    if (!entry?.chapter || !isCurrent()) return false;
+    const {chapter} = entry;
+    index = entry.index + 1;
+    firstPage = null;
+    const title = chapterPlanTitle(chapter, index);
+    if (isKnowledgeCheckUnit(chapter.start, title)) continue;
+    const label = t(`Préparation de la leçon ${index} / ${guide.chapters.length} · ${title}`,
+      `Preparing lesson ${index} of ${guide.chapters.length} · ${title}`);
+    notice(label);
+    setBoardPreparation(label, true);
+    processingBar.stage(label, Math.min(98, 10 + 87 * index / guide.chapters.length), "lesson");
+    const result = await registerPlan(guide, chapter,
+      prepareChapterPlan(guide, documentId, language, chapter, index, isCurrent, signal, false));
+    return Boolean(result);
+  }
+  return false;
+}
+
+// Owner decision 2026-12-21 (video 6): with a cloud teacher, background preparation ran
+// through 34 steps in 8 minutes, paying for lessons nobody had reached. With a cloud
+// provider routed, at most CLOUD_PREPARE_AHEAD chapters are prepared ahead of the one
+// being taught; preparation resumes as the learner advances. Local preparation is free
+// and keeps running ahead.
+const CLOUD_PREPARE_AHEAD = 3;
+function cloudTeacherRouted() {
+  const gov = state.aiGovernance || {};
+  const routed = gov.remote_authorized && gov.mode && gov.mode !== "local"
+    ? (gov.agent_routing || {}).pedagogy : "";
+  return Boolean(routed && routed !== "ollama" && ((gov.providers || {})[routed] || {}).enabled);
+}
+async function waitForCloudPreparationWindow(guide, chapterIndex, isCurrent, signal) {
+  while (cloudTeacherRouted() && isCurrent() && !signal?.aborted
+         && chapterIndex - (Number(guide.index) || 0) > CLOUD_PREPARE_AHEAD) {
+    await new Promise(resolve => setTimeout(resolve, 3000));
+  }
+}
+
+async function prepareRemainingChapters(guide, documentId, language, isCurrent, signal, startIndex = null) {
+  // Quiz du chapitre courant d'abord, puis narration et quiz des chapitres suivants.
+  // Un seul appel de modèle à la fois : la charge reste bornée pendant l'enseignement.
+  // When the first chapter is streamed live (one-shot online consent), the local
+  // prefetch starts at the next chapter so it never duplicates the live narration.
+  let index = startIndex === null ? guide.index : startIndex;
+  let firstPage = startIndex === null ? guide.firstPage : null;
+  try {
+    while (index < guide.chapters.length && isCurrent()) {
+      const entry = await nextTeachingChapter(guide.chapters, index, firstPage, documentId, isCurrent);
+      if (!entry?.chapter || !isCurrent()) return;
+      const {chapter} = entry;
+      index = entry.index + 1;
+      firstPage = null;
+      const title = chapterPlanTitle(chapter, index);
+      if (isKnowledgeCheckUnit(chapter.start, title)) continue;
+      await waitForCloudPreparationWindow(guide, entry.index, isCurrent, signal);
+      if (!isCurrent()) return;
+      await registerPlan(guide, chapter,
+        prepareChapterPlan(guide, documentId, language, chapter, index, isCurrent, signal, false)).catch(() => null);
+      if (!isCurrent()) return;
+      const quiz = await prepareChapterPlan(guide, documentId, language, chapter, index, isCurrent, signal, true)
+        .catch(() => null);
+      if (!isCurrent()) return;
+      if (quiz?.quiz_ready) {
+        notice(t(`Chapitre ${index} prêt · quiz vérifié.`, `Chapter ${index} ready · quiz checked.`));
+      }
+    }
+  } catch (error) {
+    if (!signal?.aborted) clientLog("COURSE_PREPARATION", `arrière-plan arrêté : ${error?.message || error}`, "warn");
+  }
+}
+
+
+async function streamChapterProgressive(payload, {onSequence, onComplete, onPlan, onQuizReady, signal} = {}) {
+  const requestId = payload?.request_id || newTutorRequestId();
+  const response = await fetch("/study/tutor/stream-chapter", {
+    method: "POST",
+    headers: studyHeaders(requestId),
+    body: JSON.stringify({...payload, request_id: requestId}),
+    signal,
+  });
+  if (!response.ok || !response.body) return null;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult = null;
+  const handleLine = async rawLine => {
+    const line = rawLine.trim();
+    if (!line) return;
+    let evt;
+    try { evt = JSON.parse(line); } catch { return; }
+    evt.receivedAt = performance.now();
+    if (evt.type === "cached" && evt.turn) {
+      finalResult = evt;
+      await onComplete?.(evt);
+      return;
+    }
+    if (evt.type === "sequence") {
+      if (payload?.request_id) evt.request_id = evt.request_id || payload.request_id;
+      await onSequence?.(evt);
+    } else if (evt.type === "complete") {
+      finalResult = evt;
+      await onComplete?.(evt);
+    } else if (evt.type === "plan") {
+      await onPlan?.(evt);
+    } else if (evt.type === "quiz_ready") {
+      if (finalResult) finalResult.prepared_quiz_id = evt.prepared_quiz_id || finalResult.prepared_quiz_id || null;
+      await onQuizReady?.(evt);
+    } else if (evt.type === "error") {
+      throw new Error(evt.value || "Erreur de narration progressive");
+    }
+  };
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, {stream: true});
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    for (const rawLine of lines) await handleLine(rawLine);
+  }
+  if (buffer.trim()) await handleLine(buffer);
+  return finalResult;
+}
+
+// CL-R8-06: the progressive lesson currently on the board. A microphone question
+// suspends it (stream, queue and board kept) instead of aborting it; the resume path
+// adopts it by moving `owner.seq` to the resume sequence.
+let activeProgressiveLesson = null;
+
+// Owner video 6: a question asked mid-lesson got "pour revenir à ma question en attente…"
+// for a check question the lesson had not spoken yet. While a lesson is still playing,
+// tell the server whether one of its questions has been heard.
+function lessonPendingHeard() {
+  const metrics = activeProgressiveLesson?.player?.metrics;
+  if (!metrics || metrics.completed || activeProgressiveLesson.player.signal?.aborted) return undefined;
+  return Boolean(metrics.askedQuestion);
+}
+
+async function teachChapterProgressive({guide, chapter, title, lang, preparedLessonId, transitionBrief, isCurrent: callerIsCurrent, myLessonSeq}) {
+  const board = window.ProfesseurBoard;
+  if (state.settings?.progressive_lessons !== true) return {handled: false};
+  if (!board?.beginProgressiveLesson || !board?.presentProgressiveLesson || !board?.appendNarrationStep) {
+    return {handled: false};
+  }
+  const requestId = newTutorRequestId();
+  const streamAbort = new AbortController();
+  const owner = {seq: myLessonSeq};
+  const isCurrent = () => owner.seq === activeLessonSeq && guide === guidedLesson
+    && (owner.seq !== myLessonSeq || callerIsCurrent());
+  const player = createProgressiveBoardPlayer({language: lang, title, requestId});
+  let resolveQuiz;
+  const quizReady = new Promise(resolve => { resolveQuiz = resolve; });
+  const lesson = {owner, player, requestId, guide, chapter, title, lang, quizReady,
+                  promise: null, boardCheckpoint: null};
+  player.signal.addEventListener("abort", () => {
+    if (!player.metrics.completed) {
+      if (!streamAbort.signal.aborted) streamAbort.abort();
+      cancelTutorRequestOnServer(requestId);
+    }
+  }, {once: true});
+  board.beginProgressiveLesson({title, language: lang});
+  setBoardPreparation(t("Lecture progressive : premier segment validé en préparation…",
+    "Progressive lesson: preparing first validated segment…"), true);
+  const lessonPrompt = chapterLessonPrompt(title);
+  let turn = null;
+  let segmentCount = 0;
+  let firstValidatedAt = null;
+  let resolveComplete;
+  const completeSeen = new Promise(resolve => { resolveComplete = resolve; });
+  lesson.promise = (async () => {
+  try {
+    const streamDone = streamChapterProgressive({
+      ...context(), mode: "lesson", source_mode: "source", question: lessonPrompt,
+      pages: [], visual: false, illustration: false, generate_image: false,
+      conversational: false, web_fallback: false, chapter, prepare_quiz: true,
+      prepared_source_id: guide.preparedSourceId, prepared_lesson_id: preparedLessonId,
+      request_id: requestId, session: state.session || null,
+    }, {
+      signal: streamAbort.signal,
+      onPlan: async evt => {
+        player.metrics.plan_received_at_ms = Math.round(performance.now() - player.metrics.startPerfMs);
+        player.metrics.plan_items = Array.isArray(evt.segments) ? evt.segments.length : 0;
+        player.metrics.plan_revision = String(evt.revision || "");
+        if (isCurrent() || player.suspended) {
+          player.metrics.plan_shown = Number(board.showProgressivePlan?.(evt.segments || []) || 0);
+        }
+      },
+      onQuizReady: async evt => { resolveQuiz(evt.prepared_quiz_id || null); },
+      onSequence: async evt => {
+        if (!isCurrent() && !player.suspended) {
+          player.abort("superseded");
+          throw new Error("superseded");
+        }
+        if (firstValidatedAt == null) {
+          firstValidatedAt = performance.now();
+          if (player.metrics.first_validated_at_ms == null) {
+            player.metrics.first_validated_at_ms = Math.round(performance.now() - player.metrics.startPerfMs);
+          }
+          setBoardPreparation("");
+          processingBar.done(t("🎙️ Lecture progressive du premier segment validé", "🎙️ Progressive playback of first validated segment"));
+        }
+        segmentCount += 1;
+        await player.push(evt);
+      },
+      onComplete: async evt => {
+        player.metrics.stream_complete_at_ms = Math.round(performance.now() - player.metrics.startPerfMs);
+        turn = evt.turn || evt;
+        // The lesson ends with its last segment; the quiz follows on the same stream
+        // (quiz_ready) without delaying the end of the lesson (CL-R8-15).
+        resolveComplete({evt});
+      },
+    });
+    streamDone.then(finalEvt => {
+      resolveComplete({evt: finalEvt});
+      resolveQuiz(finalEvt?.prepared_quiz_id || finalEvt?.turn?.prepared_quiz_id || null);
+    }, error => {
+      resolveComplete({error});
+      resolveQuiz(null);
+    });
+    const completion = await completeSeen;
+    if (completion.error) throw completion.error;
+    const finalEvt = completion.evt;
+    if (!finalEvt) {
+      player.abort("stream_unavailable");
+      try { await player.done; } catch {}
+      return {handled: false};
+    }
+    if (finalEvt.turn) turn = finalEvt.turn;
+    if (!turn) return {handled: false};
+    if (!segmentCount && String(turn.answer || "").trim()) {
+      await player.push({text: turn.answer, order: 0, segment_id: "final-answer", revision: "final"});
+      if (firstValidatedAt == null) firstValidatedAt = performance.now();
+    }
+    player.finish();
+    const completedAudio = await player.done;
+    if (!isCurrent() || !completedAudio) return {handled: true, completed: false, turn};
+    state.session = turn.session || state.session;
+    persistSessionState({doc_id: state.doc, session_id: state.session}, {immediate: true});
+    if (typeof updateProfessorProviderStatus === "function") updateProfessorProviderStatus(turn);
+    renderBoardSourceFigures(guide, chapter);
+    renderBoardSourceTables(guide, chapter);
+    if (activeLessonContext && activeLessonContext.seq === owner.seq) {
+      activeLessonContext.fullSpoken = turn.answer || "";
+      activeLessonContext.language = turn.language || lang;
+      activeLessonContext.visual = turn.visual || null;
+      activeLessonContext.isIllustration = Boolean(turn.illustration || turn.visual?.kind !== "bars");
+    }
+    board.presentProgressiveLesson({
+      title, answer: turn.answer || "", visual: turn.visual, composition: turn.composition || null,
+      language: turn.language || lang, lessonSegments: turn.lesson_segments || [],
+    });
+    rememberExplainedChapter(title, chapter.start, turn);
+    return {handled: true, completed: true, turn, requestId, quizReady};
+  } catch (error) {
+    player.abort("stream_error");
+    try { await player.done; } catch {}
+    resolveQuiz(null);
+    if (!isCurrent()) return {handled: true, completed: false, turn};
+    clientLog("PROGRESSIVE_LESSON", String(error?.message || error).slice(0, 160), "warn");
+    return {handled: segmentCount > 0 || player.metrics.segments.length > 0, completed: false, turn, error};
+  } finally {
+    if (activeProgressiveLesson === lesson) activeProgressiveLesson = null;
+  }
+  })();
+  activeProgressiveLesson = lesson;
+  return lesson.promise;
+}
+
+// The end-of-chapter quiz id: prepared earlier, carried by the turn, or delivered by the
+// deferred quiz_ready event. Waiting avoids a second, redundant quiz generation.
+async function progressiveQuizId(guide, chapter, result, timeoutMs = 90000) {
+  const known = guide?.preparedQuizzes?.get(chapter.start) || result?.turn?.prepared_quiz_id;
+  if (known || !result?.quizReady) return known || null;
+  let timer;
+  const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); });
+  try { return await Promise.race([result.quizReady, timeout]); }
+  finally { clearTimeout(timer); }
+}
+
+function suspendProgressiveLessonForQuestion(token) {
+  const lesson = activeProgressiveLesson;
+  if (!lesson || lesson.player.signal.aborted) return null;
+  if (lesson.player.suspended) {
+    // A second question while the first is being answered: the newer question
+    // takes over the pending resumption (the board checkpoint is kept).
+    lesson.suspendToken = token;
+    return lesson;
+  }
+  if (!lesson.player.pauseForInterruption()) return null;
+  lesson.suspendToken = token;
+  lesson.boardCheckpoint = window.ProfesseurBoard?.progressiveCheckpoint?.() || null;
+  return lesson;
+}
+
+function abandonSuspendedProgressiveLesson(lesson, reason = "superseded", token = undefined) {
+  if (!lesson || !lesson.player.suspended) return;
+  if (token !== undefined && lesson.suspendToken !== token) return;
+  lesson.player.abort(reason);
+}
+
 async function teachChapter() {
+  // Starting another lesson releases a lesson still suspended for a question.
+  abandonSuspendedProgressiveLesson(activeProgressiveLesson, "superseded");
   const myLessonSeq = ++activeLessonSeq;
   activeLessonRunning = true;
   try {
   const guide = guidedLesson;
-  const current = guide.chapters[guide.index];
+  const isCurrent = () => myLessonSeq === activeLessonSeq && guide === guidedLesson;
+  const entry = await nextTeachingChapter(guide.chapters, guide.index, guide.firstPage, state.doc, isCurrent);
+  if (!entry || !isCurrent()) return;
+  guide.index = entry.index;
+  if (entry.chapter) guide.firstPage = entry.chapter.start;
+  const current = entry.chapter;
   if (!current) {
     dismissReaderQuiz();
     renderCourseRoadmap(guide.chapters, guide.chapters.length);
@@ -7883,18 +10016,9 @@ async function teachChapter() {
     return;
   }
   renderCourseRoadmap(guide.chapters, guide.index);
-  // Hide Sommaire during active lesson teaching so the user sees the highlighted lesson & reading pop-up first
-  const roadmapDock = byId("readerRoadmapDock");
-  if (roadmapDock) roadmapDock.hidden = true;
-  const roadmapIntro = !guide.roadmapAnnounced && guide.chapters.length > 0
-    ? buildCourseRoadmapSpeech(guide.chapters, guide.index, byId("language")?.value || "fr")
-    : "";
-  if (roadmapIntro) guide.roadmapAnnounced = true;
-  const chapter = {...current, start: guide.firstPage ?? current.start};
+  const chapter = current;
   const title = chapter.title || t("Section " + (guide.index + 1), "Section " + (guide.index + 1));
-  const transitionBrief = !roadmapIntro
-    ? buildChapterTransitionBriefing(title, chapter.start, byId("language")?.value || "fr")
-    : "";
+  const transitionBrief = buildChapterTransitionBriefing(title, chapter.start, byId("language")?.value || "fr");
   guide.quiz = "";
   processingBar.stage(
     t(`🧠 Traitement de la leçon ${guide.index + 1} / ${guide.chapters.length} : ${title}…`, `🧠 Processing lesson ${guide.index + 1} / ${guide.chapters.length}: ${title}…`),
@@ -7905,17 +10029,30 @@ async function teachChapter() {
   dismissReaderQuiz();
   closeFullscreenVisual({stopAudio: false});
   clearReaderHighlight();
-  showPanel("tutor");
+  closeBoardQuiz();
+  dismissReaderQuiz();
+  // Owner 2026-12-22: when a course or lesson starts, the summary is hidden; « Sommaire » opens it.
+  boardPanel.classList.add("is-guided-board", "board-plan-hidden");
+  syncBoardPlanToggle();
+  setBoardPreparation(t("Ouverture du chapitre…", "Opening the chapter…"));
+  showPanel("interactiveBoard");
   if (preview) await displayPage(chapter.start);
   if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
-  if (roadmapDock) roadmapDock.hidden = true;
   scrollReaderToTop();
   // If this unit is an interactive Knowledge Check (e.g. MS Learn page 7), launch the REAL official questions instead of lecturing!
   if (isKnowledgeCheckUnit(chapter.start, title)) {
+    setBoardPreparation("");
     await launchInteractiveKnowledgeCheck(chapter.start, title, {announce: true, guide});
     return;
   }
   const lang = byId("language")?.value || "fr";
+  let preparedLessonId = guide.preparedLessons?.get(chapter.start) || null;
+  if (!preparedLessonId && guide.planPromises?.has(chapter.start)) {
+    setBoardPreparation(t("Préparation du chapitre…", "Preparing the chapter…"), true);
+    preparedLessonId = await guide.planPromises.get(chapter.start).catch(() => null);
+    if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
+    setBoardPreparation("");
+  }
   activeLessonContext = {
     seq: myLessonSeq,
     chapterSpec: chapter,
@@ -7928,28 +10065,48 @@ async function teachChapter() {
     fullSpoken: "",
     quizLaunched: false,
   };
+  const progressive = await teachChapterProgressive({
+    guide, chapter, title, lang, preparedLessonId, transitionBrief, isCurrent, myLessonSeq,
+  });
+  if (progressive?.handled) {
+    if (!progressive.completed || myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
+    const reply = progressive.turn;
+    // Progressive playback already narrated the validated lesson and preserved
+    // every board step; a full recap replay would replace the board and repeat audio.
+    const quizId = await progressiveQuizId(guide, chapter, progressive);
+    if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
+    if (activeLessonContext?.seq === myLessonSeq) activeLessonContext.quizLaunched = true;
+    await launchEndOfChapterQuiz(chapter, title, myLessonSeq, guide, quizId || reply?.prepared_quiz_id || null);
+    return;
+  }
   let audio;
+  let boardPlayback;
   let lessonReply = null;
-  const lessonPrompt = t(
-    "Explique uniquement ce chapitre en mots simples, avec un exemple concret : ",
-    "Explain only this chapter in plain language, with a concrete example: "
-  ) + title;
+  const lessonPrompt = chapterLessonPrompt(title);
   const onReply = reply => {
     if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
-    const prefix = roadmapIntro || transitionBrief;
+    setBoardPreparation("");
+    renderBoardSourceFigures(guide, chapter);
+    renderBoardSourceTables(guide, chapter);
+    const prefix = transitionBrief;
     const fullSpoken = prefix ? `${prefix}\n\n${reply.answer}` : reply.answer;
     if (activeLessonContext && activeLessonContext.seq === myLessonSeq) {
       activeLessonContext.fullSpoken = fullSpoken;
       activeLessonContext.language = reply.language || lang;
     }
-    audio = playTutorReply({text: fullSpoken, language: reply.language || lang});
+    boardPlayback = playBoardLesson({
+      title, answer: reply.answer, preparedQuizId: reply.prepared_quiz_id, sourceFigures: (guide.sourceFigures || [])
+        .filter(figure => figure.page >= chapter.start && figure.page <= chapter.end),
+      visual: reply.visual, composition: reply.composition || null, lessonSegments: reply.lesson_segments, prefix, language: reply.language || lang,
+    }, chapter.start, chapter.end);
+    audio = boardPlayback ?? playTutorReply({text: fullSpoken, language: reply.language || lang});
   };
   try {
-    lessonReply = await sendTutor("lesson", lessonPrompt, [], false, false, false, undefined, false, onReply, chapter, true);
+    lessonReply = await sendTutor("lesson", lessonPrompt, [], false, false, false, undefined, false, onReply, chapter, true, false, true, guide.preparedSourceId, preparedLessonId);
   } catch {
     if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
     // Automatic fallback to local AI if online provider fails (502/503/429)
-    lessonReply = await sendTutor("lesson", lessonPrompt, [], false, true, false, undefined, false, onReply, chapter, true);
+    lessonReply = await sendTutor("lesson", lessonPrompt, [], false, true, false, undefined, false, onReply, chapter, true, false, true, guide.preparedSourceId);
   }
   if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
   if (activeLessonContext && activeLessonContext.seq === myLessonSeq && lessonReply?.visual) {
@@ -7957,9 +10114,10 @@ async function teachChapter() {
     activeLessonContext.isIllustration = Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars");
   }
   const completedText = await audio;
+  if (boardPlayback && completedText !== true) return;
   if (myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
   rememberExplainedChapter(title, chapter.start, lessonReply);
-  if (lessonReply?.visual) {
+  if (!boardPlayback && lessonReply?.visual) {
     // Keep the contextual illustration pinned and prominently visible once the live reading finishes
     showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
     if (completedText) {
@@ -7973,9 +10131,15 @@ async function teachChapter() {
       showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
     }
   }
-  await launchEndOfChapterQuiz(chapter, title, myLessonSeq, guide);
+  if (boardPlayback) {
+    const completed = await playChapterRecap(lessonReply, lessonReply.language || lang);
+    if (completed === false || myLessonSeq !== activeLessonSeq || guide !== guidedLesson) return;
+  }
+  await launchEndOfChapterQuiz(chapter, title, myLessonSeq, guide,
+    guide.preparedQuizzes?.get(chapter.start) || lessonReply?.prepared_quiz_id);
   } finally {
     if (myLessonSeq === activeLessonSeq) {
+      setBoardPreparation("");
       activeLessonRunning = false;
       if (activeLessonContext?.seq === myLessonSeq) activeLessonContext = null;
     }
@@ -7994,17 +10158,62 @@ function lessonStart(chapters, page) {
 
 async function startLesson() {
   lessonStarting = true;
+  const controller = new AbortController();
+  programmePreparation = controller;
+  setRoadmapCompact(true);
   try {
-    const chapters = await api("/documents/" + requireDoc() + "/chapters");
+    const doc = requireDoc();
+    // Owner 2026-12-22: when a course or lesson starts, the summary is hidden; « Sommaire » opens it.
+    boardPanel.classList.add("is-guided-board", "board-plan-hidden");
+    syncBoardPlanToggle();
+    setBoardPreparation(t("Préparation du support de cours…", "Preparing the course material…"), true);
+    showPanel("interactiveBoard");
+    if (document.fullscreenEnabled && !document.fullscreenElement && navigator.userActivation?.isActive) {
+      void boardPanel.requestFullscreen().catch(() => {});
+    }
+    const sequence = activeLessonSeq;
+    const isCurrent = () => doc === state.doc && sequence === activeLessonSeq && !controller.signal.aborted;
+    const language = byId("language")?.value || "fr";
+    const label = t("Préparation du support de cours…", "Preparing the course material…");
+    notice(label);
+    processingBar.start(label, "lesson", 10);
+    const chapters = await api("/documents/" + doc + "/chapters", {signal: controller.signal});
+    const preparation = await api("/documents/" + doc + "/prepare", {data: {language}, signal: controller.signal});
+    if (!isCurrent()) return;
     const page = preview ? Number(byId("pageNumber").value) : 1;
-    guidedLesson = {chapters, ...lessonStart(chapters, page), quiz: "", roadmapAnnounced: false};
+    // Only the first requested chapter may use this one-shot consent. Prefetch stays local.
+    const allowFirstChapter = byId("remote").checked && remote();
+    const guide = {chapters, ...lessonStart(chapters, page), quiz: "", allowFirstChapter, preparedSourceId: preparation.id,
+      sourceFigures: preparation.figures, sourceTables: preparation.tables,
+      preparedLessons: new Map(), preparedQuizzes: new Map()};
+    const ready = await prepareProgramme(guide, doc, language, isCurrent, controller.signal);
+    if (!isCurrent()) return;
+    guidedLesson = guide;
+    const backgroundCurrent = () => guide === guidedLesson && !controller.signal.aborted;
+    if (ready) void prepareRemainingChapters(guide, doc, language, backgroundCurrent, controller.signal,
+      allowFirstChapter ? guide.index + 1 : null);
     await teachChapter();
+  } catch (error) {
+    if (controller.signal.aborted) {
+      processingBar.stop();
+      notice(t("Préparation arrêtée. Les chapitres prêts sont conservés.", "Preparation stopped. Completed chapters are saved."));
+      showPanel("tutor");
+    } else {
+      showPanel("tutor");
+      throw error;
+    }
   } finally {
+    if (programmePreparation === controller) programmePreparation = null;
+    setBoardPreparation("");
     lessonStarting = false;
   }
 }
 
+byId("cancelCoursePreparation").addEventListener("click", () => programmePreparation?.abort());
+
 byId("lesson").addEventListener("click", () => {
+  // CL-R8-03: the lesson-start latency is measured from this click to audible sound.
+  window.__R8_LESSON_CLICK__ = {atPerfMs: performance.now(), epochMs: Date.now()};
   if (lessonStarting) return;
   if (!state.busy) {
     void run(startLesson);
@@ -8020,6 +10229,17 @@ async function continueFromCenterScreen() {
   dismissReaderQuiz();
   if (guidedLesson) {
     await nextChapter();
+    return;
+  }
+  const resume = preview && savedBoardLesson();
+  if (resume?.answer && resume.page >= selectedPage() && resume.page <= preview.pages) {
+    const seq = ++activeLessonSeq;
+    await displayPage(resume.page);
+    if (seq !== activeLessonSeq) return;
+    if (await playBoardLesson(resume, resume.page, resume.endPage, resume.scene, resume.step || 0)) {
+      await launchEndOfChapterQuiz({start: resume.page, end: resume.endPage || resume.page}, resume.title, seq, null,
+                                   resume.preparedQuizId);
+    }
     return;
   }
   if (preview && selectedPage() < preview.pages) {
@@ -8059,8 +10279,9 @@ async function continueFromCenterScreen() {
       quizLaunched: false,
     };
     let audio;
+    let boardPlayback;
     let lessonReply = null;
-    const continuePrompt = t("Explique clairement cette partie du cours en mots simples avec un exemple concret.", "Explain this section of the course clearly with a concrete example.");
+    const continuePrompt = lessonWithBoardPrompt(t("Explique clairement cette partie du cours en mots simples avec un exemple concret.", "Explain this section of the course clearly with a concrete example."));
     const onReply = reply => {
       if (myLessonSeq !== activeLessonSeq) return;
       const fullSpoken = transitionBrief ? `${transitionBrief}\n\n${reply.answer}` : reply.answer;
@@ -8068,7 +10289,10 @@ async function continueFromCenterScreen() {
         activeLessonContext.fullSpoken = fullSpoken;
         activeLessonContext.language = reply.language || lang;
       }
-      audio = playTutorReply({text: fullSpoken, language: reply.language || lang});
+      boardPlayback = playBoardLesson({
+        title: pageTitle, answer: reply.answer, visual: reply.visual, composition: reply.composition, lessonSegments: reply.lesson_segments, prefix: transitionBrief, language: reply.language || lang,
+      }, nextPage);
+      audio = boardPlayback ?? playTutorReply({text: fullSpoken, language: reply.language || lang});
     };
     try {
       lessonReply = await sendTutor("lesson", continuePrompt, [nextPage], false, false, false, undefined, false, onReply, undefined, true);
@@ -8083,9 +10307,10 @@ async function continueFromCenterScreen() {
       activeLessonContext.isIllustration = Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars");
     }
     const completedText = await audio;
+    if (boardPlayback && completedText !== true) return;
     if (myLessonSeq !== activeLessonSeq) return;
     rememberExplainedChapter(pageTitle, nextPage, lessonReply);
-    if (lessonReply?.visual) {
+    if (!boardPlayback && lessonReply?.visual) {
       showReaderVisual(lessonReply.visual, Boolean(lessonReply.illustration || lessonReply.visual.kind !== "bars"));
       if (completedText) {
         await presentFullscreenVisual(lessonReply.visual, {
@@ -8188,7 +10413,7 @@ bind("createExam", () => {
 bind("quizForm", async () => {
   stopExamTimers();
   const submittedId = state.quiz;
-  const answers = [...new FormData(byId("quizForm")).values()].map(Number);
+  const answers = collectQuizAnswers(byId("quizForm").quizEntries || []);
   await api("/study/" + requireDoc() + "/quizzes/" + submittedId + "/submit", {data: {answers}});
   await loadDashboard();
   const graded = state.data?.quizzes.find(q => q.id === submittedId);
@@ -8235,15 +10460,38 @@ document.querySelectorAll("[data-panel]").forEach(item => item.addEventListener(
     setLearnPlatform("microsoft", {reload: false});
     learnCatalog.stale = true;
   }
+  // Owner 2026-12-22: an option chosen on the right opens in the large middle area, not in
+  // the narrow column under the menu; the document comes back with « Vue document ».
+  if (!byId("reader").hidden) readerLayout(false);
   showPanel(item.dataset.panel);
 }));
+byId("openInteractiveBoard")?.addEventListener("click", () => {
+  boardPanel?.classList.remove("is-guided-board", "board-plan-hidden");
+  syncBoardPlanToggle();
+  showPanel("interactiveBoard");
+  byId("boardReturn")?.focus();
+});
+byId("boardTogglePlanBtn")?.addEventListener("click", () => {
+  setBoardPlanVisible(boardPanel?.classList.contains("board-plan-hidden"));
+});
+byId("boardReturn")?.addEventListener("click", () => {
+  programmePreparation?.abort();
+  if (byId("boardAudioMount")?.contains(player)) {
+    window.ProfesseurBoard?.handleSpeechStop();
+    stopSpeaking();
+  }
+  showPanel("tutor");
+  byId("openInteractiveBoard")?.focus();
+});
 bind("indexDocument", async () => {
   const result = await api("/study/" + requireDoc() + "/index", {data: {}});
   notice(t("Passages indexés", "Passages indexed") + " · " + result.chunks);
 });
 bind("deleteDocument", async () => {
   if (!confirm(t("Supprimer ce support et ses activités ?", "Delete this source and its activities?"))) return;
+  const resumeKey = preference("board-resume:" + requireDoc());
   await api("/documents/" + requireDoc(), {method: "DELETE"});
+  for (const cache of [localStorage,sessionStorage]) cache.removeItem(resumeKey);
   learnCatalog.stale = true;
   await loadLibrary("");
 });
@@ -8261,6 +10509,8 @@ bind("newProfile", async () => {
   await changeProfile();
 });
 async function changeProfile() {
+  clearTimeout(sessionSaveTimer);
+  cachedSessionState = null;
   byId("remote").checked = false;
   localStorage.setItem("studyActive", selection());
   refreshSettings();
@@ -9969,7 +12219,6 @@ function toggleStudyShortcutsOverlay(forceState) {
     const rows = [
       ["Espace", t("Pause / Reprendre le professeur", "Pause / Resume professor")],
       ["← / →", t("Page précédente / suivante", "Previous / Next page")],
-      ["I", t("Illustrer la section en plein écran", "Illustrate section fullscreen")],
       ["Q", t("Lancer le quiz du chapitre", "Launch chapter quiz")],
       ["?", t("Afficher / masquer cette aide", "Show / hide this help")],
     ];
@@ -10019,9 +12268,6 @@ document.addEventListener("keydown", event => {
   } else if (event.key === "ArrowRight" && !byId("pageNext")?.disabled) {
     event.preventDefault();
     void navigateReaderPage(selectedPage() + 1);
-  } else if ((event.key === "i" || event.key === "I") && byId("fullscreenVisualStage")?.hidden) {
-    event.preventDefault();
-    byId("readerIllustrateBtn")?.click();
   } else if (event.key === "q" || event.key === "Q") {
     event.preventDefault();
     byId("readerQuizBtn")?.click();
@@ -10039,6 +12285,17 @@ function updateHudEngine() {
     ollama: t("Online · Ollama distant", "Online · Remote Ollama")
   };
   const model = applied("model") || state.settings.default_model || "";
+  // Round 10 owner test: with "cloud préféré" and DeepSeek routed, the pill still read
+  // "Local · llama3.2:3b". It now names the provider the teaching agent really uses.
+  const gov = state.aiGovernance || {};
+  const routed = gov.remote_authorized && gov.mode && gov.mode !== "local"
+    ? (gov.agent_routing || {}).pedagogy : "";
+  const cloudNames = {deepseek: "DeepSeek", qwen: "Qwen", groq: "Groq", gemini: "Gemini", mistral: "Mistral"};
+  if (routed && routed !== "ollama" && ((gov.providers || {})[routed] || {}).enabled && cloudNames[routed]) {
+    pill.textContent = t("En ligne · ", "Online · ") + cloudNames[routed] + (model ? " (+ local " + model + ")" : "");
+    syncConfiguredVoicePill();
+    return;
+  }
   pill.textContent = labels[provider] || (model ? "Local · " + model : t("Ollama local", "Local Ollama"));
   syncConfiguredVoicePill();
 }
@@ -10098,6 +12355,7 @@ byId("settingsDialog")?.addEventListener("click", event => {
     syncFocusBtn();
   };
   rightBtn?.addEventListener("click", () => applyRightPanel(!mainEl.classList.contains("right-collapsed")));
+  window.revealStudyPanel = () => applyRightPanel(false);
 
   const enterCourseFocusMode = () => {
     if (!mainEl) return;
@@ -10211,23 +12469,6 @@ byId("settingsDialog")?.addEventListener("click", event => {
     stopSpeaking();
     closeFullscreenVisual({stopAudio: false});
   });
-  byId("readerIllustrateBtn")?.addEventListener("click", () => {
-    const page = selectedPage();
-    const prompt = t("Illustre clairement la notion principale de cette section du cours.", "Clearly illustrate the main concept of this course section.");
-    void run(async () => {
-      notice(t("🎨 Génération de l’illustration contextuelle IA…", "🎨 Generating contextual AI illustration…"));
-      const res = await sendTutor("question", prompt, preview ? [page] : [], true, false, true, undefined, false, undefined, undefined, true, true);
-      if (res?.visual) {
-        await presentFullscreenVisual(res.visual, {
-          isIllustration: true,
-          narration: spokenText(res.answer || ""),
-          language: res.language || byId("language")?.value || "fr",
-          autoExplain: true,
-        });
-      }
-    });
-  });
-
   const wideBtn = byId("toggleWideMode");
   const applyWide = wide => {
     document.body.classList.toggle("wide-layout", wide);
@@ -10240,9 +12481,10 @@ byId("settingsDialog")?.addEventListener("click", event => {
   const themeSelect = byId("themeSelect");
   const nightBtn = byId("quickNightToggle");
   const brandTag = byId("brandThemeTag");
-  const validThemes = new Set(["originkit", "emerald", "night", "midnight", "paper"]);
+  const validThemes = new Set(["originkit", "aurora", "emerald", "night", "midnight", "paper"]);
   const themeTagNames = {
     originkit: "ORIGINKIT ACADEMY",
+    aurora: "AURORE BORÉALE",
     emerald: "EMERALD STUDIO",
     night: "NUIT OLED",
     midnight: "BLEU MINUIT",
@@ -10255,7 +12497,10 @@ byId("settingsDialog")?.addEventListener("click", event => {
   let lastNonNightTheme = localStorage.getItem("studyPrevTheme") || "originkit";
   const applyTheme = theme => {
     const next = validThemes.has(theme) ? theme : "originkit";
-    document.documentElement.dataset.theme = next;
+    // "aurora" is a skin over OriginKit: same rules and layout, new colours and glass panels.
+    document.documentElement.dataset.theme = next === "aurora" ? "originkit" : next;
+    if (next === "aurora") document.documentElement.dataset.skin = "aurora";
+    else delete document.documentElement.dataset.skin;
     localStorage.setItem("studyTheme", next);
     if (next !== "night") {
       lastNonNightTheme = next;
@@ -10263,7 +12508,7 @@ byId("settingsDialog")?.addEventListener("click", event => {
     }
     if (themeSelect) themeSelect.value = next;
     if (brandTag) brandTag.textContent = themeTagNames[next] || "ORIGINKIT ACADEMY";
-    window.OriginKitParticleDrift?.setTheme(next);
+    window.OriginKitParticleDrift?.setTheme(next === "aurora" ? "originkit" : next);
     if (nightBtn) {
       const isNight = next === "night";
       nightBtn.setAttribute("aria-pressed", String(isNight));
@@ -10273,7 +12518,12 @@ byId("settingsDialog")?.addEventListener("click", event => {
         : t("Activer le mode lecture de nuit", "Enable night reading mode");
     }
   };
-  applyTheme(localStorage.getItem("studyTheme") || "originkit");
+  if (localStorage.getItem("studySkinMigrated") !== "aurora-v1") {
+    // Owner choice (2026-12-22): Aurore boréale becomes the default once; the menu still offers the others.
+    localStorage.setItem("studySkinMigrated", "aurora-v1");
+    localStorage.setItem("studyTheme", "aurora");
+  }
+  applyTheme(localStorage.getItem("studyTheme") || "aurora");
   themeSelect?.addEventListener("change", () => applyTheme(themeSelect.value));
   nightBtn?.addEventListener("click", () => {
     const isNight = document.documentElement.dataset.theme === "night";
@@ -10570,61 +12820,56 @@ byId("settingsDialog")?.addEventListener("click", event => {
   }
 })();
 
-/* ===== CloudBench Atelier Integrated Simulator Controller ===== */
+/* ===== Hands-on lab (local Azure lab in /cloudbench/) ===== */
+// New local Azure lab (owner 2026-12-23), served from /cloudbench/. It holds 7 guided exercises and
+// talks to this page with the protocol of PROFESSORIA-INTEGRATION.md (hello/start/next/previous/stop
+// → ready/step/completed/stopped/error). The professor speaks each step with their own voice while
+// the lab highlights where to click.
 const CLOUDBENCH_LABS = [
-  {
-    id: "lab-4-intune",
-    view: "intune",
-    labelFr: "Labo 4 · Microsoft Intune (Conformité BitLocker & Accès conditionnel)",
-    labelEn: "Lab 4 · Microsoft Intune (BitLocker Compliance & Conditional Access)",
-    pattern: /\b(?:intune|conformit[eé]|compliance|bitlocker|acc[eè]s\s+conditionnel|conditional\s+access|md-102|mdm|mam|gpm|endpoint|terminaison)\b/i,
-  },
-  {
-    id: "lab-6-intune-full",
-    view: "m365-admin",
-    labelFr: "Labo 6 · Parcours complet M365 & Intune (Licence, Jonction Win11, Profils)",
-    labelEn: "Lab 6 · Complete M365 & Intune Lab (License, Win11 Join, Config Profiles)",
-    pattern: /\b(?:microsoft\s+365|m365|licence\s+intune|profil\s+de\s+configuration|autopilot|jonction\s+windows)\b/i,
-  },
-  {
-    id: "lab-3-iam",
-    view: "azure-rgs",
-    labelFr: "Labo 3 · Contrôle d’accès Azure (IAM / RBAC)",
-    labelEn: "Lab 3 · Azure Access Control (IAM / RBAC)",
-    pattern: /\b(?:rbac|contr[oô]le\s+d['’]acc[eè]s|iam\b|attribution\s+de\s+r[oô]le|role\s+assignment|lecteur|reader\s+role)\b/i,
-  },
-  {
-    id: "lab-2-entra",
-    view: "entra",
-    labelFr: "Labo 2 · Microsoft Entra ID (Utilisateurs & Groupes de sécurité)",
-    labelEn: "Lab 2 · Microsoft Entra ID (Users & Security Groups)",
-    pattern: /\b(?:entra\s*id|azure\s*ad|groupe\s+de\s+s[eé]curit[eé]|security\s+group|utilisateur\s+entra|identit[eé]\s+cloud)\b/i,
-  },
-  {
-    id: "lab-5-adds",
-    view: "adds",
-    labelFr: "Labo 5 · Active Directory DS (ADUC, UO & GPO)",
-    labelEn: "Lab 5 · Active Directory DS (ADUC, OUs & GPOs)",
-    pattern: /\b(?:active\s+directory|ad\s+ds|aduc|gpmc|\bgpo\b|unit[eé]\s+d['’]organisation|domaine\s+local|on-prem)\b/i,
-  },
-  {
-    id: "lab-1-azure",
-    view: "azure-rgs",
-    labelFr: "Labo 1 · Infrastructure Azure (Groupe de ressources, VNet, VM, Stockage)",
-    labelEn: "Lab 1 · Azure Infrastructure (Resource Group, VNet, VM, Storage)",
-    pattern: /\b(?:azure|az-900|az-104|groupe\s+de\s+ressources|resource\s+group|machine\s+virtuelle|\bvnet\b|r[eé]seau\s+virtuel|compte\s+de\s+stockage|storage\s+account)\b/i,
-  },
+  {id: "secure-score", labelFr: "Lire le niveau de sécurité dans Defender", labelEn: "Read the secure score in Defender",
+    pattern: /\b(?:defender|secure\s+score|niveau\s+de\s+s[eé]curit[eé]|degr[eé]\s+de\s+s[eé]curisation)(?![a-zà-ÿ])/i},
+  {id: "user-restore", labelFr: "Supprimer puis restaurer un utilisateur", labelEn: "Delete and restore a user",
+    pattern: /\b(?:restaurer\s+un\s+utilisateur|utilisateurs?\s+supprim[eé]s?|restore\s+a\s+user|deleted\s+users?|d[eé]part\s+d['’]un\s+employ[eé])(?![a-zà-ÿ])/i},
+  {id: "admin-group", labelFr: "Créer un groupe Microsoft 365", labelEn: "Create a Microsoft 365 group",
+    pattern: /\b(?:groupes?\s+microsoft\s+365|microsoft\s+365\s+groups?)(?![a-zà-ÿ])/i},
+  {id: "admin-user", labelFr: "Ajouter un utilisateur avec sa licence (Microsoft 365)", labelEn: "Add a user with a license (Microsoft 365)",
+    pattern: /\b(?:centre\s+d['’]administration\s+microsoft\s+365|microsoft\s+365\s+admin\s+center|ajouter\s+un\s+utilisateur|add\s+a\s+user)(?![a-zà-ÿ])/i},
+  {id: "group-policy", labelFr: "Créer une stratégie de groupe (GPO)", labelEn: "Create a group policy (GPO)",
+    pattern: /\b(?:gpo|gpmc|strat[eé]gies?\s+de\s+groupe|group\s+polic(?:y|ies))(?![a-zà-ÿ])/i},
+  {id: "active-directory", labelFr: "Active Directory : UO, utilisateur et groupe", labelEn: "Active Directory: OU, user and group",
+    pattern: /\b(?:active\s+directory|ad\s+ds|aduc|unit[eé]s?\s+d['’]organisation|organizational\s+units?|contr[oô]leur\s+de\s+domaine|domain\s+controller)(?![a-zà-ÿ])/i},
+  {id: "license", labelFr: "Donner une licence Microsoft 365", labelEn: "Assign a Microsoft 365 license",
+    pattern: /\b(?:licences?|licen[cs]es?|centre\s+d['’]administration\s+microsoft\s+365|microsoft\s+365\s+admin)(?![a-zà-ÿ])/i},
+  {id: "azure-iam", labelFr: "Donner un droit d’accès Azure (IAM)", labelEn: "Grant Azure access (IAM)",
+    pattern: /\b(?:rbac|iam|attributions?\s+de\s+r[oô]les?|role\s+assignments?|contr[oô]le\s+d['’]acc[eè]s\s+(?:azure|en\s+fonction))(?![a-zà-ÿ])/i},
+  {id: "azure-infrastructure", labelFr: "Créer une infrastructure Azure", labelEn: "Create an Azure infrastructure",
+    pattern: /\b(?:groupes?\s+de\s+ressources|resource\s+groups?|machines?\s+virtuelles?|virtual\s+machines?|vnet|r[eé]seaux?\s+virtuels?|comptes?\s+de\s+stockage|storage\s+accounts?)(?![a-zà-ÿ])/i},
+  {id: "conditional-access", labelFr: "Créer une stratégie d’accès conditionnel", labelEn: "Create a Conditional Access policy",
+    pattern: /\b(?:acc[eè]s\s+conditionnel|conditional\s+access)(?![a-zà-ÿ])/i},
+  {id: "compliance", labelFr: "Créer une stratégie de conformité Intune", labelEn: "Create an Intune compliance policy",
+    pattern: /\b(?:strat[eé]gies?\s+de\s+conformit[eé]|compliance\s+polic(?:y|ies)|conformit[eé]\s+des\s+appareils|device\s+compliance|bitlocker)(?![a-zà-ÿ])/i},
+  {id: "profile", labelFr: "Créer et pousser un profil de configuration", labelEn: "Create and push a configuration profile",
+    pattern: /\b(?:profils?\s+de\s+configuration|configuration\s+profiles?|catalogue\s+de\s+param[eè]tres|settings\s+catalog)(?![a-zà-ÿ])/i},
+  {id: "enroll", labelFr: "Enrôler un PC Windows dans Intune", labelEn: "Enroll a Windows PC in Intune",
+    pattern: /\b(?:enr[oô]l\w*|inscription\s+des\s+appareils|enroll\w*|autopilot|jonction|join\s+windows)(?![a-zà-ÿ])/i},
+  {id: "group", labelFr: "Créer un groupe dans Entra ID", labelEn: "Create a group in Entra ID",
+    pattern: /\b(?:groupes?\s+(?:de\s+s[eé]curit[eé]|dynamiques?|microsoft\s+365|entra)|security\s+groups?|dynamic\s+groups?)(?![a-zà-ÿ])/i},
+  {id: "user", labelFr: "Créer un utilisateur dans Entra ID", labelEn: "Create a user in Entra ID",
+    pattern: /\b(?:entra\s*id|azure\s*ad|utilisateurs?\s+entra|cr[eé]er\s+un\s+utilisateur|create\s+a\s+user|identit[eé]s?\s+cloud)(?![a-zà-ÿ])/i},
+  {id: "azure-policy", labelFr: "Affecter une stratégie Azure Policy", labelEn: "Assign an Azure Policy",
+    pattern: /\b(?:azure\s+policy|strat[eé]gies?\s+azure|az-104|az-900)(?![a-zà-ÿ])/i},
 ];
-
-let cloudbenchLiveState = {
-  view: "home",
-  activeLabId: "lab-1-azure",
-  labMode: "guided",
-  conditionalAccessEnabled: false,
-  summary: null,
-};
+const AZURE_LAB_ORIGIN = window.location.origin;
+const azureLab = {ready: false, pending: null, helloTimer: 0, current: null, lastStep: null, finished: [], suspendedLesson: null};
+let cloudbenchLiveState = {view: "home", activeLabId: "", labMode: "guided", conditionalAccessEnabled: false, summary: null};
 let cloudbenchLoadedOnce = false;
-let lastRecommendedCloudLab = CLOUDBENCH_LABS[CLOUDBENCH_LABS.length - 1];
+let lastRecommendedCloudLab = null;
+
+function cloudbenchLabLabel(id) {
+  const lab = CLOUDBENCH_LABS.find(l => l.id === id);
+  if (!lab) return t("Mode libre", "Free mode");
+  return byId("language")?.value === "en" ? lab.labelEn : lab.labelFr;
+}
 
 function detectMatchingCloudbenchLab(extraTitle = "") {
   const docName = byId("documents")?.selectedOptions?.[0]?.textContent || "";
@@ -10643,7 +12888,7 @@ function refreshCloudbenchCourseMatch(extraTitle = "") {
   if (matched) {
     lastRecommendedCloudLab = matched;
     btn?.classList.add("is-recommended");
-    if (btn) btn.title = t(`Pratiquer sur CloudBench : ${matched.labelFr}`, `Practice on CloudBench: ${matched.labelEn}`);
+    if (btn) btn.title = t(`Azure Labo Practice : ${matched.labelFr}`, `Azure Lab Practice: ${matched.labelEn}`);
   } else {
     btn?.classList.remove("is-recommended");
   }
@@ -10656,69 +12901,104 @@ function maybeOfferCloudbenchLabForCurrentCourse({title = ""} = {}) {
   if (!banner) return;
   if (!matched) {
     banner.hidden = true;
+    if (byId("boardLabInviteBtn")) byId("boardLabInviteBtn").hidden = true;
     return;
   }
   const titleEl = byId("readerLabInviteTitle");
   const descEl = byId("readerLabInviteDesc");
   if (titleEl) {
-    titleEl.textContent = t(
-      `🧪 Mise en pratique recommandée · ${matched.labelFr}`,
-      `🧪 Recommended Hands-On Lab · ${matched.labelEn}`
-    );
+    titleEl.textContent = t(`🧪 Exercice pratique · ${matched.labelFr}`, `🧪 Hands-on exercise · ${matched.labelEn}`);
   }
   if (descEl) {
     descEl.textContent = t(
-      "Passez tout de suite à la pratique dans CloudBench Atelier (100 % local, gratuit, données fictives) — votre professeur IA et son micro restent visibles pour vous guider étape par étape.",
-      "Practice right away in CloudBench Atelier (100% local, free, fictional data) — your AI professor and mic stay active to guide you step by step."
+      "Faites-le dans le labo Azure local (données fictives) : le professeur vous dit à voix haute où cliquer, et le labo montre l’endroit.",
+      "Do it in the local Azure lab (fictional data): the professor tells you aloud where to click, and the lab shows the spot."
     );
   }
   banner.dataset.labId = matched.id;
-  banner.dataset.view = matched.view;
+  banner.dataset.view = "";
   banner.hidden = false;
+  showBoardLabInvite(matched);
+}
+
+// On the lesson board too: one button that takes the learner into the lab, on the exercise that
+// matches the chapter, with the professor guiding each click.
+function showBoardLabInvite(matched) {
+  const host = document.querySelector("#interactiveBoard .board-heading-actions");
+  if (!host || !matched) return;
+  let btn = byId("boardLabInviteBtn");
+  if (!btn) {
+    btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "boardLabInviteBtn";
+    btn.className = "board-lab-invite";
+    btn.addEventListener("click", () => openCloudbenchLab({labId: btn.dataset.labId || "", announce: true}));
+    host.appendChild(btn);
+  }
+  btn.dataset.labId = matched.id;
+  btn.textContent = t(`🧪 Exercice : ${matched.labelFr}`, `🧪 Exercise: ${matched.labelEn}`);
+  btn.title = t("Ouvrir Azure Labo Practice : le professeur vous dit où cliquer", "Open Azure Lab Practice: the professor tells you where to click");
+  btn.hidden = false;
 }
 
 function buildCloudbenchCoachPrompt(userRequest) {
   const isEn = byId("language")?.value === "en";
-  const st = cloudbenchLiveState;
-  const matchedLab = CLOUDBENCH_LABS.find(l => l.id === st.activeLabId);
-  const labName = matchedLab ? (isEn ? matchedLab.labelEn : matchedLab.labelFr) : (st.activeLabId || "Mode libre");
-  const s = st.summary || {};
-  const snapshotLines = [
-    `Vue active : ${st.view || "home"} | Mode : ${st.labMode || "guided"} | Labo : ${labName}`,
-    s.resourceGroups?.length ? `Groupes de ressources Azure (${s.resourceGroups.length}) : ${s.resourceGroups.join(", ")}` : "",
-    s.vms?.length ? `Machines virtuelles (${s.vms.length}) : ${s.vms.join(", ")}` : "",
-    s.vnets?.length ? `Réseaux virtuels (${s.vnets.length}) : ${s.vnets.join(", ")}` : "",
-    s.storageAccounts?.length ? `Comptes de stockage (${s.storageAccounts.length}) : ${s.storageAccounts.join(", ")}` : "",
-    s.entraUsers?.length ? `Utilisateurs Entra ID (${s.entraUsers.length}) : ${s.entraUsers.join(", ")}` : "",
-    s.entraGroups?.length ? `Groupes Entra ID (${s.entraGroups.length}) : ${s.entraGroups.join(", ")}` : "",
-    s.roleAssignments?.length ? `Attributions IAM/RBAC (${s.roleAssignments.length}) : ${s.roleAssignments.join(", ")}` : "",
-    s.intuneDevices?.length ? `Appareils Intune (${s.intuneDevices.length}) : ${s.intuneDevices.join(", ")}` : "",
-    s.compliancePolicies?.length ? `Stratégies de conformité Intune (${s.compliancePolicies.length}) : ${s.compliancePolicies.join(", ")}` : "",
-    s.configProfiles?.length ? `Profils de configuration Intune (${s.configProfiles.length}) : ${s.configProfiles.join(", ")}` : "",
-    `Accès conditionnel simulé : ${st.conditionalAccessEnabled ? "Activé" : "Désactivé"}`,
-    s.adOus?.length ? `AD DS — UO (${s.adOus.length}) : ${s.adOus.join(", ")}` : "",
-    s.adGpos?.length ? `AD DS — GPO (${s.adGpos.length}) : ${s.adGpos.join(", ")}` : "",
-  ].filter(Boolean).join("\n");
-
+  const step = azureLab.lastStep;
+  const where = step
+    ? (isEn
+      ? `Exercise: ${step.title} — step ${step.step} of ${step.total}. What the professor just said: "${step.text}"`
+      : `Exercice : ${step.title} — étape ${step.step} sur ${step.total}. Ce que le professeur vient de dire : « ${step.text} »`)
+    : (isEn ? "Free mode, no exercise running." : "Mode libre, aucun exercice en cours.");
   if (isEn) {
-    return (
-      `The student is currently inside the built-in local CloudBench Atelier simulator (fictional Azure / Entra ID / IAM / Intune / AD DS lab). `
-      + `LIVE SIMULATOR STATE:\n${snapshotLines}\n\n`
+    return `The student is in the local Azure lab (a simulated Azure, Entra ID and Intune portal with fictional data). ${where}\n\n`
       + `STUDENT REQUEST: ${userRequest}\n\n`
-      + `Coach them aloud in plain, encouraging English following our hands-on practice method: `
-      + `acknowledge what they already configured in the simulator, give ONE concrete next action to click/create now, `
-      + `ask them to predict what will happen before clicking, or if verifying work, end with the two verification questions (why it works + what changes in a slightly different case).`
-    );
+      + `Answer aloud in plain English, short. If they are lost, tell them exactly which menu or button to click next on this step. Do not invent screens that are not in the step.`;
   }
-  return (
-    `L’élève est actuellement dans le simulateur local intégré CloudBench Atelier (labo fictif Azure / Entra ID / IAM / Intune / AD DS). `
-    + `ÉTAT EN DIRECT DU SIMULATEUR :\n${snapshotLines}\n\n`
+  return `L’élève est dans le labo Azure local (portail Azure, Entra ID et Intune simulé, données fictives). ${where}\n\n`
     + `DEMANDE DE L’ÉLÈVE : ${userRequest}\n\n`
-    + `Accompagne-le à l’oral en français naturel et bienveillant selon la méthode de pratique guidée : `
-    + `tiens compte de ce qu’il a déjà créé dans le simulateur, donne UNE seule action concrète à effectuer maintenant, `
-    + `invite-le à prévoir ce qui va se passer avant de cliquer, ou s’il demande une vérification, félicite ce qui est juste, `
-    + `signale ce qui manque et termine avec les deux questions de compréhension (pourquoi sa démarche fonctionne + ce qu’il changerait dans un cas proche).`
-  );
+    + `Réponds à l’oral en français simple et court. S’il est perdu, dis-lui exactement sur quel menu ou bouton cliquer pour cette étape. N’invente pas d’écran qui n’est pas dans l’étape.`;
+}
+
+function azureLabPost(type, detail = {}) {
+  const frame = byId("cloudbenchFrame");
+  try {
+    frame?.contentWindow?.postMessage({source: "professoria", type, ...detail}, AZURE_LAB_ORIGIN);
+  } catch {}
+}
+
+function azureLabSayHello() {
+  clearInterval(azureLab.helloTimer);
+  let tries = 0;
+  azureLab.helloTimer = setInterval(() => {
+    if (azureLab.ready || ++tries > 60) return clearInterval(azureLab.helloTimer);
+    azureLabPost("hello", {interfaceLanguage: byId("cloudbenchLangSelect")?.value || "fr"});
+  }, 250);
+}
+
+function azureLabStart(scenario, step = 1) {
+  const lang = byId("language")?.value === "en" ? "en" : "fr";
+  const ui = byId("cloudbenchLangSelect")?.value || lang;
+  azureLab.current = scenario || null;
+  azureLab.lastStep = null;
+  cloudbenchLiveState.activeLabId = scenario || "";
+  cloudbenchLiveState.labMode = scenario ? "guided" : "free";
+  if (!azureLab.ready) {
+    azureLab.pending = {scenario, step};
+    return;
+  }
+  if (scenario) azureLabPost("start", {scenario, language: lang, step, interfaceLanguage: ui});
+  else azureLabPost("stop");
+}
+
+function azureLabSpeak(text, language) {
+  const cap = byId("cloudbenchCoachCaption");
+  if (cap) {
+    cap.textContent = "🎓 " + text;
+    cap.hidden = false;
+  }
+  if (navigator.webdriver) return;
+  stopSpeaking();
+  void playTutorReply({text, language});
 }
 
 function openCloudbenchLab({labId = "", view = "", mode = "guided", announce = true} = {}) {
@@ -10726,132 +13006,120 @@ function openCloudbenchLab({labId = "", view = "", mode = "guided", announce = t
   const frame = byId("cloudbenchFrame");
   const sel = byId("cloudbenchLabSelect");
   if (!overlay || !frame) return;
-
   const matched = refreshCloudbenchCourseMatch();
-  const chosenLab = labId || (matched ? matched.id : lastRecommendedCloudLab.id);
-  const chosenView = view || (matched ? matched.view : lastRecommendedCloudLab.view);
-  const chosenMode = chosenLab === "free" ? "free" : (mode || "guided");
+  const known = id => CLOUDBENCH_LABS.some(l => l.id === id);
+  const chosen = labId === "free" ? "" : (known(labId) ? labId : (matched?.id || lastRecommendedCloudLab?.id || ""));
+  if (sel) sel.value = chosen || "free";
 
-  if (sel) {
-    const val = chosenLab === "free" ? "free|home" : `${chosenLab}|${chosenView}`;
-    if ([...sel.options].some(o => o.value === val)) sel.value = val;
+  // Owner check (23 Dec): opening the lab during a lesson must not end the lesson. The
+  // lesson is suspended like for a question (board checkpoint kept) and resumes where it
+  // stopped when the student comes back with « Retour au cours ».
+  if (overlay.hidden && !azureLab.suspendedLesson) {
+    const token = {};
+    const lesson = suspendProgressiveLessonForQuestion(token);
+    if (lesson) azureLab.suspendedLesson = {lesson, token};
   }
-
   overlay.hidden = false;
   document.body.classList.add("cloudbench-lab-open");
-  if (byId("cloudbenchCoachCaption")) {
-    byId("cloudbenchCoachCaption").hidden = true;
-    byId("cloudbenchCoachCaption").textContent = "";
-  }
-
   const activeLang = byId("language")?.value === "en" ? "en" : "fr";
   const langSel = byId("cloudbenchLangSelect");
-  if (langSel) langSel.value = activeLang;
-
-  const targetUrl = chosenLab === "free"
-    ? `/cloudbench/?view=home&mode=free&panel=1&lang=${activeLang}`
-    : `/cloudbench/?view=${encodeURIComponent(chosenView)}&lab=${encodeURIComponent(chosenLab)}&mode=${encodeURIComponent(chosenMode)}&panel=1&lang=${activeLang}`;
+  if (langSel && !cloudbenchLoadedOnce) langSel.value = activeLang;
+  const cap = byId("cloudbenchCoachCaption");
+  if (cap) { cap.hidden = true; cap.textContent = ""; }
 
   if (!cloudbenchLoadedOnce || !frame.getAttribute("src")) {
     cloudbenchLoadedOnce = true;
-    frame.setAttribute("src", targetUrl);
-  } else {
-    try {
-      frame.contentWindow?.postMessage(
-        {
-          type: "cloudbench:navigate",
-          view: chosenView,
-          labId: chosenLab === "free" ? undefined : chosenLab,
-          mode: chosenMode,
-          openPanel: true,
-          lang: activeLang,
-        },
-        window.location.origin
-      );
-    } catch {
-      frame.setAttribute("src", targetUrl);
-    }
+    azureLab.ready = false;
+    frame.addEventListener("load", azureLabSayHello, {once: true});
+    frame.setAttribute("src", "/cloudbench/index.html#/");
   }
-
-  // Keep the Professor Avatar + Push-to-Talk Micro visible right on top of the simulator!
   if (avatarStyle === "off") applyAvatarStyle("duo");
   setProfessorAvatar("lab-ready");
-
-  const labObj = CLOUDBENCH_LABS.find(l => l.id === chosenLab);
-  const labLabel = labObj ? (byId("language")?.value === "en" ? labObj.labelEn : labObj.labelFr) : "CloudBench Atelier";
-  notice(t(`🧪 Simulateur ouvert : ${labLabel} — maintenez 🎤 sur l’avatar pour parler au professeur.`, `🧪 Simulator open: ${labLabel} — hold 🎤 on the avatar to talk to the professor.`));
-
-  if (announce && !navigator.webdriver) {
-    const isEn = byId("language")?.value === "en";
-    const introMsg = isEn
-      ? `Welcome to the CloudBench Atelier simulator for ${labLabel}. Follow the guided steps on the right, or hold the microphone button on my avatar anytime to ask a question or have me verify your work.`
-      : `Bienvenue dans le simulateur CloudBench Atelier pour ${labLabel}. Suivez les étapes guidées à l’écran, ou maintenez le bouton micro sur mon avatar à tout moment pour poser une question ou me demander de vérifier votre travail.`;
-    const cbCap = byId("cloudbenchCoachCaption");
-    if (cbCap) {
-      cbCap.textContent = "🎓 " + introMsg;
-      cbCap.hidden = false;
-    }
-    void playTutorReply({text: introMsg, language: isEn ? "en" : "fr"});
+  notice(t(`🧪 Azure Labo Practice ouvert : ${cloudbenchLabLabel(chosen)} — maintenez 🎤 sur l’avatar pour poser une question.`,
+    `🧪 Azure Lab Practice open: ${cloudbenchLabLabel(chosen)} — hold 🎤 on the avatar to ask a question.`));
+  if (!chosen && announce) {
+    azureLabSpeak(t(
+      "Voici Azure Labo Practice. Choisissez un exercice en haut, et je vous dirai où cliquer, étape par étape.",
+      "Here is Azure Lab Practice. Pick an exercise at the top, and I will tell you where to click, step by step."
+    ), activeLang);
   }
+  azureLabStart(chosen, 1);
 }
 
 function closeCloudbenchLab() {
   const overlay = byId("cloudbenchLabOverlay");
   if (!overlay || overlay.hidden) return;
+  azureLabPost("stop");
+  stopSpeaking();
   overlay.hidden = true;
   document.body.classList.remove("cloudbench-lab-open");
+  const held = azureLab.suspendedLesson;
+  azureLab.suspendedLesson = null;
+  if (held && held.lesson === activeProgressiveLesson && held.lesson.player.suspended
+      && held.lesson.suspendToken === held.token && !held.lesson.player.signal.aborted) {
+    if (held.lesson.boardCheckpoint) window.ProfesseurBoard?.restoreProgressiveCheckpoint?.(held.lesson.boardCheckpoint);
+    notice(t("▶️ Le professeur reprend la leçon là où il s’était arrêté…",
+      "▶️ Your teacher is resuming the lesson where it stopped…"));
+    held.lesson.player.resumeFromInterruption();
+    return;
+  }
   if (!state.speech && player.paused) {
     setProfessorAvatar("hidden");
   }
 }
 
 window.addEventListener("message", event => {
-  if (event.origin !== window.location.origin) return;
+  if (event.origin !== AZURE_LAB_ORIGIN) return;
   const msg = event.data;
-  if (!msg) return;
-  if (msg.type === "cloudbench:langChanged" && (msg.lang === "fr" || msg.lang === "en")) {
-    const langSel = byId("cloudbenchLangSelect");
-    if (langSel) langSel.value = msg.lang;
+  if (!msg || msg.source !== "azure-lab") return;
+  if (event.source !== byId("cloudbenchFrame")?.contentWindow) return;
+  const badge = byId("cloudbenchLiveBadge");
+  if (msg.type === "ready") {
+    azureLab.ready = true;
+    clearInterval(azureLab.helloTimer);
+    const p = azureLab.pending;
+    azureLab.pending = null;
+    if (p) azureLabStart(p.scenario, p.step);
     return;
   }
-  if (msg.type !== "cloudbench:state") return;
-  cloudbenchLiveState = {
-    view: msg.view || "home",
-    activeLabId: msg.activeLabId || "lab-1-azure",
-    labMode: msg.labMode || "guided",
-    conditionalAccessEnabled: Boolean(msg.conditionalAccessEnabled),
-    summary: msg.summary || null,
-  };
-  const badge = byId("cloudbenchLiveBadge");
-  if (badge) {
-    const s = msg.summary || {};
-    const countBits = [];
-    if (s.resourceGroups?.length) countBits.push(`${s.resourceGroups.length} RG`);
-    if (s.vms?.length) countBits.push(`${s.vms.length} VM`);
-    if (s.entraUsers?.length) countBits.push(`${s.entraUsers.length} Entra`);
-    if (s.intuneDevices?.length) countBits.push(`${s.intuneDevices.length} Intune`);
-    badge.textContent = t(
-      `🟢 Coach IA · vue ${msg.view}${countBits.length ? " · " + countBits.slice(0, 3).join(" / ") : ""}`,
-      `🟢 AI Coach · ${msg.view}${countBits.length ? " · " + countBits.slice(0, 3).join(" / ") : ""}`
-    );
+  if (msg.type === "step") {
+    azureLab.lastStep = msg;
+    cloudbenchLiveState.view = String(msg.target || "");
+    if (badge) badge.textContent = t(`🟢 ${msg.title} · étape ${msg.step}/${msg.total}`, `🟢 ${msg.title} · step ${msg.step}/${msg.total}`);
+    azureLabSpeak(String(msg.text || ""), msg.language === "en" ? "en" : "fr");
+    return;
+  }
+  if (msg.type === "completed") {
+    azureLab.finished.push(msg.scenario);
+    azureLab.lastStep = null;
+    if (badge) badge.textContent = t("🟢 Exercice terminé", "🟢 Exercise complete");
+    azureLabSpeak(t(
+      `Bravo, l’exercice « ${cloudbenchLabLabel(msg.scenario)} » est terminé. Vous pouvez en choisir un autre en haut, ou revenir au cours.`,
+      `Well done, the exercise “${cloudbenchLabLabel(msg.scenario)}” is complete. You can pick another one at the top, or go back to the course.`
+    ), byId("language")?.value === "en" ? "en" : "fr");
+    return;
+  }
+  if (msg.type === "stopped") {
+    azureLab.lastStep = null;
+    if (badge) badge.textContent = t("🟢 Mode libre", "🟢 Free mode");
+    return;
+  }
+  if (msg.type === "error") {
+    notice(t(`Azure Labo Practice : ${msg.message || "erreur"}`, `Azure Lab Practice: ${msg.message || "error"}`));
   }
 });
 
 byId("readerOpenCloudLabBtn")?.addEventListener("click", () => {
   const matched = refreshCloudbenchCourseMatch();
-  openCloudbenchLab({labId: matched?.id || "", view: matched?.view || "", announce: true});
+  openCloudbenchLab({labId: matched?.id || "", announce: true});
 });
 byId("openCloudbenchFullBtn")?.addEventListener("click", () => {
   const matched = refreshCloudbenchCourseMatch();
-  openCloudbenchLab({labId: matched?.id || "", view: matched?.view || "", announce: true});
+  openCloudbenchLab({labId: matched?.id || "", announce: true});
 });
 byId("readerLabInviteLaunchBtn")?.addEventListener("click", () => {
   const banner = byId("readerLabInviteBanner");
-  openCloudbenchLab({
-    labId: banner?.dataset.labId || "",
-    view: banner?.dataset.view || "",
-    announce: true,
-  });
+  openCloudbenchLab({labId: banner?.dataset.labId || "", announce: true});
 });
 byId("readerLabInviteDismissBtn")?.addEventListener("click", () => {
   if (byId("readerLabInviteBanner")) byId("readerLabInviteBanner").hidden = true;
@@ -10860,11 +13128,7 @@ byId("closeCloudbenchLabBtn")?.addEventListener("click", closeCloudbenchLab);
 
 document.querySelectorAll("[data-launch-cloudbench-lab]").forEach(btn => {
   btn.addEventListener("click", () => {
-    openCloudbenchLab({
-      labId: btn.dataset.launchCloudbenchLab || "lab-1-azure",
-      view: btn.dataset.launchCloudbenchView || "azure-rgs",
-      announce: true,
-    });
+    openCloudbenchLab({labId: btn.dataset.launchCloudbenchLab || "", announce: true});
   });
 });
 
@@ -10872,17 +13136,14 @@ function syncCloudbenchLanguage(lang) {
   const safe = lang === "en" ? "en" : "fr";
   const langSel = byId("cloudbenchLangSelect");
   if (langSel) langSel.value = safe;
-  const frame = byId("cloudbenchFrame");
-  if (frame && cloudbenchLoadedOnce) {
-    try {
-      frame.contentWindow?.postMessage({type: "cloudbench:setLang", lang: safe}, window.location.origin);
-    } catch {}
-  }
+  if (!azureLab.ready) return;
+  const step = azureLab.lastStep;
+  if (azureLab.current && step) azureLabStart(azureLab.current, step.step);
+  else azureLabPost("hello", {interfaceLanguage: safe});
 }
 
 byId("cloudbenchLangSelect")?.addEventListener("change", event => {
-  const nextLang = event.target.value === "en" ? "en" : "fr";
-  syncCloudbenchLanguage(nextLang);
+  syncCloudbenchLanguage(event.target.value === "en" ? "en" : "fr");
 });
 
 byId("language")?.addEventListener("change", () => {
@@ -10890,40 +13151,17 @@ byId("language")?.addEventListener("change", () => {
 });
 
 byId("cloudbenchLabSelect")?.addEventListener("change", event => {
-  const [labId, view] = String(event.target.value || "lab-1-azure|azure-rgs").split("|");
-  openCloudbenchLab({labId, view, mode: labId === "free" ? "free" : "guided", announce: false});
+  const value = String(event.target.value || "free");
+  azureLabStart(value === "free" ? "" : value, 1);
 });
 
 byId("cloudbenchCoachNextBtn")?.addEventListener("click", () => {
-  if (!state.doc) {
-    const firstDocOpt = [...(byId("documents")?.options || [])].find(o => o.value);
-    if (firstDocOpt) state.doc = firstDocOpt.value;
-  }
-  const ask = t(
-    "En regardant mon état actuel dans le simulateur CloudBench, quelle est exactement la prochaine action concrète que je dois faire maintenant ?",
-    "Looking at my current CloudBench simulator state, what is the exact next concrete action I should take right now?"
-  );
-  void explainSelectedPassage(ask, {
-    customPrompt: buildCloudbenchCoachPrompt(ask),
-    customNotice: t("🎯 Le professeur examine votre simulateur et prépare la prochaine étape…", "🎯 Professor is inspecting your simulator and preparing the next step…"),
-    preserveLessonSeq: true,
-  });
+  if (azureLab.lastStep) azureLabPost("next");
 });
 
 byId("cloudbenchVerifyBtn")?.addEventListener("click", () => {
-  if (!state.doc) {
-    const firstDocOpt = [...(byId("documents")?.options || [])].find(o => o.value);
-    if (firstDocOpt) state.doc = firstDocOpt.value;
-  }
-  const ask = t(
-    "Vérifie ce que j’ai déjà créé et configuré dans le simulateur CloudBench : dis-moi ce qui est bon, ce qu’il reste à faire si besoin, et pose-moi les deux questions de compréhension (pourquoi ça fonctionne + cas légèrement différent).",
-    "Check what I have created and configured so far in CloudBench: tell me what is right, what still needs doing if anything, and ask me the two understanding questions (why it works + slightly different case)."
-  );
-  void explainSelectedPassage(ask, {
-    customPrompt: buildCloudbenchCoachPrompt(ask),
-    customNotice: t("✅ Le professeur vérifie votre travail dans CloudBench…", "✅ Professor is verifying your work in CloudBench…"),
-    preserveLessonSeq: true,
-  });
+  const step = azureLab.lastStep;
+  if (step?.text) azureLabSpeak(String(step.text), step.language === "en" ? "en" : "fr");
 });
 
 document.addEventListener("keydown", event => {
@@ -10936,10 +13174,369 @@ document.addEventListener("keydown", event => {
 byId("documents")?.addEventListener("change", () => { setTimeout(() => refreshCloudbenchCourseMatch(), 350); });
 byId("learnUnits")?.addEventListener("change", () => { setTimeout(() => refreshCloudbenchCourseMatch(), 350); });
 
+byId("avatarAskBtn")?.addEventListener("click", () => {
+  const micBtn = byId("avatarMicBtn");
+  const understanding = byId("boardUnderstanding");
+  const input = byId("boardOwnAnswer");
+  if (understanding && input && !chapterQuestions && understanding.hidden && state.doc) {
+    if (player && !player.paused) player.pause();
+    const page=selectedPage();
+    void offerChapterQuestions({start:page,end:page},activeLessonSeq,true);
+    input.focus();
+    return;
+  }
+  if (understanding && input) {
+    if (player && !player.paused) player.pause();
+    understanding.hidden = false;
+    input.focus();
+    input.scrollIntoView({block: "nearest"});
+  } else if (micBtn) {
+    micBtn.click();
+  }
+});
+
+function updateProfessorProviderStatus(info = {}) {
+  const el = byId("aiProviderStatus");
+  if (!el) return;
+  const provider = String(info.provider || "");
+  const fallback = Boolean(info.provider_fallback || info.fallback_used);
+  const cloud = provider && provider !== "ollama" && provider !== "local";
+  if (fallback) {
+    el.dataset.providerStatus = "fallback";
+    el.textContent = t(`Secours local actif après échec cloud (${info.provider_fallback_reason || "politique de secours autorisée"}).`,
+      `Local fallback active after cloud failure (${info.provider_fallback_reason || "authorized fallback policy"}).`);
+  } else if (cloud) {
+    el.dataset.providerStatus = "cloud";
+    el.textContent = t(`Traitement cloud actif — fournisseur ${provider} · consentement explicite requis · infrastructure documentaire locale.`,
+      `Cloud processing active — provider ${provider} · explicit consent required · local documentary infrastructure.`);
+  } else if (provider) {
+    el.dataset.providerStatus = "local";
+    el.textContent = t("Traitement local actif — aucune donnée envoyée à un fournisseur externe.",
+      "Local processing active — no data sent to an external provider.");
+  }
+}
+
+async function syncAiGovernanceUi() {
+  const group = byId("aiGovernanceGroup");
+  if (!group) return;
+  try {
+    const data = await api("/settings/ai-governance");
+    state.aiGovernance = data;
+    updateHudEngine();
+    state.agentRoutingReady = Boolean(data.agent_models);
+    const mode = data.mode || "local";
+    const radio = group.querySelector(`input[name="aiGovernanceMode"][value="${mode}"]`);
+    if (radio) radio.checked = true;
+    const auth = byId("aiRemoteAuthorized");
+    if (auth) auth.checked = Boolean(data.remote_authorized);
+    const fb = byId("aiFallbackLocal");
+    if (fb) fb.checked = data.fallback_to_local_on_limit !== false;
+    const cap = byId("aiBudgetUsd");
+    if (cap && data.budget_usd != null) cap.value = String(data.budget_usd);
+    const op = data.operating_mode || (mode === "local" ? "local_only" : mode === "hybrid" ? "hybrid_auto" : "cloud_preferred");
+    const badge = byId("aiModeStatusBadge");
+    if (badge) badge.textContent = op === "local_only" ? t("Local uniquement", "Local only") : op === "hybrid_auto" ? t("Hybride auto", "Hybrid auto") : t("Cloud préféré", "Cloud preferred");
+    [["aiDailyLimitUsd", "daily_limit_usd"], ["aiMonthlyLimitUsd", "monthly_limit_usd"],
+     ["aiSessionLimitUsd", "session_limit_usd"], ["aiPerRequestLimitUsd", "per_request_limit_usd"]].forEach(([id, key]) => {
+      const field = byId(id);
+      if (field && data[key] != null) field.value = String(data[key]);
+    });
+    const ps = byId("aiProviderStatus");
+    if (ps) {
+      if (op === "local_only" || !data.remote_authorized) {
+        ps.dataset.providerStatus = "local";
+        ps.textContent = op === "local_only"
+          ? t("Traitement local actif — aucune donnée envoyée à un fournisseur externe.", "Local processing active — no data sent to an external provider.")
+          : t("Consentement cloud non accordé — traitement local uniquement tant que l’autorisation n’est pas cochée.", "Cloud consent not granted — local processing only until authorization is checked.");
+      } else if (data.budget && Number(data.budget.remaining_usd || 0) <= 0) {
+        ps.dataset.providerStatus = "budget_exhausted";
+        ps.textContent = t("Budget API épuisé — nouvelles requêtes payantes bloquées ; secours local si autorisé.",
+          "API budget exhausted — new paid requests blocked; local fallback if authorized.");
+      }
+    }
+    const summary = byId("aiBudgetSummary");
+    if (summary && data.budget) {
+      const b = data.budget;
+      summary.textContent = t(
+        `Mode ${op || mode} — ${Number(b.spent_usd || 0).toFixed(4)} $ estimé · aujourd'hui ${Number(b.daily_spent_usd || 0).toFixed(4)} $ · ${Number(b.remaining_usd || 0).toFixed(2)} $ restant (estimation interne, zéro recharge auto).`,
+        `Mode ${op || mode} — $${Number(b.spent_usd || 0).toFixed(4)} est. spent · today $${Number(b.daily_spent_usd || 0).toFixed(4)} · $${Number(b.remaining_usd || 0).toFixed(2)} remaining (internal estimate, no auto-recharge).`
+      );
+    }
+  } catch {}
+}
+
+byId("aiBudgetPreset")?.addEventListener("change", event => {
+  const v = event.target.value;
+  if (v !== "custom" && byId("aiBudgetUsd")) byId("aiBudgetUsd").value = v;
+});
+
+byId("applySettings")?.addEventListener("click", () => {
+  const group = byId("aiGovernanceGroup");
+  if (!group) return;
+  const mode = group.querySelector('input[name="aiGovernanceMode"]:checked')?.value || "local";
+  const agent_routing = {};
+  document.querySelectorAll("#agentRoutingGrid select[data-agent-role]").forEach(sel => {
+    agent_routing[sel.dataset.agentRole] = sel.value || "ollama";
+  });
+  const payload = {
+    mode,
+    remote_authorized: Boolean(byId("aiRemoteAuthorized")?.checked) && mode !== "local",
+    fallback_to_local_on_limit: byId("aiFallbackLocal")?.checked !== false,
+    budget_usd: Number(byId("aiBudgetUsd")?.value || 5),
+    daily_limit_usd: Number(byId("aiDailyLimitUsd")?.value || 0),
+    monthly_limit_usd: Number(byId("aiMonthlyLimitUsd")?.value || 0),
+    session_limit_usd: Number(byId("aiSessionLimitUsd")?.value || 0),
+    per_request_limit_usd: Number(byId("aiPerRequestLimitUsd")?.value || 0),
+    agent_models: Object.fromEntries(Array.from(document.querySelectorAll("#agentRoutingGrid input[data-model-role]"),
+      field => [field.dataset.modelRole, field.value.trim()])),
+    ...(Object.keys(agent_routing).length ? {agent_routing} : {}),
+  };
+  void api("/settings/ai-governance", {data: payload}).then(() => syncAiGovernanceUi()).catch(() => {});
+});
+
+async function syncProviderKeysAndVoicesUi() {
+  try {
+    const statuses = await api("/settings/provider-keys/status");
+    Object.entries(statuses || {}).forEach(([prov, info]) => {
+      const badge = document.querySelector(`[data-status-for="${prov}"]`);
+      if (badge) {
+        badge.textContent = info.configured ? t("Clé enregistrée (DPAPI)", "Key saved (DPAPI)") : t("Non configurée", "Not configured");
+        badge.classList.toggle("is-configured", Boolean(info.configured));
+      }
+    });
+  } catch {}
+
+  const routingGrid = byId("agentRoutingGrid");
+  if (routingGrid) {
+    try {
+      const gov = await api("/settings/ai-governance");
+      const labels = {
+        document: "1. Agent documentaire",
+        translation: "2. Agent traduction",
+        pedagogy: "3. Agent pédagogique",
+        illustration: "4. Agent illustration",
+        composition: "5. Agent composition",
+        voice: "6. Agent vocal (texte)",
+        evaluation: "7. Agent évaluation",
+        quality: "8. Agent contrôle qualité",
+      };
+      const providers = ["ollama", "deepseek", "qwen", "groq", "gemini", "mistral"];
+      routingGrid.innerHTML = "";
+      Object.entries(labels).forEach(([role, label]) => {
+        const row = document.createElement("div");
+        row.className = "agent-routing-row";
+        const span = document.createElement("span");
+        span.textContent = label;
+        const sel = document.createElement("select");
+        sel.dataset.agentRole = role;
+        providers.forEach(p => {
+          const opt = document.createElement("option");
+          opt.value = p;
+          opt.textContent = p === "ollama" ? "Ollama (Local)" : p.toUpperCase();
+          if ((gov.agent_routing?.[role] || "ollama") === p) opt.selected = true;
+          sel.append(opt);
+        });
+        const modelInput = document.createElement("input");
+        modelInput.dataset.modelRole = role;
+        modelInput.placeholder = t("Modèle par défaut", "Default model");
+        modelInput.setAttribute("aria-label",label+" · "+modelInput.placeholder);
+        modelInput.maxLength=100;
+        modelInput.value = gov.agent_models?.[role] || "";
+        sel.addEventListener("change",()=>{modelInput.value=""});
+        const usage=node("small");
+        const calls=(gov.budget?.recent_entries||[]).filter(entry=>entry.agent===role);
+        const last=calls.at(-1);
+        usage.textContent=last ? [
+          last.provider+" / "+last.model, calls.length+t(" requêtes"," requests"),
+          calls.reduce((sum,c)=>sum+c.input_tokens+c.output_tokens,0)+" tokens"+(calls.some(c=>c.estimated)?" ≈":""),
+          "$"+calls.reduce((sum,c)=>sum+c.estimated_usd,0).toFixed(6),
+          calls.filter(c=>c.failed).length+t(" erreurs"," errors"),
+          last.provider!==sel.value?t("Écart avec la sélection","Selection differs"):""
+        ].filter(Boolean).join(" · ") : t("Aucun appel mesuré","No measured calls");
+        row.append(span, sel, modelInput, usage);
+        routingGrid.append(row);
+      });
+    } catch {}
+  }
+
+  const langSel = byId("curatedVoiceLang");
+  const voiceSel = byId("curatedVoiceSelect");
+  if (langSel && voiceSel) {
+    const refreshCuratedVoices = async () => {
+      try {
+        const lang = langSel.value === "en" ? "en" : "fr";
+        const cat = await api(`/voices/catalog?language=${lang}`);
+        voiceSel.innerHTML = "";
+        (cat.voices || []).filter(v => v.available).forEach(v => {
+          const opt = document.createElement("option");
+          opt.value = JSON.stringify({engine: v.engine, id: v.id, language: v.language});
+          opt.textContent = `${v.name} · ${v.mode === "local" ? "Local" : "En ligne"}`;
+          voiceSel.append(opt);
+        });
+      } catch {}
+    };
+    if (!langSel.dataset.bound) {
+      langSel.dataset.bound = "1";
+      langSel.addEventListener("change", () => void refreshCuratedVoices());
+    }
+    await refreshCuratedVoices();
+  }
+}
+
+byId("apiKeysCentralGrid")?.addEventListener("click", async event => {
+  const btn = event.target.closest("button");
+  if (!btn) return;
+  const msg = byId("apiKeyActionMsg");
+  if (btn.dataset.toggleFor) {
+    const input = document.querySelector(`[data-key-for="${btn.dataset.toggleFor}"]`);
+    if (input) input.type = input.type === "password" ? "text" : "password";
+  } else if (btn.dataset.saveFor) {
+    const prov = btn.dataset.saveFor;
+    const input = document.querySelector(`[data-key-for="${prov}"]`);
+    const val = (input?.value || "").trim();
+    if (!val) { if (msg) msg.textContent = t("Saisissez une clé API valide.", "Enter a valid API key."); return; }
+    try {
+      await api("/settings/provider-key", {data: {provider: prov, api_key: val}});
+      if (input) input.value = "";
+      if (msg) msg.textContent = t(`Clé ${prov.toUpperCase()} enregistrée de manière chiffrée (DPAPI).`, `${prov.toUpperCase()} key saved securely (DPAPI).`);
+      await syncProviderKeysAndVoicesUi();
+    } catch (err) {
+      if (msg) msg.textContent = err?.message || "Erreur d'enregistrement.";
+    }
+  } else if (btn.dataset.delFor) {
+    const prov = btn.dataset.delFor;
+    try {
+      await api(`/settings/provider-key/${prov}`, {method: "DELETE"});
+      if (msg) msg.textContent = t(`Clé ${prov.toUpperCase()} supprimée.`, `${prov.toUpperCase()} key deleted.`);
+      await syncProviderKeysAndVoicesUi();
+    } catch {}
+  } else if (btn.dataset.testFor) {
+    const prov = btn.dataset.testFor;
+    if (msg) msg.textContent = t(`Test de connexion ${prov.toUpperCase()}…`, `Testing ${prov.toUpperCase()} connection…`);
+    try {
+      const res = await api("/settings/provider-key/test", {data: {provider: prov, consent: true}});
+      if (msg) msg.textContent = `${prov.toUpperCase()} : ${res.detail || (res.ok ? "OK" : "Échec")}`;
+    } catch (err) {
+      if (msg) msg.textContent = `${prov.toUpperCase()} : ${err?.message || "Échec du test"}`;
+    }
+  }
+});
+
+byId("applyRecommendedHybridBtn")?.addEventListener("click", () => {
+  const recommended = {
+    document: "ollama",
+    translation: "ollama",
+    pedagogy: "deepseek",
+    illustration: "deepseek",
+    composition: "deepseek",
+    voice: "ollama",
+    evaluation: "ollama",
+    quality: "deepseek",
+  };
+  const hybridRadio = document.querySelector('#aiGovernanceGroup input[name="aiGovernanceMode"][value="hybrid"]');
+  if (hybridRadio) hybridRadio.checked = true;
+  document.querySelectorAll("#agentRoutingGrid select[data-agent-role]").forEach(sel => {
+    const role = sel.dataset.agentRole;
+    if (role && recommended[role] && sel.value!==recommended[role]) {sel.value = recommended[role];sel.dispatchEvent(new Event("change"));}
+  });
+  const hint = byId("agentRoutingHint");
+  if (hint) {
+    hint.textContent = t(
+      "Profil hybride recommandé appliqué (personnalisable). Cochez l'autorisation distante si souhaité, puis cliquez sur Appliquer.",
+      "Recommended hybrid profile applied (customizable). Check remote authorization if desired, then click Apply."
+    );
+  }
+});
+
+byId("resetLocalRoutingBtn")?.addEventListener("click", () => {
+  const localRadio = document.querySelector('#aiGovernanceGroup input[name="aiGovernanceMode"][value="local"]');
+  if (localRadio) localRadio.checked = true;
+  const auth = byId("aiRemoteAuthorized");
+  if (auth) auth.checked = false;
+  document.querySelectorAll("#agentRoutingGrid select[data-agent-role]").forEach(sel => {
+    if(sel.value!=="ollama"){sel.value = "ollama";sel.dispatchEvent(new Event("change"));}
+  });
+  const hint = byId("agentRoutingHint");
+  if (hint) {
+    hint.textContent = t(
+      "Tous les agents sont remis en mode Local (Ollama · 0 $ d'API). Cliquez sur Appliquer pour enregistrer.",
+      "All agents reset to Local (Ollama · $0 API). Click Apply to save."
+    );
+  }
+});
+
+byId("curatedVoicePreviewBtn")?.addEventListener("click", async () => {
+  const voiceSel = byId("curatedVoiceSelect");
+  if (!voiceSel?.value) return;
+  try {
+    const chosen = JSON.parse(voiceSel.value);
+    const sample = chosen.language === "en"
+      ? "Hello, I am your Professoria tutor. Today we explore Microsoft Intune, Entra ID, and TCP/IP clearly."
+      : "Bonjour, je suis votre professeur Professoria. Aujourd’hui, nous étudions Microsoft Intune, Entra ID et TCP/IP clairement.";
+    await playTutorReply({text: sample, language: chosen.language, engineOverride: chosen.engine, voiceOverride: chosen.id});
+  } catch {}
+});
+
 byId("language").value = localStorage.getItem("studyLanguage") === "en" ? "en" : "fr";
 optionList(byId("profile"), profiles.map(p => [p.key, p.name]), localStorage.getItem("studyActive"));
 refreshLanguage();
 run(async () => {
   const loadingSettings = api("/settings").then(settings => {state.settings = settings; refreshSettings();});
-  await Promise.all([loadLibrary(), loadingSettings]);
+  await Promise.all([loadLibrary(), loadingSettings, syncAiGovernanceUi(), syncProviderKeysAndVoicesUi()]);
 });
+
+// Owner 2026-12-22: the professor's window floats over the board and can be dragged anywhere;
+// where it was put is remembered for this browser.
+(() => {
+  const mount = byId("boardAvatarMount");
+  if (!mount || !boardPanel) return;
+  const KEY = "boardAvatarPosition";
+  const floating = () => boardPanel.classList.contains("is-guided-board") && getComputedStyle(mount).position === "fixed";
+  const place = (left, top) => {
+    const box = mount.getBoundingClientRect();
+    left = Math.min(Math.max(4, left), window.innerWidth - box.width - 4);
+    top = Math.min(Math.max(4, top), window.innerHeight - box.height - 4);
+    mount.style.setProperty("left", left + "px", "important");
+    mount.style.setProperty("top", top + "px", "important");
+    mount.style.setProperty("right", "auto", "important");
+    mount.style.setProperty("bottom", "auto", "important");
+    return {left, top};
+  };
+  const restore = () => {
+    if (!floating()) { ["left", "top", "right", "bottom"].forEach(name => mount.style.removeProperty(name)); return; }
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(KEY) || "null"); } catch {}
+    if (saved) { place(saved.x * window.innerWidth, saved.y * window.innerHeight); return; }
+    // Agent 4: by default the professor sits in the board's bottom-right corner (slides fill
+    // from the top, so it is the emptiest place), not over the step strip, subtitle or player.
+    const board = byId("boardSvg")?.getBoundingClientRect();
+    const own = mount.getBoundingClientRect();
+    if (board && board.width > 0) place(board.right - own.width - 10, board.bottom - own.height - 10);
+  };
+  let drag = null;
+  mount.addEventListener("pointerdown", event => {
+    if (!floating() || event.button !== 0 || event.target.closest("button, a, input, select, textarea, label")) return;
+    const box = mount.getBoundingClientRect();
+    drag = {dx: event.clientX - box.left, dy: event.clientY - box.top, id: event.pointerId};
+    mount.setPointerCapture(event.pointerId);
+    mount.classList.add("is-dragging");
+    event.preventDefault();
+  });
+  mount.addEventListener("pointermove", event => {
+    if (drag && event.pointerId === drag.id) place(event.clientX - drag.dx, event.clientY - drag.dy);
+  });
+  const end = event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    mount.classList.remove("is-dragging");
+    const box = mount.getBoundingClientRect();
+    localStorage.setItem(KEY, JSON.stringify({x: box.left / window.innerWidth, y: box.top / window.innerHeight}));
+  };
+  mount.addEventListener("pointerup", end);
+  mount.addEventListener("pointercancel", end);
+  window.addEventListener("resize", restore);
+  new MutationObserver(restore).observe(boardPanel, {attributes: true, attributeFilter: ["class"]});
+  new MutationObserver(restore).observe(mount, {childList: true});
+  // the board gets its size after the lesson opens: place the professor again then
+  if (window.ResizeObserver && byId("boardSvg")) new ResizeObserver(() => { if (!drag) restore(); }).observe(byId("boardSvg"));
+})();

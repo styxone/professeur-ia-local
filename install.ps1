@@ -1,74 +1,49 @@
-param([switch]$Voice, [switch]$Piper, [switch]$Ocr, [switch]$Semantic, [switch]$SkipModel, [switch]$Tests)
+# Professoria installer (R8-L1-CLOSURE, CL-R8-01 / CL-R8-23).
+# Creates .venv, installs pinned dependencies, then installs and verifies the pinned
+# Piper voices from an offline cache (or downloads them only with -DownloadVoices).
+param(
+    [string]$Python = 'python',
+    [string]$VoiceCache = $env:PROFESSORIA_VOICE_CACHE,
+    [switch]$DownloadVoices,
+    [switch]$NoOcr,
+    [string]$TessdataCache,
+    [switch]$WithTests
+)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
-function Assert-Exit([string]$Message) {
-    if ($LASTEXITCODE -ne 0) { throw $Message }
+$venv = Join-Path $PSScriptRoot '.venv'
+$py = Join-Path $venv 'Scripts\python.exe'
+if (!(Test-Path -LiteralPath $py)) {
+    & $Python -m venv $venv
+    if ($LASTEXITCODE -ne 0) { throw 'Python venv creation failed.' }
 }
-if (!(Test-Path '.venv\Scripts\python.exe')) {
-    if (Get-Command python -ErrorAction SilentlyContinue) {
-        python -m venv .venv
-    } else {
-        py -3 -m venv .venv
-    }
-    Assert-Exit 'Install CPython 3.11 or newer and retry.'
-}
-$python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
-& $python -m pip install -r requirements.txt
-Assert-Exit 'Python dependencies could not be installed.'
-if ($Voice) {
-    & $python -m pip install -r requirements-voice.txt
-    Assert-Exit 'Whisper dependencies could not be installed.'
-    $model = if ($env:WHISPER_MODEL) { $env:WHISPER_MODEL } else { 'base' }
-    & $python -c 'import sys; from faster_whisper import WhisperModel; WhisperModel(sys.argv[1], device=sys.argv[2], compute_type=sys.argv[3])' $model cpu int8
-    Assert-Exit 'Whisper model download or initialization failed.'
-}
-if ($Piper) {
-    & $python -m pip install 'piper-tts>=1.3,<2'
-    Assert-Exit 'Piper could not be installed.'
-    $directory = Join-Path $PSScriptRoot '.models\piper'
-    New-Item -ItemType Directory -Force -Path $directory | Out-Null
-    & $python -m piper.download_voices --download-dir $directory fr_FR-tom-medium fr_FR-siwis-medium
-    Assert-Exit 'The French Piper voices could not be downloaded.'
-}
-if ($Ocr) {
-    & $python -m pip install --only-binary=:all: -r requirements-ocr.txt
-    Assert-Exit 'An OCR wheel is required. Use 64-bit CPython.'
-    $directory = Join-Path $PSScriptRoot '.models\tessdata'
-    New-Item -ItemType Directory -Force -Path $directory | Out-Null
-    $revision = '923915d4ced2a7235221788285785a29c4a42d4a'
-    $hashes = @{
-        fra = 'CED037562E8C80C13122DECE28DD477D399AF80911A28791A66A63AC1E3445CA'
-        eng = '7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2'
-    }
-    foreach ($language in @('fra', 'eng')) {
-        $destination = Join-Path $directory "$language.traineddata"
-        if ((Test-Path -LiteralPath $destination) -and
-            (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -eq $hashes[$language]) { continue }
-        $partial = "$destination.download"
-        $url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/$revision/$language.traineddata"
-        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $partial
-        if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ne $hashes[$language]) {
-            throw "Invalid OCR data checksum for $language."
-        }
-        Move-Item -LiteralPath $partial -Destination $destination -Force
-    }
-}
-if (!$SkipModel) {
-    if (!(Get-Command ollama -ErrorAction SilentlyContinue)) {
-        throw 'Install and start Ollama from https://ollama.com/download/windows, then rerun this script.'
-    }
-    $model = if ($env:OLLAMA_MODEL) { $env:OLLAMA_MODEL } else { 'llama3.2:3b' }
-    ollama pull $model
-    Assert-Exit 'Start the local Ollama service and check its model.'
-    if ($Semantic) {
-        $embedding = if ($env:OLLAMA_EMBED_MODEL) { $env:OLLAMA_EMBED_MODEL } else { 'embeddinggemma' }
-        ollama pull $embedding
-        Assert-Exit 'The embedding model could not be installed.'
-    }
-}
-if ($Tests) {
-    & $python -m pytest -q
-    Assert-Exit 'A test failed.'
-}
-Write-Host 'Start locally with .\start.ps1 (-Semantic enables indexing).'
+& $py -m pip install --upgrade pip | Out-Null
+$lock = @('-c', 'constraints-r8.txt')
+& $py -m pip install -r requirements.txt @lock
+if ($LASTEXITCODE -ne 0) { throw 'Base requirements failed to install.' }
 
+# Prefer the hash-verified offline wheel for piper-tts; fall back to the pinned PyPI version.
+
+$wheel = & $py -c "import sys; sys.path.insert(0,'.'); from app import voice_assets as v; w=v.wheel_for_offline_install(); print(w or '')"
+if ($wheel) {
+    & $py -m pip install $wheel @lock
+} else {
+    & $py -m pip install -r requirements-voice.txt @lock
+}
+if ($LASTEXITCODE -ne 0) { throw 'Voice requirements failed to install.' }
+& $py -m pip install 'faster-whisper>=1.1,<2' @lock
+if ($WithTests) { & $py -m pip install -r requirements-test.txt @lock; if ($LASTEXITCODE -ne 0) { throw 'Test requirements failed.' } }
+if (-not $NoOcr) { & $py -m pip install -r requirements-ocr.txt @lock; if ($LASTEXITCODE -ne 0) { Write-Warning 'OCR extras not installed (optional).' } }
+
+$voiceArgs = @('scripts/install_voices.py')
+if ($VoiceCache) { $voiceArgs += @('--cache', $VoiceCache) }
+if ($DownloadVoices) { $voiceArgs += '--download' }
+& $py @voiceArgs
+if ($LASTEXITCODE -ne 0) { throw "Piper voices not provisioned (exit $LASTEXITCODE). Provide -VoiceCache or -DownloadVoices." }
+if (-not $NoOcr) {
+    $ocrArgs = @('scripts/install_ocr_data.py')
+    if ($TessdataCache) { $ocrArgs += @('--cache', $TessdataCache) }
+    & $py @ocrArgs
+    if ($LASTEXITCODE -ne 0) { throw "OCR language data not provisioned (exit $LASTEXITCODE). Provide -TessdataCache or use -NoOcr." }
+}
+Write-Host 'Professoria installed. Start with .\start.ps1'

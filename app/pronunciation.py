@@ -14,6 +14,8 @@ import json
 import re
 from pathlib import Path
 
+from . import storage
+
 # Tier 1: Applied to ALL French TTS engines (including Edge Multilingual Vivienne/Rémy)
 # Multi-word phrases come first; every replacement has the EXACT same number of spaces as its match.
 COMMON_FR_TECH_RULES: list[tuple[str, str]] = [
@@ -52,6 +54,10 @@ COMMON_FR_TECH_RULES: list[tuple[str, str]] = [
     (r"\bMDM\b", "M-D-M"),
     (r"\bMAM\b", "M-A-M"),
     (r"\bGPM\b", "G-P-M"),
+    # Agent 8 (owner video 11): « GAM » was read « dame » / « D-AM »
+    (r"\bGAM\b", "G-A-M"),
+    (r"\bSDK\b", "S-D-K"),
+    (r"\bTPM\b", "T-P-M"),
     (r"\bGPA\b", "G-P-A"),
     (r"\bMFA\b", "M-F-A"),
     (r"\bSSO\b", "S-S-O"),
@@ -127,19 +133,24 @@ LOCAL_FR_EXTRA_RULES: list[tuple[str, str]] = [
 _COMPILED_COMMON = [(re.compile(pat, re.IGNORECASE), repl) for pat, repl in COMMON_FR_TECH_RULES]
 _COMPILED_LOCAL_EXTRA = [(re.compile(pat, re.IGNORECASE), repl) for pat, repl in LOCAL_FR_EXTRA_RULES]
 
-_CUSTOM_PATH = Path.home() / ".professeur_ia" / "pronunciation.json"
-_custom_cache: tuple[float, list[tuple[re.Pattern, str]]] = (0.0, [])
+def _custom_path() -> Path:
+    return storage.HOME / "pronunciation.json"
+
+
+_custom_cache: tuple[str, float, list[tuple[re.Pattern, str]]] = ("", 0.0, [])
 
 
 def _load_custom_rules() -> list[tuple[re.Pattern, str]]:
     global _custom_cache
-    if not _CUSTOM_PATH.is_file():
+    custom_path = _custom_path()
+    if not custom_path.is_file():
         return []
     try:
-        mtime = _CUSTOM_PATH.stat().st_mtime
-        if mtime == _custom_cache[0]:
-            return _custom_cache[1]
-        raw = json.loads(_CUSTOM_PATH.read_text(encoding="utf-8-sig"))
+        mtime = custom_path.stat().st_mtime
+        key = str(custom_path)
+        if key == _custom_cache[0] and mtime == _custom_cache[1]:
+            return _custom_cache[2]
+        raw = json.loads(custom_path.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             return []
         compiled: list[tuple[re.Pattern, str]] = []
@@ -152,7 +163,7 @@ def _load_custom_rules() -> list[tuple[re.Pattern, str]]:
             if len(t_str.split()) == 1 and len(p_str.split()) > 1:
                 p_str = "-".join(p_str.split())
             compiled.append((re.compile(r"\b" + re.escape(t_str) + r"\b", re.IGNORECASE), p_str))
-        _custom_cache = (mtime, compiled)
+        _custom_cache = (key, mtime, compiled)
         return compiled
     except Exception:
         return []

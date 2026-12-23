@@ -193,6 +193,169 @@ def core_teacher_header(language_code: str, level: str) -> str:
     )
 
 
+def _history_has_turn(history) -> bool:
+    return bool(history and isinstance(history, list))
+
+
+def plan_teaching_sequence(*, mode: str, level: str = "intermediate", student_question: str = "",
+                           history: list[dict] | None = None, lesson: bool = False,
+                           learner_state=None, adaptive_action=None) -> dict:
+    """Application-driven French/Quebec teaching sequence (not a mechanical 8-step script).
+
+    Selects the smallest relevant sequence from prior turns, learner level and the
+    student's message, and decides whether an answer may be revealed immediately.
+    """
+    history = history or []
+    question = (student_question or "").strip()
+    reasoning = is_student_reasoning_attempt(question)
+    claimed = student_claimed_understood(question)
+    has_prior = _history_has_turn(history)
+    contextual_intent, contextual_label, action_name = "", "", ""
+    if learner_state is not None:
+        from .learner_dialogue import LearnerIntent, classify_learner_input, classify_learner_intent
+        _intent = classify_learner_intent(question, learner_state)
+        contextual_intent = _intent.value
+        contextual_label = classify_learner_input(question, learner_state)
+        reasoning = _intent == LearnerIntent.ANSWER_ATTEMPT
+        claimed = claimed or (_intent == LearnerIntent.ACKNOWLEDGEMENT and "compris" in question.casefold())
+    if isinstance(adaptive_action, dict):
+        action_name = str(adaptive_action.get("name") or "")
+    elif adaptive_action:
+        action_name = str(adaptive_action)
+    _action_stages = {
+        "reinforce_advance": (["feedback", "consolidate", "check"], "consolidate", False),
+        "advance_concept": (["feedback", "consolidate", "check"], "independent_practice", False),
+        "target_missing": (["feedback", "remediate", "guided_practice", "check"], "remediate", False),
+        "remediate_misconception": (["feedback", "diagnose", "remediate", "guided_practice", "check"], "remediate", False),
+        "graduated_hint": (["feedback", "remediate", "guided_practice", "check"], "remediate", False),
+        "guided_explanation_recheck": (["feedback", "explain", "demonstrate", "check"], "guided_practice", False),
+        "clarify_keep_question": (["explain"], "clarify", False),
+        "answer_question_keep_pending": (["explain"], "clarify", False),
+        "resume_pending_question": (["feedback", "explain", "check"], "clarify", False),
+        "off_topic_resume_question": (["explain"], "clarify", False),
+        "resume_teaching": (["diagnose", "goal", "explain", "demonstrate", "check"], "guided_practice", False),
+        "off_topic_redirect": (["explain"], "clarify", False),
+        "answer_question": (["diagnose", "explain", "demonstrate", "check"], "explain", False),
+        "clarify_intent": (["explain"], "clarify", False),
+        "invite_answer_again": (["feedback", "remediate", "check"], "clarify", False),
+        "interrupt_preserve": (["explain"], "clarify", False),
+        "repeat_question": (["explain"], "clarify", False),
+    }
+    if action_name or (learner_state is not None and learner_state.pending_question):
+        stages, focus, reveal = _action_stages.get(action_name, (["explain", "demonstrate", "check"], "explain", False))
+        if not action_name:
+            if reasoning:
+                stages, focus, reveal = ["feedback", "remediate", "guided_practice", "check"], "remediate", False
+            elif claimed:
+                stages, focus, reveal = ["consolidate", "independent_practice", "check"], "independent_practice", False
+            elif contextual_intent in {"clarification_request", "repeat_request", "resume_request",
+                                       "interruption", "off_topic", "acknowledgement", "ambiguous"}:
+                stages, focus, reveal = ["explain"], "clarify", False
+            else:
+                stages, focus, reveal = ["feedback", "remediate", "guided_practice", "check"], "remediate", False
+    elif lesson or mode == "lesson":
+        stages = ["explain", "demonstrate", "check"]
+        if has_prior or question:
+            stages.insert(0, "diagnose")
+        stages.insert(1 if (has_prior or question) else 0, "goal")
+        focus = "remediate" if reasoning else "guided_practice"
+        reveal = False if reasoning else True
+    elif mode == "next":
+        if reasoning:
+            stages = ["feedback", "remediate", "guided_practice", "check"]
+            focus, reveal = "remediate", False
+        else:
+            stages = ["feedback", "explain", "demonstrate", "check"]
+            focus, reveal = "guided_practice", False
+    elif claimed:
+        stages = ["consolidate", "independent_practice", "check"]
+        focus, reveal = "independent_practice", False
+    elif reasoning:
+        stages = ["diagnose", "remediate", "guided_practice", "check"]
+        focus, reveal = "remediate", False
+    elif mode == "question":
+        stages = ["diagnose", "explain", "demonstrate"]
+        focus, reveal = "explain", True
+    else:
+        stages = ["explain"]
+        focus, reveal = "explain", True
+    result = {
+        "stages": stages, "focus": focus, "reasoning_attempt": reasoning,
+        "claimed_understood": claimed, "has_prior": has_prior,
+        "reveal_answer_immediately": reveal, "level": level or "intermediate",
+    }
+    if learner_state is not None:
+        result.update({
+            "contextual_intent": contextual_intent, "contextual_label": contextual_label,
+            "pending_question": learner_state.pending_question,
+            "adaptive_action": action_name,
+            "teaching_stage": learner_state.teaching_stage,
+            "attempt_count": learner_state.attempt_count, "hint_level": learner_state.hint_level,
+        })
+    return result
+
+
+_SEQUENCE_GUIDANCE_EN = {
+    "diagnose": "Briefly establish what the learner already knows before adding detail.",
+    "goal": "Open with one natural sentence telling the learner what they will be able to do at the end of this part.",
+    "explain": "Explain progressively in plain words, from the simplest point to the more detailed one, linking each step to the previous one.",
+    "demonstrate": "Illustrate with one relevant practical example or worked example, and mention a common confusion when helpful.",
+    "check": "Finish with one short understanding question without giving its answer.",
+    "feedback": "Give constructive feedback on the previous answer: name what is right, explain any misunderstanding, then bridge to the next step.",
+    "remediate": "The learner proposes an answer or shows uncertainty: acknowledge what is correct, identify the precise gap, give one progressive hint and a short guided question; do not reveal the complete answer immediately.",
+    "guided_practice": "Guide the learner through one short application step: invite them to try, give a hint first, then react to their attempt.",
+    "independent_practice": "Invite the learner to solve a short similar case alone in their own words and check their reasoning once they answer.",
+    "consolidate": "Briefly consolidate the key points and connect them to what was learned earlier.",
+}
+_SEQUENCE_GUIDANCE_FR = {
+    "diagnose": "Repère brièvement ce que l'élève sait déjà avant d'ajouter des détails.",
+    "goal": "Commence par une phrase naturelle qui dit à l'élève ce qu'il saura faire à la fin de cette partie.",
+    "explain": "Explique progressivement en mots simples, du point le plus simple au plus détaillé, en reliant chaque étape à la précédente.",
+    "demonstrate": "Illustre avec un exemple pratique ou un exemple travaillé pertinent, et signale une confusion fréquente si c'est utile.",
+    "check": "Termine par une courte question de compréhension sans en donner la réponse.",
+    "feedback": "Fais un retour constructif sur la réponse précédente : nomme ce qui est juste, explique la méprise, puis enchaîne sur l'étape suivante.",
+    "remediate": "L'élève propose une réponse ou doute : valide ce qui est juste, cible précisément le point fragile, donne un indice progressif et une courte question guidée ; ne dévoile pas immédiatement la réponse complète.",
+    "guided_practice": "Accompagne l'élève dans une courte mise en application : invite-le à essayer, donne d'abord un indice, puis réagis à sa tentative.",
+    "independent_practice": "Invite l'élève à traiter seul un court cas similaire avec ses propres mots et vérifie son raisonnement après sa réponse.",
+    "consolidate": "Consolide brièvement les points clés et relie-les à ce qui a été appris précédemment.",
+}
+
+
+def sequence_guidance(plan: dict, language_code: str, *, steps: list[str] | None = None) -> str:
+    """Natural-language teaching guidance for the planned sequence (no heading-like labels)."""
+    is_en = language_code == "en"
+    selected = steps or plan.get("stages", [])
+    table = _SEQUENCE_GUIDANCE_EN if is_en else _SEQUENCE_GUIDANCE_FR
+    chosen = [table[step] for step in selected if step in table]
+    if plan.get("level") == "beginner":
+        chosen.append("Use short spoken sentences and a familiar everyday situation; define a technical term the first time it appears."
+                      if is_en else "Fais des phrases courtes et naturelles à partir d'une situation familière ; explique chaque terme technique dès sa première apparition.")
+    return " ".join(chosen)
+
+
+def segment_guidance(plan: dict, language_code: str, index: int, total: int, *,
+                     plan_on_board: bool = True) -> str:
+    """Per-segment subset: avoid mechanically repeating every stage for each concept."""
+    if total <= 1:
+        # Owner decision (2026-12-21): no lesson segment opens by announcing what the learner
+        # will be able to do; it starts with the first concept ("goal" step removed).
+        steps = [step for step in plan.get("stages", []) if step not in {"diagnose", "feedback", "goal"}]
+    elif index == 0 and not plan_on_board:
+        steps = [step for step in ("explain", "demonstrate") if step in plan.get("stages", [])] or ["explain", "demonstrate"]
+    elif index == 0:
+        # The lesson plan is already on the board before the first segment (CL-R8-15), so
+        # the opening segment teaches the first concept instead of announcing a goal. A
+        # goal sentence carries no source fact: the documentary gate rejected it, and a
+        # short opening made only of such sentences left the first objective empty and
+        # delayed the first audible teaching by a whole extra objective (R8C-NEW-10).
+        steps = ["explain", "demonstrate"]
+    elif index == total - 1:
+        steps = ["explain", "demonstrate", "check"]
+    else:
+        steps = ["explain", "demonstrate"]
+    return sequence_guidance(plan, language_code, steps=steps)
+
+
 def build_tutor_task(
     mode: str,
     language_code: str,
@@ -204,6 +367,7 @@ def build_tutor_task(
     student_question: str = "",
     has_history: bool = False,
     has_web_access: bool = False,
+    exercise_tail: bool = True,
 ) -> str:
     """Build mode-specific pedagogical instructions grounded in Rosenshine, IES, EEF, Mayer & PRIMM."""
     is_en = language_code == "en"
@@ -211,90 +375,58 @@ def build_tutor_task(
     if mode == "summary":
         return (
             "Create a structured summary in 3 to 5 titled sections (`## Section title` followed by a clear paragraph). "
-            "Each section captures one essential idea with key terms, why it matters, and [Page N] citations. Remove repetition."
+            "Each section captures one essential idea with key terms, why it matters, and [Page N] citations. Remove repetition. "
+            "Write the content directly, like course notes: never 'According to the material', 'The material explains', "
+            "'The key term to remember is' or any comment on how you summarise."
             if is_en else
             "Fais un résumé structuré en 3 à 5 sections titrées (format `## Titre de section` suivi d’un paragraphe clair). "
-            "Chaque section synthétise une idée essentielle, son rôle concret et les termes clés en citant [Page N]. Supprime les répétitions."
+            "Chaque section synthétise une idée essentielle, son rôle concret et les termes clés en citant [Page N]. Supprime les répétitions. "
+            "Écris directement le contenu, comme une fiche de cours : jamais « D’après le support », « Le support explique », "
+            "« La précision pédagogique », « Le terme clé à retenir est » ni aucun commentaire sur ta façon de résumer."
         )
 
     parts: list[str] = []
 
     if mode == "lesson":
-        if is_en:
-            if chapter:
-                parts.append(
-                    "Teach this chapter step by step in a logical order: "
-                    "(1) State one short observable objective ('By the end of this part, you will be able to...'), "
-                    "(2) Give the central idea in one crisp sentence before introducing technical terms only when needed, "
-                    "(3) Explain the why, the how, and when it applies, spending extra care on the trickiest point or common confusion "
-                    "(add a brief counter-example if two close ideas could be mixed up, and summarize minor details), "
-                    "(4) Walk through one short concrete demonstration or analogy (noting both how it matches and its limit)."
-                )
-            else:
-                parts.append(
-                    "Announce a brief 2-to-4 step roadmap and one observable objective ('By the end, you will be able to...'), "
-                    "then teach Step 1 clearly: central idea in one sentence, vocabulary introduced only when useful, "
-                    "why/how/conditions, one short worked example, and a helpful analogy with its limit."
-                )
-            if has_history:
-                parts.append("Briefly connect this new section to a concept already seen earlier to reinforce memory.")
-        else:
-            if chapter:
-                parts.append(
-                    "Enseigne ce chapitre dans un ordre logique comme un vrai professeur : "
-                    "(1) Formule d’abord un objectif concret en une phrase (« À la fin de cette étape, tu pourras… »), "
-                    "(2) Donne l’idée centrale en une phrase simple avant d’introduire le vocabulaire technique au moment utile, "
-                    "(3) Explique le pourquoi, le comment et les conditions d’application, en insistant sur le point clé ou la confusion fréquente "
-                    "(ajoute un bref contre-exemple si deux notions proches risquent d’être confondues, et résume les détails secondaires), "
-                    "(4) Appuie-toi sur une démonstration courte ou une analogie concrète (en précisant sa correspondance et sa limite)."
-                )
-            else:
-                parts.append(
-                    "Annonce un bref parcours en 2 à 4 étapes avec un objectif observable (« À la fin, tu pourras… »), "
-                    "puis enseigne la première étape : idée centrale en une phrase, vocabulaire introduit au bon moment, "
-                    "pourquoi/comment/conditions, démonstration courte et analogie claire avec sa limite."
-                )
-            if has_history:
-                parts.append("Relie brièvement cette notion à un point déjà vu précédemment pour renforcer la mémorisation.")
-    elif mode == "next":
+        plan = plan_teaching_sequence(mode="lesson", level=level, student_question=student_question,
+                                      history=[{"question": ""}] if has_history else [])
+        parts.append(sequence_guidance(plan, language_code, steps=["goal", "explain", "demonstrate", "check"]))
         parts.append(
-            "Respond warmly to the student’s previous answer with actionable feedback (name what is right, clarify any missing reasoning, "
-            "or validate a solid reasoning before advancing), then continue seamlessly to the next logical step with one concrete example."
-            if is_en else
-            "Fais d’abord un retour constructif sur l’échange précédent (nomme ce qui est juste, précise le point à affiner si besoin), "
-            "puis poursuis naturellement l’étape suivante du cours avec l’idée centrale et un exemple concret."
-        )
+            "Commence directement par la première notion utile, sans réciter le sommaire ni commencer par « Voici un résumé » "
+            "ou des titres Markdown (*, #, Titre :, Objet :). N'annonce pas le plan : explique immédiatement la notion." if not is_en
+            else "Start directly with the first useful concept without reciting the summary, never begin with "
+                 "'Here is a summary' or Markdown headings (*, #, Title:, Subject:). Do not announce the plan: teach immediately.")
+        parts.append("Si deux notions proches peuvent être confondues, ajoute un bref contre-exemple." if not is_en
+                     else "If two close ideas could be confused, add a brief counter-example.")
+        if has_history:
+            parts.append("Briefly connect this new part to a concept already seen earlier to reinforce memory."
+                         if is_en else
+                         "Relie brièvement cette nouvelle partie à une notion déjà vue pour renforcer la mémorisation.")
+
+    elif mode == "next":
+        plan = plan_teaching_sequence(mode="next", level=level, student_question=student_question)
+        parts.append(sequence_guidance(plan, language_code))
     else:  # mode == "question"
-        if student_claimed_understood(student_question):
-            parts.append(
-                "The student simply said they understood. Warmly invite them to verify their understanding by explaining "
-                "the key mechanism in one or two sentences of their own words or applying it to a tiny concrete scenario."
-                if is_en else
-                "L’élève dit simplement avoir compris. Invite-le avec bienveillance à le confirmer en réexpliquant l’idée clé "
-                "avec ses propres mots ou en l’appliquant à un mini-cas concret."
-            )
-        else:
-            parts.append(
-                "Answer the student’s question directly first (central idea in one clear sentence), then explain the why and how "
-                "with one concrete example (and a counter-example if two close ideas are easily confused). "
-                "If the student is proposing an answer or reasoning, apply constructive feedback: name what is right, "
-                "pinpoint any fragile step with a helpful hint first, and guide them to improve their reasoning."
-                if is_en else
-                "Réponds d’abord directement à la question (idée centrale en une phrase claire), puis explique le pourquoi et le comment "
-                "avec un exemple concret (et un contre-exemple si deux notions proches prêtent à confusion). "
-                "Si l’élève propose une réponse ou un raisonnement, applique un retour pédagogique constructif : "
-                "nomme ce qui est acquis, signale précisément ce qui bloque avec un premier indice, et aide-le à consolider sa démarche."
-            )
+        plan = plan_teaching_sequence(mode="question", level=level, student_question=student_question)
+        parts.append(sequence_guidance(plan, language_code))
 
     if visual_requested:
+        # CL-R8-16: in a lesson the visual-reading question IS the single final
+        # comprehension question; it is never a second question.
+        tail_en = ("ending with one active visual-reading question (trace a flow or predict what changes if one part varies)."
+                   if mode != "lesson" else
+                   "and let the single final comprehension question be a visual-reading one (trace a flow or predict what changes).")
+        tail_fr = ("en terminant par une question de lecture active (suivre un trajet ou prévoir ce qui change si un élément varie)."
+                   if mode != "lesson" else
+                   "et fais de l’unique question de compréhension finale une question de lecture du visuel (suivre un trajet ou prévoir ce qui change).")
         parts.append(
             "Guide the student’s eyes across the visual in 4 steps: (1) what the visual shows, (2) where to look first, "
             "(3) what is observed at each key component or arrow (or axes/units for a chart), and (4) the main conclusion, "
-            "ending with one active visual-reading question (trace a flow or predict what changes if one part varies)."
+            + tail_en
             if is_en else
             "Guide le regard sur le visuel dans cet ordre précis : (1) ce que le visuel montre, (2) où regarder en premier, "
             "(3) ce qu’on observe sur chaque élément clé et chaque flèche (ou axes et unités pour un graphique), puis (4) la conclusion, "
-            "en terminant par une question de lecture active (suivre un trajet ou prévoir ce qui change si un élément varie)."
+            + tail_fr
         )
 
     if is_it:
@@ -328,12 +460,25 @@ def build_tutor_task(
         )
 
     parts.append(
-        "Cite [Page N] from the excerpts. Keep the explanation focused and under 330 words."
+        "Cite [Page N] from the excerpts. Keep the explanation focused and natural, and stop once the idea is clear."
         if is_en else
-        "Cite [Page N] d’après les extraits. Reste centré sur l’essentiel (330 mots maximum)."
+        "Cite [Page N] d’après les extraits. Reste centré sur l’essentiel, avec des phrases naturelles, et arrête-toi quand l’idée est claire."
     )
 
-    if mode != "summary" and not chapter:
+    if mode == "lesson":
+        # CL-R8-16: previously "without asking the student questions" contradicted the
+        # "check" stage above. Single rule now: no question while teaching, exactly one
+        # short comprehension question at the very end (the lesson's last segment).
+        parts.append(
+            "Teach the chapter continuously. Return only the lesson, without repeating instructions. "
+            "Ask no question while teaching; the only question is the single short comprehension question "
+            "at the very end of the lesson, without its answer."
+            if is_en else
+            "Explique le chapitre en continu. Donne uniquement le cours, sans répéter les consignes. "
+            "Ne pose aucune question pendant l’explication ; la seule question est l’unique courte question "
+            "de compréhension tout à la fin de la leçon, sans sa réponse."
+        )
+    elif mode != "summary" and not chapter and exercise_tail:
         parts.append(
             "After your explanation, write [[EXERCICE]] followed by ONE focused understanding question "
             "(ask for an explanation, prediction, or comparison solvable from your explanation), ending immediately at the question mark. "
@@ -474,3 +619,428 @@ def build_ai_chat_prompt(request, passages, recent, course_outline=None, is_it: 
             "question": request.question,
         }, ensure_ascii=False)
     )
+
+
+# ---------------------------------------------------------------------------
+# Agent 1 (Pedagogical Agent) — CLASS + Bridge + LearnLM Structured Contract
+# ---------------------------------------------------------------------------
+
+STUDENT_ATTEMPT_PATTERN = re.compile(
+    r"(?:je\s+pense\s+que|donc\s+[çc]a\s+(?:affiche|donne|fait)|c['’]est\s+.+\s+non\s*\?|"
+    r"est-ce\s+bien|j['’]ai\s+[eé]crit|ma\s+r[eé]ponse|i\s+think|so\s+it\s+(?:will\s+)?(?:print|return|mean)|"
+    r"i\s+wrote|right\s*\?|correct\s*\?|check\s+my\s+understanding)",
+    re.IGNORECASE,
+)
+
+_INTERNAL_INSTRUCTION_RE = re.compile(
+    r"(?:commence\s+par\s+la\s+premi[eè]re\s+notion|sans\s+r[eé]citer\s+le\s+sommaire|"
+    r"explique\s+le\s+m[eé]canisme\s+puis\s+donne\s+un\s+cas\s+concret|"
+    r"termine\s+avec\s+une\s+question\s+qui\s+change\s+un\s+d[eé]tail|"
+    r"demande\s+[àa]\s+l['’][eé]l[eè]ve\s+de\s+justifier\s+sa\s+pr[eé]diction|"
+    r"start\s+with\s+the\s+first\s+concept\s+without\s+reciting)",
+    re.IGNORECASE,
+)
+_CHAPTER_EXTRACT_RE = re.compile(r"(?:chapitre|chapter|section)\s*[:\-]\s*(.+)$", re.IGNORECASE)
+_MECHANICAL_HEADING_RE = re.compile(
+    r"^\s*(?:#{1,4}\s*)?(?:\*\*)?(?:m[eé]canisme|cas\s+concret|exemple\s+concret|question|r[eé]ponse|"
+    r"diagramme|sch[eé]ma|illustration|id[eé]e\s+centrale|r[eé]plique\s+du\s+(?:professeur|chapitre)|"
+    r"mechanism|concrete\s+(?:case|example)|answer)(?:\*\*)?\s*[:\-—]\s*",
+    re.IGNORECASE,
+)
+_STANDALONE_HEADING_RE = re.compile(
+    r"^\s*(?:#{1,4}\s*)?(?:\*\*)?(?:m[eé]canisme|cas\s+concret|exemple\s+concret|question|r[eé]ponse|"
+    r"diagramme|sch[eé]ma|illustration|mechanism|concrete\s+(?:case|example)|answer)(?:\*\*)?\s*[:.\-—]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def is_student_reasoning_attempt(text: str) -> bool:
+    """Detect when a student is proposing an answer/hypothesis (triggers Bridge error-remediation)."""
+    return bool(STUDENT_ATTEMPT_PATTERN.search((text or "").strip()))
+
+
+def classify_learner_input(text: str, state=None):
+    """Contextual compatibility wrapper (state-aware; see learner_dialogue)."""
+    from .learner_dialogue import classify_learner_input as _classify
+    return _classify(text, state)
+
+
+def classify_learner_intent(text: str, state=None, *, evidence=None, reference=None):
+    from .learner_dialogue import classify_learner_intent as _classify
+    return _classify(text, state, evidence=evidence, reference=reference)
+
+
+def evaluate_learner_answer(text: str, state, evidence, *, language: str = "fr"):
+    from .learner_dialogue import evaluate_learner_answer as _evaluate
+    return _evaluate(text, state, evidence, language=language)
+
+
+def adaptive_action_guidance(action, state, evaluation=None, language: str = "fr"):
+    from .learner_transitions import adaptive_guidance
+    return adaptive_guidance(action, state, evaluation, language)
+
+
+def sanitize_display_question(question: str, fallback: str = "Leçon") -> str:
+    """Ensure internal pedagogical instructions never appear as user questions or session titles."""
+    text = (question or "").strip()
+    if not text:
+        return fallback
+    if not _INTERNAL_INSTRUCTION_RE.search(text):
+        return text
+    match = _CHAPTER_EXTRACT_RE.search(text)
+    if match:
+        cleaned = match.group(1).strip(" .:-—")
+        if cleaned and not _INTERNAL_INSTRUCTION_RE.search(cleaned):
+            return cleaned[:120]
+    return fallback
+
+
+def clean_pedagogical_output(text: str, *, previous_answer: str = "") -> str:
+    """Remove mechanical headings, verbatim repeated paragraphs, and copied prior-turn openings."""
+    if not text:
+        return ""
+    lines = []
+    seen_norm: set[str] = set()
+    prev_first = ""
+    if previous_answer:
+        prev_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", previous_answer.strip()) if s.strip()]
+        if prev_sents:
+            prev_first = re.sub(r"\s+", " ", prev_sents[0].lower()).strip()
+    for line in text.splitlines():
+        if _STANDALONE_HEADING_RE.match(line):
+            continue
+        cleaned = _MECHANICAL_HEADING_RE.sub("", line).strip()
+        if not cleaned and line.strip():
+            continue
+        norm = re.sub(r"\s+", " ", cleaned.lower()).strip()
+        if len(norm) >= 60 and norm in seen_norm:
+            continue
+        if len(norm) >= 60:
+            seen_norm.add(norm)
+        lines.append(cleaned if line.strip() else "")
+    out = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if prev_first and len(prev_first) >= 28:
+        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", out) if s.strip()]
+        if len(sents) >= 2:
+            cur_first = re.sub(r"\s+", " ", sents[0].lower()).strip()
+            if cur_first == prev_first:
+                out = " ".join(sents[1:]).strip()
+    return out
+
+
+# Ollama Native JSON Schema for Agent 1 (enforces strict enums, rich visual_intent, required fields)
+PEDAGOGY_JSON_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "notion": {"type": "string"},
+        "objective": {"type": "string"},
+        "strategy_used": {
+            "type": "string",
+            "enum": [
+                "it_architecture",
+                "math_progressive",
+                "science_causal",
+                "code_trace",
+                "general_conceptual",
+                "bridge_remediation",
+            ],
+        },
+        "spoken_lesson": {"type": "string"},
+        "concrete_example": {"type": "string"},
+        "analogy": {"type": "string"},
+        "concepts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "role": {"type": "string"}},
+                "required": ["name", "role"],
+            },
+        },
+        "relations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "from": {"type": "string"},
+                    "to": {"type": "string"},
+                    "label": {"type": "string"},
+                    "direction": {"type": "string", "enum": ["unidirectional", "bidirectional"]},
+                },
+                "required": ["from", "to", "label", "direction"],
+            },
+        },
+        "visual_intent": {
+            "type": "object",
+            "properties": {
+                "notion": {"type": "string"},
+                "objective": {"type": "string"},
+                "diagram_type": {
+                    "type": "string",
+                    "enum": [
+                        "architecture",
+                        "comparison_grid",
+                        "process_flow",
+                        "cycle_diagram",
+                        "formula_steps",
+                        "code_trace",
+                        "timeline",
+                        "concept_hub",
+                    ],
+                },
+                "title": {"type": "string"},
+                "elements": {"type": "array", "items": {"type": "string"}},
+                "mechanisms": {"type": "array", "items": {"type": "string"}},
+                "values_and_units": {"type": "array", "items": {"type": "string"}},
+                "reveal_order": {"type": "array", "items": {"type": "string"}},
+                "narration_link": {"type": "string"},
+            },
+            "required": [
+                "notion",
+                "objective",
+                "diagram_type",
+                "title",
+                "elements",
+                "mechanisms",
+                "values_and_units",
+                "reveal_order",
+                "narration_link",
+            ],
+        },
+        "misconception_diagnosis": {"type": "string"},
+        "progressive_hints": {"type": "array", "items": {"type": "string"}},
+        "check_question": {"type": "string"},
+        "success_criteria": {"type": "string"},
+    },
+    "required": [
+        "notion",
+        "objective",
+        "strategy_used",
+        "spoken_lesson",
+        "concrete_example",
+        "analogy",
+        "concepts",
+        "relations",
+        "visual_intent",
+        "misconception_diagnosis",
+        "progressive_hints",
+        "check_question",
+        "success_criteria",
+    ],
+}
+
+_STRATEGY_GUIDANCE: dict[str, str] = {
+    "it_architecture": (
+        "Trace component relationships end-to-end, contrast alternatives in a concrete workplace scenario, "
+        "and explain what changes if a policy or component fails."
+    ),
+    "math_progressive": (
+        "Explain the intuitive meaning before the formal rule, walk step-by-step through a concrete numerical calculation, "
+        "and connect to its graphical meaning."
+    ),
+    "science_causal": (
+        "Explain cause -> mechanism -> observable consequence step-by-step and anchor it in an everyday physical phenomenon."
+    ),
+    "code_trace": (
+        "Trace execution line-by-line (PRIMM: predict output -> trace variables -> highlight the edge case) without skipping steps."
+    ),
+    "bridge_remediation": (
+        "Validate what the student got right, diagnose the exact conceptual gap in 'misconception_diagnosis', "
+        "DO NOT immediately give away the complete solution in 'spoken_lesson' — guide with a warm nudge + trace question, "
+        "and put 2 graduated hints in 'progressive_hints'."
+    ),
+    "general_conceptual": (
+        "Present the central idea first, explain why and how with one concrete example and one analogy stating its explicit limit."
+    ),
+}
+
+
+def detect_pedagogical_strategy(source_text: str, question: str, *, is_misconception: bool = False) -> str:
+    """Automatically select the most suitable domain-adaptive pedagogical strategy (general, non-rigid)."""
+    if is_misconception or is_student_reasoning_attempt(question):
+        return "bridge_remediation"
+    low = f"{source_text or ''} {question or ''}".lower()
+    if re.search(r"\b(?:python|javascript|powershell|code|boucle|loop|fonction|function|script|range\(|variable|sql|select\s+|pipeline)\b", low):
+        return "code_trace"
+    if re.search(r"\b(?:d[eé]riv[eé]e|int[eé]grale|[eé]quation|th[eé]or[eè]me|formule|matrice|vecteur|f\(x\)|polynomial|algebra|pythagor|triangle)\b", low):
+        return "math_progressive"
+    if re.search(r"\b(?:intune|azure|entra|active directory|gpm|gam|byod|https|dns|tls|firewall|pare-feu|cybers[eé]curit|zero trust|cloud|serveur|r[eé]seau|network|database|base de donn[eé]es|rbac)\b", low):
+        return "it_architecture"
+    if re.search(r"\b(?:[eé]vaporation|condensation|pr[eé]cipitation|photosynth[eè]se|cellule|atome|mol[eé]cule|mitose|[eé]nergie|gravitation|thermodynamique|chloroplaste)\b", low):
+        return "science_causal"
+    return "general_conceptual"
+
+
+def compute_pedagogy_token_budget(source_text: str, question: str, *, retry: int = 0) -> int:
+    """Adaptive token budget preventing JSON truncation on complex technical courses (min 1400, scales up on retry)."""
+    words = len(f"{source_text or ''} {question or ''}".split())
+    base = 1400 if words <= 80 else (1550 if words <= 150 else 1700)
+    return min(2000, base + max(0, int(retry)) * 250)
+
+
+def validate_pedagogical_plan(plan: dict, *, truncated: bool = False) -> tuple[bool, list[str]]:
+    """Strict completeness validator: NEVER accepts a truncated or incomplete pedagogical JSON as valid."""
+    missing: list[str] = []
+    if truncated:
+        missing.append("truncated_output")
+    if not isinstance(plan, dict) or not plan.get("structured"):
+        missing.append("invalid_or_unstructured_json")
+        return False, missing
+    for key in ("notion", "objective", "spoken_lesson", "concrete_example", "analogy", "check_question", "success_criteria"):
+        if not str(plan.get(key) or "").strip():
+            missing.append(f"missing:{key}")
+    vi = plan.get("visual_intent")
+    if not isinstance(vi, dict):
+        missing.append("missing:visual_intent")
+    else:
+        for vk in ("notion", "objective", "diagram_type", "title", "elements", "reveal_order", "narration_link"):
+            if not vi.get(vk):
+                missing.append(f"missing:visual_intent.{vk}")
+    return len(missing) == 0, missing
+
+
+def build_structured_pedagogy_prompt(
+    *,
+    source_text: str,
+    question: str,
+    language: str = "fr",
+    level: str = "intermediate",
+    mode: str = "lesson",
+    student_attempt: str = "",
+    history: str = "",
+) -> str:
+    """Winning Prototype D Phase 2 (CLASS + Bridge + LearnLM + Domain Strategy + Rich Visual Intent)."""
+    lang = "French" if language != "en" else "English"
+    strategy = detect_pedagogical_strategy(
+        source_text,
+        student_attempt or question,
+        is_misconception=(mode == "misconception"),
+    )
+    guidance = _STRATEGY_GUIDANCE[strategy]
+    return (
+        f"You are Professoria's Pedagogical Planner & Natural Human Teacher. Language: {lang}. Level: {level}. Strategy: {strategy}.\n"
+        f"Pedagogical rule: {guidance}\n"
+        "Strict rules:\n"
+        "- In 'spoken_lesson': speak naturally as a warm human teacher (110-190 words), NO headings ('Mécanisme:', 'Cas concret:', 'Question:'), "
+        "NO bullet lists, NO syllabus recital, end with 1 transfer question.\n"
+        "- NEVER copy or repeat the opening sentence or analogy from a previous turn in Recent conversation; answer the new request or interruption freshly, then offer to resume.\n"
+        "- Populate 'concepts' (2-4 items), directional 'relations' (2-3 links), rich 'visual_intent' (notion, objective, diagram_type, title, elements, mechanisms, values_and_units, reveal_order, narration_link), "
+        "and 'progressive_hints' (2 graduated hints) concisely so the JSON completes cleanly.\n"
+        "- Ground 100% of facts in the source. Never invent numbers.\n"
+        f"{('Recent conversation:' + chr(10) + history + chr(10)) if history else ''}"
+        f"Source: {source_text}\n"
+        f"Student request: {sanitize_display_question(question)}\n"
+        f"{('Student attempt: ' + student_attempt + chr(10)) if student_attempt else ''}"
+    )
+
+
+def parse_pedagogical_output(raw: str, fallback_topic: str = "", *, truncated: bool = False) -> dict:
+    """Parse structured Prototype D JSON safely, preserving exact completeness status (never masks truncation)."""
+    import json as _json
+    parsed = None
+    text = (raw or "").strip()
+    if text and not truncated:
+        try:
+            obj = _json.loads(text)
+            if isinstance(obj, dict):
+                parsed = obj
+        except Exception:
+            m = re.search(r"\{.*\}", text, re.DOTALL)
+            if m:
+                try:
+                    obj = _json.loads(m.group(0))
+                    if isinstance(obj, dict):
+                        parsed = obj
+                except Exception:
+                    parsed = None
+    if parsed is None:
+        spoken = clean_pedagogical_output(text)
+        result = {
+            "structured": False,
+            "complete": False,
+            "truncated": truncated,
+            "notion": fallback_topic or "",
+            "objective": "",
+            "strategy_used": "",
+            "spoken_lesson": spoken,
+            "concrete_example": "",
+            "analogy": "",
+            "concepts": [],
+            "relations": [],
+            "visual_intent": {},
+            "misconception_diagnosis": "",
+            "progressive_hints": [],
+            "check_question": "",
+            "success_criteria": "",
+        }
+        return result
+    spoken = clean_pedagogical_output(str(parsed.get("spoken_lesson") or parsed.get("explanation") or ""))
+    result = {
+        "structured": True,
+        "truncated": truncated,
+        "notion": str(parsed.get("notion") or fallback_topic or "").strip(),
+        "objective": str(parsed.get("objective") or "").strip(),
+        "strategy_used": str(parsed.get("strategy_used") or "").strip(),
+        "spoken_lesson": spoken,
+        "concrete_example": str(parsed.get("concrete_example") or "").strip(),
+        "analogy": str(parsed.get("analogy") or "").strip(),
+        "concepts": parsed.get("concepts") if isinstance(parsed.get("concepts"), list) else [],
+        "relations": parsed.get("relations") if isinstance(parsed.get("relations"), list) else [],
+        "visual_intent": parsed.get("visual_intent") if isinstance(parsed.get("visual_intent"), dict) else {},
+        "misconception_diagnosis": str(parsed.get("misconception_diagnosis") or "").strip(),
+        "progressive_hints": parsed.get("progressive_hints") if isinstance(parsed.get("progressive_hints"), list) else [],
+        "check_question": str(parsed.get("check_question") or "").strip(),
+        "success_criteria": str(parsed.get("success_criteria") or "").strip(),
+    }
+    ok, missing = validate_pedagogical_plan(result, truncated=truncated)
+    result["complete"] = ok
+    result["missing_fields"] = missing
+    return result
+
+
+def generate_pedagogical_plan_with_recovery(
+    call_fn,
+    *,
+    source_text: str,
+    question: str,
+    language: str = "fr",
+    level: str = "intermediate",
+    mode: str = "lesson",
+    student_attempt: str = "",
+    history: str = "",
+    previous_answer: str = "",
+    max_retries: int = 1,
+) -> dict:
+    """Run Agent 1 structured generation with strict validation and controlled recovery retry on truncation.
+
+    `call_fn(prompt, schema, num_predict)` must return `(raw_text, truncated_bool)`.
+    Never accepts an incomplete or truncated JSON as complete.
+    """
+    prompt = build_structured_pedagogy_prompt(
+        source_text=source_text,
+        question=question,
+        language=language,
+        level=level,
+        mode=mode,
+        student_attempt=student_attempt,
+        history=history,
+    )
+    attempts = 0
+    truncations = 0
+    last_plan: dict = {}
+    for retry in range(max_retries + 1):
+        attempts += 1
+        budget = compute_pedagogy_token_budget(source_text, question, retry=retry)
+        raw, truncated = call_fn(prompt, PEDAGOGY_JSON_SCHEMA, budget)
+        if truncated:
+            truncations += 1
+        plan = parse_pedagogical_output(raw, fallback_topic=sanitize_display_question(question), truncated=truncated)
+        if previous_answer and plan.get("spoken_lesson"):
+            plan["spoken_lesson"] = clean_pedagogical_output(plan["spoken_lesson"], previous_answer=previous_answer)
+        plan["attempts"] = attempts
+        plan["truncations"] = truncations
+        plan["recovered"] = bool(plan.get("complete") and retry > 0)
+        plan["token_budget_used"] = budget
+        last_plan = plan
+        if plan.get("complete"):
+            return plan
+    return last_plan

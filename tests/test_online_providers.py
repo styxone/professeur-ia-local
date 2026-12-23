@@ -25,6 +25,12 @@ def test_online_provider_requires_explicit_consent(monkeypatch, provider, key_na
         assert c.post("/study/tutor", json=query, headers=headers).json()["answer"] == "A local reply."
         assert calls[-1][2] is None
         headers["X-Study-Remote-Consent"] = "yes"
+        assert c.post("/study/tutor", json=query, headers=headers).json()["answer"] == "A local reply."
+        assert calls[-1][2] is None
+        assert c.post("/settings/ai-governance", json={"mode":"hybrid","remote_authorized":True,
+            "agent_routing":{"pedagogy":provider}}).status_code == 200
+        assert c.post("/study/tutor", json=query, headers={"X-Study-Provider":provider}).json()["answer"] == "A local reply."
+        assert calls[-1][2] is None
         assert c.post("/study/tutor", json=query, headers=headers).json()["answer"] == "A direct reply."
         assert calls[-1][0] == model.CHAT_PROVIDERS[provider][0]
         assert calls[-1][2] == "fixture"
@@ -101,6 +107,10 @@ def test_gemini_read_aloud_requires_consent_and_returns_wav(monkeypatch):
         payload = {"text": "Le texte exact à lire.", "engine": "gemini"}
         assert c.post("/speech", json=payload).status_code == 403
         assert not calls
+        generic_only = c.post("/speech", json=payload, headers={"X-Study-Remote-Consent": "yes"})
+        assert generic_only.status_code == 403 and not calls
+        granted = c.post("/settings/voice-consent", json={"consent": True, "providers": ["gemini"]})
+        assert granted.status_code == 200 and granted.json()["granted"] is True
         response = c.post("/speech", json=payload, headers={"X-Study-Remote-Consent": "yes"})
         assert response.status_code == 200
         assert calls[0]["input"][0]["content"][0]["text"] == payload["text"]

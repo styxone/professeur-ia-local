@@ -1,0 +1,1130 @@
+/* Tableau pédagogique SVG — canevas clair, îlots d’outils et tracés progressifs */
+#interactiveBoard[hidden] { display: none; }
+main:has(> #interactiveBoard:not([hidden])),
+main.reading-layout:has(> #interactiveBoard:not([hidden])),
+main.sidebar-collapsed:has(> #interactiveBoard:not([hidden])),
+main.right-collapsed:has(> #interactiveBoard:not([hidden])),
+main.reading-layout.sidebar-collapsed.right-collapsed:has(> #interactiveBoard:not([hidden])) {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: auto auto !important;
+  grid-template-areas: "board" "reader" !important;
+  gap: 1.25rem !important;
+  align-items: start !important;
+}
+main:has(> #interactiveBoard:not([hidden])) > .study-nav,
+main:has(> #interactiveBoard:not([hidden])) > .classroom,
+main:has(> #interactiveBoard:not([hidden])) > aside {
+  display: none !important;
+}
+main:has(> #interactiveBoard:not([hidden])) > #interactiveBoard {
+  grid-area: board !important;
+  position: relative;
+  z-index: 2;
+}
+main:has(> #interactiveBoard:not([hidden])) > .pdf-reader,
+main:has(> #interactiveBoard:not([hidden])) > #reader {
+  grid-area: reader !important;
+  width: 100% !important;
+  position: relative;
+  z-index: 1;
+}
+main:has(> #interactiveBoard:not([hidden])) > #reader[hidden] {
+  display: none !important;
+}
+body.avatar-dock-visible main.sidebar-collapsed.right-collapsed:has(> #interactiveBoard:not([hidden])) {
+  padding-inline: 1.1rem !important;
+}
+#interactiveBoard {
+  grid-area: board;
+  width: 100%;
+  scroll-margin-top: 5rem;
+}
+#boardAvatarMount:empty { display: none; }
+#boardAvatarMount .professor-avatar-dock {
+  position: relative;
+  inset: auto !important;
+  margin: 0;
+}
+#boardReturn { margin-top: .5rem; }
+.is-guided-board .board-toolbar,
+.is-guided-board .board-side,
+.is-guided-board .board-title-row,
+.is-guided-board .board-command-row,
+.is-guided-board #boardStatus,
+.is-guided-board #boardPlayBtn {
+  display: none;
+}
+.is-guided-board .board-workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+.is-guided-board #boardSvg {
+  max-height: min(64vh, calc(100vh - 220px));
+  background: #ffffff;
+}
+.interactive-board {
+  --board-canvas: #ffffff;
+  --board-island: #ffffff;
+  --board-ink: #111827;
+  --board-muted: #374151;
+  --board-faint: #6b7280;
+  --board-accent: #6698ff;
+  --board-teal: #2dd4bf;
+  --board-line: #eeeeee;
+  --board-shadow: 0 0 16px #00000014;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  font-size: 16px;
+}
+.interactive-board *,
+.interactive-board *::before,
+.interactive-board *::after { box-sizing: border-box; }
+.interactive-board button,
+.interactive-board input,
+.interactive-board select { font: inherit; }
+.interactive-board button { cursor: pointer; }
+.interactive-board button:disabled { cursor: not-allowed; opacity: .45; }
+.interactive-board button:focus-visible,
+.interactive-board input:focus-visible,
+.interactive-board select:focus-visible,
+.interactive-board summary:focus-visible,
+.interactive-board [tabindex]:focus-visible {
+  outline: 3px solid var(--board-accent);
+  outline-offset: 3px;
+}
+.board-heading-row,
+.board-title-row,
+.board-toolbar,
+.board-playback-row,
+.board-selection-row,
+.board-command-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.board-heading-row { justify-content: space-between; align-items: flex-start; }
+.board-heading-row h2 { margin: 0; }
+.board-heading-row p { margin: 4px 0 0; max-width: 72ch; color: var(--muted); }
+.board-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  color: var(--accent-2);
+  font-size: .82rem;
+  font-weight: 750;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.board-live-badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 12px currentColor;
+}
+.board-title-row {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.board-title-row label { font-weight: 700; }
+#boardTitle {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 520px;
+}
+.board-toolbar {
+  padding: 8px;
+  border: 1px solid var(--board-line);
+  border-radius: 8px;
+  background: var(--board-island);
+  box-shadow: var(--board-shadow);
+  color: var(--board-ink);
+}
+.board-tool-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-right: 8px;
+  border-right: 1px solid var(--board-line);
+}
+.board-tool-group:last-child { padding-right: 0; border-right: 0; }
+.board-toolbar button,
+.board-playback-row button,
+.board-selection-row button,
+.board-command-row button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--board-ink);
+  box-shadow: none;
+  transition: background-color 160ms ease-out, color 160ms ease-out, transform 160ms ease-out;
+}
+.board-toolbar button:hover,
+.board-playback-row button:hover,
+.board-selection-row button:hover,
+.board-command-row button:hover { background: #edf2ff; transform: translateY(-1px); }
+.board-toolbar button:active,
+.board-playback-row button:active,
+.board-selection-row button:active,
+.board-command-row button:active { transform: translateY(0); }
+.board-toolbar button[aria-pressed="true"] {
+  background: #dfe8ff;
+  color: #1d2b4f;
+  border-color: #b9cbff;
+}
+.board-tool-group-label {
+  padding: 0 4px;
+  color: var(--board-muted);
+  font-size: .78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.board-color-input { width: 44px; min-height: 36px; padding: 2px; border: 1px solid #dddddd; border-radius: 6px; background: #ffffff; }
+.board-width-input { width: 72px; min-height: 36px; }
+#boardTextValue {
+  flex: 1 1 150px;
+  min-width: 120px;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid #dddddd;
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--board-ink);
+}
+.board-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 280px);
+  align-items: start;
+  gap: 16px;
+  min-width: 0;
+}
+.board-canvas-column { min-width: 0; }
+.board-canvas-island {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--board-line);
+  border-radius: 8px;
+  background: var(--board-canvas);
+  box-shadow: var(--board-shadow);
+}
+#boardSvg {
+  background: #ffffff;
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  min-height: 260px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#boardSvg text { user-select: none; -webkit-user-select: none; }
+.board-element { cursor: pointer; transform-box: fill-box; transform-origin: center; }
+.board-type-bar { transform-origin: center bottom; }
+.board-element.is-selected .board-node-shape,
+.board-element.is-selected > rect,
+.board-element.is-selected > ellipse,
+.board-element.is-selected > circle {
+  stroke: #333333;
+  stroke-width: 6;
+}
+.board-element.is-selected { filter: drop-shadow(0 0 8px #6698ff88); }
+.board-canvas-help {
+  margin: 8px 4px 0;
+  color: var(--muted);
+  font-size: .84rem;
+}
+.board-narration-progress {
+  overflow: hidden;
+  height: 5px;
+  background: #e4e7ed;
+}
+#boardSpeechProgress {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--board-accent);
+  transition: width 100ms linear;
+}
+.board-side {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
+}
+.board-side section { min-width: 0; }
+.board-side h3 { margin: 0 0 8px; font-size: .94rem; }
+.board-narration-caption {
+  min-height: 76px;
+  margin: 0;
+  color: var(--ink);
+  line-height: 1.6;
+}
+.is-guided-board .board-narration-caption {
+  min-height: 0;
+  padding: .85rem 1.15rem;
+  background: #fff;
+  color: #000;
+  border: 1px solid #d9dee7;
+  border-radius: .65rem;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.is-guided-board .board-narration-caption:empty { display: none; }
+#boardStepIndicator { display: block; margin-top: 8px; color: var(--accent-2); font-size: .82rem; font-weight: 700; }
+#boardAudioMount audio { width: 100%; margin-top: 8px; }
+#boardAudioStatus { margin: 6px 0 0; font-size: .82rem; }
+.board-selection-row { align-items: flex-start; }
+#boardSelection {
+  flex: 1 1 100%;
+  min-width: 0;
+  color: var(--muted);
+  font-size: .84rem;
+  overflow-wrap: anywhere;
+}
+.board-history-list {
+  display: grid;
+  gap: 4px;
+  max-height: 330px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+.board-history-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+}
+.board-history-item.is-current { border-bottom-color: var(--accent-2); }
+.board-history-restore {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  box-shadow: none;
+}
+.board-history-restore:hover { background: var(--spot); }
+.board-history-restore strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; }
+.board-history-restore span { color: var(--muted); font-size: .75rem; }
+.board-history-delete {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.25rem;
+  box-shadow: none;
+}
+.board-history-delete:hover { color: var(--danger-ink); background: var(--danger-bg); }
+#boardHistoryEmpty { margin: 0; color: var(--muted); font-size: .86rem; }
+.board-playback-row {
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.board-playback-row #boardPlayBtn { background: var(--accent); color: var(--accent-ink); }
+.board-playback-row #boardPlayBtn:hover { background: var(--accent-2); }
+.board-command-dock {
+  display: grid;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.board-command-row { flex-wrap: nowrap; }
+#boardCommand { flex: 1 1 240px; min-width: 0; }
+.board-command-row .primary { flex: 0 0 auto; }
+.board-command-examples { color: var(--muted); font-size: .88rem; }
+.board-command-examples summary { cursor: pointer; color: var(--ink); }
+.board-command-examples ul { margin-bottom: 0; padding-left: 20px; }
+.board-command-examples code { overflow-wrap: anywhere; }
+#boardStatus { min-height: 1.6em; margin: 0; color: var(--accent-2); font-size: .88rem; }
+
+#boardChapterOutline {
+  margin-block: .65rem;
+  padding: .65rem .85rem;
+  border: 1px solid var(--line, #b9c5d6);
+  border-radius: .65rem;
+}
+#boardChapterOutline summary { cursor: pointer; line-height: 1.5; }
+#boardChapterOutline > summary { font-size: 1rem; font-weight: 700; }
+#boardChapterSections { margin-top: .4rem; font-size: .9rem; overflow-wrap: anywhere; }
+#boardChapterSections details { margin-block: .35rem; }
+#boardChapterSections ul { padding-inline-start: 1.25rem; }
+#boardChapterSections p { margin-block: .35rem .75rem; }
+.interactive-board[data-narration-state="playing"] .board-live-badge { color: var(--accent); }
+.interactive-board[data-narration-state="paused"] .board-live-badge { color: var(--muted); }
+.interactive-board[data-narration-state="complete"] .board-live-badge { color: var(--accent-2); }
+
+@media (max-width: 1100px) {
+  .board-workspace { grid-template-columns: minmax(0, 1fr); }
+  .board-side { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-left: 0; border-left: 0; }
+  #boardHistoryDock { grid-column: 1 / -1; }
+  .board-history-list { max-height: 240px; }
+}
+@media (max-width: 640px) {
+  .interactive-board { gap: 12px; font-size: 14px; }
+  .board-heading-row { display: grid; }
+  .board-title-row { align-items: stretch; }
+  .board-title-row label { flex: 1 1 100%; }
+  #boardTitle { max-width: none; min-height: 44px; }
+  .board-tool-group { flex: 1 1 100%; padding: 0 0 8px; border-right: 0; border-bottom: 1px solid var(--board-line); }
+  .board-tool-group:last-child { padding-bottom: 0; border-bottom: 0; }
+  .board-toolbar button,
+  .board-playback-row button,
+  .board-selection-row button,
+  .board-command-row button { min-height: 44px; }
+  .board-color-input,
+  .board-width-input,
+  #boardTextValue { min-height: 44px; }
+  #boardSvg { min-height: 210px; }
+  .board-side { grid-template-columns: minmax(0, 1fr); }
+  #boardHistoryDock { grid-column: auto; }
+  .board-command-row { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .board-command-row .primary { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .interactive-board *,
+  .interactive-board *::before,
+  .interactive-board *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+}
+
+/* Keep the avatar in the teacher's corner without reserving a row for it. */
+.is-guided-board .board-heading-row {
+  position: relative;
+  min-height: 0 !important;
+  padding-inline-end: 0 !important;
+  margin-block: 0 !important;
+}
+.is-guided-board #boardAvatarMount {
+  position: fixed !important;
+  inset-block-start: auto !important;
+  inset-block-end: 1.25rem !important;
+  inset-inline-end: 1.25rem !important;
+  inset-inline-start: auto !important;
+  z-index: 95 !important;
+  width: auto !important;
+  max-width: min(44vw, 15.5rem) !important;
+  pointer-events: auto;
+}
+.is-guided-board #boardAvatarMount .professor-avatar-dock {
+  max-width: 100%;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 1rem;
+  padding: .55rem .7rem .65rem;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.4);
+  backdrop-filter: blur(10px);
+  overflow: visible !important;
+}
+.is-guided-board #boardRoadmapMount {
+  margin-top: .35rem;
+  padding-left: 0;
+}
+.api-keys-details {
+  margin-top: .75rem;
+  padding: .65rem .8rem;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: .75rem;
+  background: rgba(15, 23, 42, 0.25);
+}
+.api-keys-grid,
+.agent-routing-grid {
+  display: grid;
+  gap: .55rem;
+  margin-top: .55rem;
+}
+.api-provider-card {
+  padding: .55rem .7rem;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: .65rem;
+  background: rgba(15, 23, 42, 0.35);
+}
+.api-provider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .4rem;
+  flex-wrap: wrap;
+}
+.api-key-status {
+  font-size: .78rem;
+  padding: .15rem .5rem;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+}
+.api-key-status.is-configured {
+  background: #dcfce7;
+  color: #166534;
+  font-weight: 700;
+}
+.api-key-row,
+.curated-voice-bar {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  flex-wrap: wrap;
+}
+.api-key-input {
+  flex: 1 1 11rem;
+  min-width: 8rem;
+}
+.agent-routing-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: .5rem;
+}
+.is-guided-board #boardSvg {
+  max-height: min(72vh, max(280px, calc(100dvh - 11rem)));
+}
+
+#interactiveBoard:fullscreen {
+  overflow: auto;
+  background: var(--bg, #0a0d16);
+  padding: clamp(.6rem, 2vw, 1.5rem);
+}
+#interactiveBoard .board-playback-row {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+
+.is-chapter-quiz .board-workspace,
+.is-chapter-quiz #boardChapterOutline,
+.board-quiz [hidden] {
+  display: none !important;
+}
+.board-quiz {
+  background: #ffffff !important;
+  color: #111827 !important;
+  border: 1px solid #cbd5e1;
+  border-radius: 1rem;
+  min-height: min(58dvh, 34rem);
+  padding: clamp(1rem, 3vw, 2.25rem);
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.08);
+}
+.board-quiz h2,
+.board-quiz h3,
+.board-quiz p,
+.board-quiz strong,
+.board-quiz legend,
+.board-quiz label,
+.board-quiz span,
+.board-quiz li,
+.board-quiz small {
+  color: #111827 !important;
+  text-shadow: none !important;
+}
+.board-quiz .quiz-question-card,
+.board-quiz fieldset {
+  max-width: 54rem;
+  color: #111827 !important;
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: .85rem;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.board-quiz .quiz-question-card legend,
+.board-quiz fieldset legend {
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: #0f172a !important;
+  padding: 0 .35rem;
+}
+.board-quiz .quiz-option-row {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  color: #111827 !important;
+  background: #ffffff !important;
+  border: 1.5px solid #cbd5e1 !important;
+  border-radius: .65rem;
+  padding: .65rem .9rem;
+  margin-block: .45rem;
+  cursor: pointer;
+}
+.board-quiz .quiz-option-row:hover {
+  background: #eff6ff !important;
+  border-color: #2563eb !important;
+}
+.board-quiz .quiz-option-row:has(input:checked) {
+  background: #dbeafe !important;
+  border-color: #1d4ed8 !important;
+}
+.board-quiz .quiz-option-row input[type="radio"] {
+  accent-color: #1d4ed8;
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: 0 0 auto;
+}
+.board-quiz button {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border: 1px solid #94a3b8 !important;
+  font-weight: 600;
+}
+.board-quiz button.primary,
+.board-quiz #submitQuiz {
+  background: #1d4ed8 !important;
+  color: #ffffff !important;
+  border-color: #1e40af !important;
+}
+.board-quiz #quizResults {
+  background: #f8fafc !important;
+  color: #111827 !important;
+  border: 1px solid #cbd5e1;
+  border-radius: .85rem;
+  padding: 1rem;
+  margin-top: 1rem;
+}
+.board-quiz-navigation {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  margin-block: 1rem;
+  flex-wrap: wrap;
+}
+
+#boardSourceFigures {
+  margin-block: .5rem;
+}
+#boardSourceFiguresList details {
+  padding: .5rem;
+}
+#boardSourceFiguresList img {
+  display: block;
+  max-width: min(100%, 52rem);
+  max-height: 60vh;
+  margin: .75rem auto;
+  object-fit: contain;
+}
+
+#boardSourceTables {
+  margin-block: .5rem;
+}
+.board-source-table-scroll {
+  overflow-x: auto;
+  margin: .8rem 0;
+}
+#boardSourceTables table {
+  width: 100%;
+  border-collapse: collapse;
+  color: #15181f;
+  background: #fff;
+}
+#boardSourceTables caption {
+  text-align: start;
+  padding: .5rem .75rem;
+  color: inherit;
+  background: #e9effa;
+}
+#boardSourceTables th,
+#boardSourceTables td {
+  border: 1px solid #b6c2d6;
+  padding: .5rem .75rem;
+  text-align: start;
+}
+#boardSourceTables th {
+  background: #dce7f8;
+}
+
+#boardNarrationFigure {
+  margin: 0;
+  padding: .65rem;
+  background: #fff;
+  color: #15181f;
+  border-radius: .6rem;
+  min-width: 0;
+}
+#boardNarrationFigure[hidden] { display: none; }
+#boardNarrationFigure img {
+  display: block;
+  width: 100%;
+  max-height: 52vh;
+  object-fit: contain;
+}
+#boardNarrationFigure figcaption {
+  margin-block-start: .35rem;
+}
+@media (min-width: 920px) {
+  .board-canvas-column:has(#boardNarrationFigure:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, .68fr);
+    align-items: start;
+    gap: .5rem;
+  }
+  .board-canvas-column:has(#boardNarrationFigure:not([hidden])) > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+}
+
+.board-preparation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  border-radius: .75rem;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #111827;
+  padding: .85rem 1.25rem;
+  margin-block: .4rem;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+}
+.board-preparation p {
+  font-size: clamp(1rem, 1.4vw, 1.2rem);
+  font-weight: 600;
+  margin: 0;
+}
+.is-preparing-classroom .board-workspace,
+.is-preparing-classroom #boardChapterOutline,
+.is-preparing-classroom #boardSourceFigures,
+.is-preparing-classroom #boardSourceTables {
+  display: none !important;
+}
+#boardReaderMount:empty { display: none; }
+#boardReaderMount {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  margin-top: .75rem;
+}
+#boardReaderMount > #reader {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+#interactiveBoard {
+  overflow-x: clip;
+}
+#interactiveBoard:fullscreen {
+  overflow-y: auto;
+  overflow-x: clip;
+  padding: 1rem 1.25rem;
+}
+
+.is-guided-board .board-heading-row:has(#professorAvatarDock:not([hidden])) {
+  min-height: 0;
+}
+.is-guided-board #boardAvatarMount .avatar-stage {
+  height: 4.1rem;
+}
+.is-guided-board #boardAvatarMount .avatar-portrait-frame {
+  width: 4.1rem;
+  height: 4.1rem;
+}
+.is-guided-board #boardAvatarMount .avatar-state-badge {
+  display: inline-flex !important;
+  font-size: .75rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin-bottom: .2rem;
+}
+.is-guided-board #boardAvatarMount .avatar-controls {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: .3rem;
+  justify-content: center;
+}
+.is-guided-board #boardAvatarMount #avatarFlipCornerBtn,
+.is-guided-board #boardAvatarMount #avatarCompactBtn,
+.is-guided-board #boardAvatarMount #avatarStyleBtn,
+.is-guided-board #boardAvatarMount #avatarUploadBtn {
+  display: none;
+}
+.board-preparation #boardPreparationStatus {
+  color: #15181f;
+}
+
+
+/* Modes IA (Local / Hybride / Qualité supérieure) & Budget */
+.ai-mode-cards {
+  display: grid;
+  gap: .55rem;
+  margin-block: .65rem;
+}
+.ai-mode-card {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: .75rem;
+  padding: .7rem .85rem;
+  border-radius: .75rem;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.35);
+  cursor: pointer;
+}
+.ai-mode-card:has(input:checked) {
+  border-color: #22c55e;
+  background: rgba(34, 197, 94, 0.1);
+}
+.mode-pill {
+  font-style: normal;
+  font-size: .76rem;
+  font-weight: 700;
+  padding: .2rem .55rem;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+}
+.mode-pill.is-free {
+  background: #dcfce7;
+  color: #166534;
+}
+.ai-budget-box {
+  display: grid;
+  gap: .5rem;
+  margin-top: .5rem;
+}
+.ai-budget-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.ai-budget-row input[type="number"] {
+  width: 6rem;
+}
+
+/* V3.2 — opaque quiz surfaces. Keep foreground and surface in the same scope. */
+html :is(#boardQuizMount,#readerQuizBody,#quizResults,#quizQuestions,#boardQuizNavigation) {
+  --paper:#fff; --panel:#eff5fc; --text:#102038; --accent:#124c96;
+  --good:#006346; --bad:#952b24; --edge:#657b96;
+}
+html:is([data-theme=night],[data-theme=originkit]) :is(#boardQuizMount,#readerQuizBody,#quizResults,#quizQuestions,#boardQuizNavigation) {
+  --paper:#101c31; --panel:#1b304c; --text:#f2f7ff; --accent:#93d8ff;
+  --good:#83f5c6; --bad:#ffb4a9; --edge:#90a9c8;
+}
+html body :is(#boardQuizMount,#readerQuizBody,#quizResults,#quizQuestions,#boardQuizNavigation) {
+  background:var(--paper)!important; color:var(--text)!important;
+  overflow-wrap:anywhere; min-width:0;
+  & :is(h2,h3,h4,p,span,small,strong,li,legend,label,div,article,fieldset,ul,ol) {
+    color:var(--text)!important; text-shadow:none!important; opacity:1!important;
+    min-width:0; white-space:normal; overflow-wrap:anywhere;
+  }
+  & :is(.quiz-debrief-card,.quiz-result-card,.quiz-question-card,.quiz-live-progress,.quiz-score-banner,.debrief-mistake-item,.exam-mode-banner,.debrief-score-pill,.quiz-axis-pill,.quiz-opt-letter) {
+    background:var(--panel)!important; border-color:var(--edge)!important;
+  }
+  & :is(.debrief-section,.quiz-option-row,.debrief-badge,.quiz-verdict) {
+    background:var(--paper)!important; border-color:var(--edge)!important;
+  }
+  & :is(.debrief-badge,.debrief-score-pill,.quiz-score-banner,.debrief-weak-pages) {color:var(--accent)!important}
+  & :is(.quiz-correct,.debrief-strengths h4,.debrief-diff span:last-child) {color:var(--good)!important}
+  & :is(.quiz-incorrect,.debrief-weaknesses h4,.debrief-diff span:first-child) {color:var(--bad)!important}
+  & button, & button span {background:#174d9d!important;color:white!important;border-color:#9ecaff!important;white-space:normal;height:auto}
+  & button:disabled {opacity:1!important;background:#455568!important}
+  & :is(button,input):focus-visible {outline:3px solid var(--accent);outline-offset:3px}
+  & label:has(input:checked) {outline:2px solid var(--accent)}
+  & input[type=radio] {accent-color:var(--accent)}
+  & .quiz-live-progress-fill {background:var(--accent)!important}
+}
+@media(max-width:700px){.debrief-diff{display:grid;grid-template-columns:1fr}.debrief-head{flex-wrap:wrap}}
+html body #status:not(:empty) {color:#f5faff!important;background:#162b46!important}
+
+
+/* Reserve space outside the lesson and quiz, including when the page scrolls. */
+body:has(#interactiveBoard.is-guided-board:not([hidden])) {
+  --teacher-width:clamp(184px,16vw,234px);
+}
+#interactiveBoard.is-guided-board:has(#professorAvatarDock:not([hidden])) {
+  box-sizing:border-box; padding-inline-end:calc(var(--teacher-width) + 22px)!important;
+}
+#interactiveBoard.is-guided-board #boardAvatarMount {
+  position:fixed!important; inset:auto 12px 16px auto!important;
+  width:var(--teacher-width)!important;max-width:none!important;
+}
+#boardAvatarMount #professorAvatarDock {
+  box-sizing:border-box; width:100%!important; margin:0!important;
+  position:relative!important;transform:none!important; animation:none;
+}
+#boardAvatarMount #professorAvatarDock .avatar-stage {
+  height:clamp(106px,18vh,164px)!important;
+}
+#boardAvatarMount #professorAvatarDock :is(.avatar-portrait-frame,.prof-anime-canvas) {
+  width:auto!important;height:100%!important;aspect-ratio:1;max-width:100%!important;object-fit:contain;
+}
+#boardAvatarMount #professorAvatarDock .avatar-controls {flex-wrap:wrap!important}
+@media(max-width:760px),(max-height:480px) {
+  #interactiveBoard.is-guided-board:has(#professorAvatarDock:not([hidden])) {padding-inline-end:0!important}
+  #interactiveBoard.is-guided-board #boardAvatarMount {position:static!important;width:100%!important}
+  #boardAvatarMount #professorAvatarDock:not([hidden]) {display:flex!important;align-items:center;justify-content:center;flex-wrap:wrap}
+  #boardAvatarMount #professorAvatarDock .avatar-stage {height:76px!important;width:80px}
+}
+
+
+/* Filters create a containing block for fixed descendants. */
+body main:has(#interactiveBoard.is-guided-board:not([hidden])),
+body #interactiveBoard.is-guided-board, body #interactiveBoard.is-guided-board .board-heading-row {
+  backdrop-filter:none!important; filter:none!important; transform:none!important;
+  contain:none!important; will-change:auto!important; perspective:none!important;
+}
+html body #boardQuizMount #quizResults {background:var(--paper)!important;color:var(--text)!important}
+#boardQuizMount #quizResults:empty {display:none}
+html body #boardQuizMount input[type=radio] {outline:1px solid var(--edge);border-radius:50%}
+
+
+#agentRoutingGrid .agent-routing-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.35rem;padding:.45rem;border-bottom:1px solid #70829b}
+#agentRoutingGrid .agent-routing-row :is(select,input){min-width:0;width:100%;max-width:100%}
+#agentRoutingGrid .agent-routing-row small {grid-column:1/-1;overflow-wrap:anywhere}
+
+
+/* Keep the title and controls in the layout when the preparation banner closes. */
+#interactiveBoard.is-guided-board {
+  align-content: start;
+}
+#interactiveBoard.is-guided-board .board-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-block-end: .35rem;
+}
+.board-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+.board-heading-actions #boardReturn { margin-top: 0; }
+#interactiveBoard.is-guided-board #boardRoadmapMount { margin-top: 0; }
+#interactiveBoard.is-guided-board #boardSvg { min-height: 0; }
+
+
+/* R2 P0 (AUD-P2D-02): guided classroom opens the complete whiteboard in the viewport.
+   Summary/chapter map/source reader stay available on demand (Sommaire toggle / Retour au cours). */
+.board-plan-toggle { display: none; }
+#interactiveBoard.is-guided-board .board-plan-toggle { display: inline-flex; align-items: center; }
+#interactiveBoard.is-guided-board #boardRoadmapMount,
+#interactiveBoard.is-guided-board #boardChapterOutline,
+#interactiveBoard.is-guided-board #boardReaderMount {
+  display: none !important;
+}
+#interactiveBoard.is-guided-board.show-board-plan #boardRoadmapMount,
+#interactiveBoard.is-guided-board.show-board-plan #boardChapterOutline {
+  display: block !important;
+  flex: 0 0 auto;
+}
+#interactiveBoard.is-guided-board {
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+  height: calc(100dvh - 5rem);
+  max-height: calc(100dvh - 5rem);
+  overflow: hidden;
+  padding-block: .35rem .75rem;
+  align-content: stretch;
+}
+/* Round 6 AUD-FINAL-03: keep the guided classroom viewport-fitted in every
+   lesson state (plan, quiz, understanding) so the board never grows below the
+   viewport. Secondary panels scroll inside their own bounded area. */
+#interactiveBoard.is-guided-board.show-board-plan,
+#interactiveBoard.is-guided-board.is-chapter-quiz,
+#interactiveBoard.is-guided-board:has(#boardQuizMount:not([hidden])),
+#interactiveBoard.is-guided-board:has(#boardUnderstanding:not([hidden])) {
+  height: calc(100dvh - 5rem);
+  max-height: calc(100dvh - 5rem);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+#interactiveBoard.is-guided-board:fullscreen,
+#interactiveBoard.is-guided-board:fullscreen:has(#boardQuizMount:not([hidden])),
+#interactiveBoard.is-guided-board:fullscreen:has(#boardUnderstanding:not([hidden])) {
+  height: 100dvh;
+  max-height: 100dvh;
+  padding-block: .35rem .65rem;
+}
+#interactiveBoard.is-guided-board #boardQuizMount:not([hidden]) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+#interactiveBoard.is-guided-board #boardUnderstanding:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem .6rem;
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  padding: .35rem .6rem;
+  border-radius: .7rem;
+  background: rgba(15, 23, 42, .55);
+  border: 1px solid rgba(148, 163, 184, .35);
+}
+#interactiveBoard.is-guided-board #boardUnderstanding p { margin: 0; font-size: .88rem; font-weight: 600; }
+#interactiveBoard.is-guided-board #boardUnderstanding label { font-size: .78rem; }
+#interactiveBoard.is-guided-board #boardOwnAnswer { flex: 1 1 14rem; min-height: 2.2rem; max-height: 4.2rem; }
+#interactiveBoard.is-guided-board #boardUnderstanding button { min-height: 2.1rem; }
+#interactiveBoard.is-guided-board .board-heading-row,
+#interactiveBoard.is-guided-board #boardPreparation { flex: 0 0 auto; }
+#interactiveBoard.is-guided-board .board-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .45rem;
+}
+#interactiveBoard.is-guided-board .board-canvas-column {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+}
+#interactiveBoard.is-guided-board .board-canvas-island {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+#interactiveBoard.is-guided-board #boardSvg {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  aspect-ratio: auto;
+  background: #ffffff;
+}
+#interactiveBoard.is-guided-board.show-board-plan #boardSvg {
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: min(70vh, 720px);
+}
+
+main:has(> #interactiveBoard.is-guided-board:not([hidden])) {
+  margin-bottom: 0 !important;
+  padding-bottom: .25rem !important;
+}
+#interactiveBoard.is-guided-board #boardNarrationCaption {
+  max-height: 3.4em;
+  overflow: auto;
+  flex: 0 0 auto;
+}
+#interactiveBoard.is-guided-board #boardAudioMount { flex: 0 0 auto; }
+
+/* R2 P0 adjustment: roadmap stays visible compact (existing contract); reader remains in DOM
+   below the viewport-fitted board panel; summary can be hidden via the Sommaire toggle. */
+#interactiveBoard.is-guided-board { overflow: visible !important; }
+#interactiveBoard.is-guided-board #boardRoadmapMount { display: block !important; flex: 0 0 auto; }
+#interactiveBoard.is-guided-board #boardReaderMount {
+  display: block !important;
+  position: absolute !important;
+  top: calc(100% + .75rem) !important;
+  left: 0; right: 0; width: 100%;
+  margin-top: 0 !important;
+}
+#interactiveBoard.is-guided-board.board-plan-hidden #boardRoadmapMount { display: none !important; }
+
+#interactiveBoard.is-guided-board {
+  gap: .35rem;
+  padding-block: .2rem .5rem;
+}
+#interactiveBoard.is-guided-board .board-heading-row { padding-block: 0; }
+#interactiveBoard.is-guided-board #boardRoadmapMount { padding: 0; margin: 0; }
+#interactiveBoard.is-guided-board #readerRoadmapDock {
+  margin: 0;
+  padding: .22rem .55rem;
+  border-radius: .6rem;
+  border-width: 1px;
+}
+#interactiveBoard.is-guided-board #readerRoadmapDock .reader-visual-head { gap: .35rem; }
+#interactiveBoard.is-guided-board #readerRoadmapDock .roadmap-title-wrap strong { font-size: .82rem; }
+#interactiveBoard.is-guided-board #readerRoadmapDock .teaching-mini-btn {
+  padding: .1rem .42rem;
+  font-size: .72rem;
+}
+#interactiveBoard.is-guided-board .board-canvas-column { gap: .3rem; }
+#interactiveBoard.is-guided-board #boardNarrationCaption { max-height: 2.6em; }
+#interactiveBoard.is-guided-board #boardAudioMount audio { height: 36px; }
+
+#interactiveBoard.is-guided-board #boardChapterOutline {
+  display: block !important;
+  flex: 0 0 auto;
+  margin: 0;
+}
+#interactiveBoard.is-guided-board #boardChapterOutline > summary {
+  padding: .08rem .35rem;
+  font-size: .78rem;
+}
+#interactiveBoard.is-guided-board.board-plan-hidden #boardChapterOutline { display: none !important; }
+
+#interactiveBoard.is-guided-board #readerRoadmapDock {
+  padding: .1rem .45rem;
+}
+#interactiveBoard.is-guided-board #readerRoadmapDock .reader-visual-head {
+  margin: 0;
+  padding: 0;
+  line-height: 1.15;
+  min-height: 0;
+}
+#interactiveBoard.is-guided-board #boardChapterOutline > summary {
+  padding: .04rem .3rem;
+  line-height: 1.2;
+}
+#interactiveBoard.is-guided-board #boardNarrationCaption { max-height: 2.1em; }
+#interactiveBoard.is-guided-board #boardAudioMount audio { height: 28px; }
+
+/* CL-R8-15: progressive lesson plan shown before the first segment, item highlighted on audible playback. */
+#boardProgressivePlan.board-progressive-plan {
+  /* One line inside the playback row: horizontal space only, the drawing keeps its height. */
+  margin: 0; padding: 0 .4rem 0 1.4rem; display: flex; flex-wrap: nowrap; gap: 1.2rem;
+  flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; white-space: nowrap;
+  font-size: .82rem; line-height: 1.3; color: #475569;
+}
+#boardProgressivePlan.board-progressive-plan::-webkit-scrollbar { display: none; }
+#boardProgressivePlan[hidden] { display: none; }
+#boardProgressivePlan li[data-state="active"] { color: #1d4ed8; font-weight: 600; }
+#boardProgressivePlan li[data-state="done"] { color: #64748b; text-decoration: line-through; text-decoration-color: #cbd5e1; }
+
+/* Owner 2026-12-22 (video 10): the board takes the whole width; the professor is a small
+   floating window over a corner of the board, which the learner can drag anywhere. */
+#interactiveBoard.is-guided-board:has(#professorAvatarDock:not([hidden])) { padding-inline-end: 0 !important; }
+#interactiveBoard.is-guided-board #boardAvatarMount { --teacher-width: clamp(150px, 11vw, 190px); cursor: grab; touch-action: none; }
+#interactiveBoard.is-guided-board #boardAvatarMount.is-dragging { cursor: grabbing; opacity: .92; }
+#interactiveBoard.is-guided-board #boardAvatarMount #professorAvatarDock .avatar-stage { height: clamp(90px, 14vh, 130px) !important; }
+#interactiveBoard.is-guided-board #boardAvatarMount #professorAvatarDock { box-shadow: 0 10px 28px rgba(2, 6, 23, .45); }
+@media (max-width: 760px), (max-height: 480px) {
+  #interactiveBoard.is-guided-board #boardAvatarMount { cursor: auto; }
+}
+/* Agent 4 (owner video 11): the subtitle shows two whole lines, never a half-cut one. */
+#interactiveBoard.is-guided-board #boardNarrationCaption {
+  line-height: 1.35 !important; padding: .3rem .9rem !important; box-sizing: content-box;
+  max-height: calc(2 * 1.35em) !important; overflow-y: auto;
+}
+
+/* Owner video 12 (22 Dec, 23:03): outside full screen the avatar, fixed in the bottom-right
+   corner, covered the end of the caption and the « Poser ma question » / « Passer au quiz »
+   buttons. Those rows keep the avatar's width free on their right. */
+.is-guided-board #boardUnderstanding,
+.is-guided-board #boardNarrationCaption {
+  padding-inline-end: min(44vw, 15.5rem) !important;
+}

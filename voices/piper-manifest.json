@@ -1,0 +1,55 @@
+{
+  "schema": "professoria.voice-manifest/1",
+  "purpose": "Pinned local Piper runtime and voice models (R8-L1-CLOSURE, CL-R8-01). Files are verified by SHA256 before use; a mismatch is refused.",
+  "package": {
+    "name": "piper-tts",
+    "version": "1.9.1",
+    "requirement": "piper-tts==1.9.1",
+    "wheel": "piper_tts-1.9.1-cp39-abi3-win_amd64.whl",
+    "wheel_sha256": "0bd30481bbdddb5f1f4744986fed02951e73b994c03685070dd0f379f8525e54",
+    "licence": "GPL-3.0-or-later (package metadata). Used as an installed library; not vendored or redistributed by this repository."
+  },
+  "models": [
+    {
+      "id": "fr_FR-siwis-medium",
+      "language": "fr",
+      "role": "local French teaching voice (Piper Siwis)",
+      "file": "fr_FR-siwis-medium.onnx",
+      "size": 63221984,
+      "sha256": "b1d946fd68d0347155fa59bce0a018924abbef3c1561181db45ca463d83963ef",
+      "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx",
+      "licence": "Dataset SIWIS French Speech Synthesis Database, licence CC-BY 4.0 (official MODEL_CARD at the pinned revision). Attribution required if redistributed."
+    },
+    {
+      "id": "fr_FR-siwis-medium-config",
+      "language": "fr",
+      "file": "fr_FR-siwis-medium.onnx.json",
+      "size": 6369,
+      "sha256": "3b3efdbcdcae930c40d8255527170ec5c87bf05e510b67f53d75fd028df40f43",
+      "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx.json"
+    },
+    {
+      "id": "en_US-lessac-medium",
+      "language": "en",
+      "role": "local English teaching voice (Piper Lessac)",
+      "file": "en_US-lessac-medium.onnx",
+      "size": 63201294,
+      "sha256": "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
+      "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+      "licence": "Dataset Blizzard Challenge 2013 Lessac corpus; licence https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html (official MODEL_CARD). Corpus licence is non-commercial research/education: treat the voice as NON-COMMERCIAL until the owner reviews it."
+    },
+    {
+      "id": "en_US-lessac-medium-config",
+      "language": "en",
+      "file": "en_US-lessac-medium.onnx.json",
+      "size": 4885,
+      "sha256": "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0",
+      "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json"
+    }
+  ],
+  "source": {
+    "repository": "https://huggingface.co/rhasspy/piper-voices",
+    "revision": "890beba2eedb4aa016bdea94cd4f8b0b47dfd359",
+    "verified": "2026-12-17: X-Linked-ETag (LFS SHA256) of both .onnx files at this revision equals the pinned sha256; the v1.0.0 tag carries an OLDER siwis model (63201294 bytes, 641d1ab0...) and must not be used."
+  }
+}

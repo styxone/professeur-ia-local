@@ -1,0 +1,11 @@
+﻿{
+    "repo":  "styxone/professeur-ia-local",
+    "author":  "styxone",
+    "author_url":  "https://github.com/styxone",
+    "license":  "MIT",
+    "branch":  "main",
+    "commit":  "138c10384558bd068630faf215e266ec601b9370",
+    "short_commit":  "138c103",
+    "message":  "Polish Studio UI graphics, eliminate CSP inline style, and upgrade interactive Quiz Studio cards",
+    "date":  "2026-12-09T02:16:22.5903769-05:00"
+}

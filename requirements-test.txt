@@ -1,0 +1,3 @@
+# Test-only dependencies for the regression and browser gates (R8-L1-CLOSURE).
+pytest>=8,<10
+playwright==1.65.2

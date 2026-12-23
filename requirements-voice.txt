@@ -1,1 +1,4 @@
 faster-whisper>=1.1,<2
+# Local neural voices (CL-R8-01). GPL-3.0-or-later; installed as a library, not redistributed.
+# Models are pinned and verified by voices/piper-manifest.json + scripts/install_voices.py.
+piper-tts==1.9.1

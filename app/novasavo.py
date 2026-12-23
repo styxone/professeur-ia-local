@@ -1,4 +1,6 @@
 """NovaSavo (novasavo.com) free French courses catalog, course importer, account login & certificates sync."""
+import html
+import os
 from html import unescape
 from http.cookiejar import CookieJar
 import re
@@ -399,6 +401,19 @@ def parse_course_page(url, html_text):
     body = body_m.group(1) if body_m else html_text
     body = re.sub(r"<(script|style|noscript|svg|nav|footer|form)[^>]*>.*?</\1>", "\n", body, flags=re.S | re.I)
 
+    # Agent 2 (owner video 8): FAQ questions sit in <details><summary> blocks that the
+    # paragraph extraction ignored, so only the answers survived ("Parce que rien…"). Each
+    # question is now kept with its answer as one paragraph.
+    def _faq_pair(match):
+        question = _clean_text(match.group(1))
+        answer = _clean_text(match.group(2))
+        if not question or not answer:
+            return "\n"
+        return f"<p>{html.escape(question)} {html.escape(answer)}</p>"
+
+    body = re.sub(r"<details[^>]*>\s*<summary[^>]*>(.*?)</summary>(.*?)</details>", _faq_pair,
+                  body, flags=re.S | re.I)
+
     # Split into structured chapters on h2 / h3 headings
     parts = re.split(r"(<h[23][^>]*>.*?</h[23]>)", body, flags=re.S | re.I)
     sections = []
@@ -454,8 +469,10 @@ def parse_course_page(url, html_text):
         if fallback:
             sections = [{"title": title, "text": fallback}]
 
-    # Append a dedicated certification/exam guide page at the end so the learner can finish on NovaSavo
-    sections.append({
+    # The exam guide is not course content (owner video 8): it is kept in the source
+    # metadata (exam_url) shown by the interface, not appended as a page to teach.
+    if os.getenv("PROFESSEUR_NOVASAVO_EXAM_PAGE") == "1":
+      sections.append({
         "title": "Examen officiel & Certificat NovaSavo",
         "text": (
             f"Pour valider votre formation « {title} » et télécharger votre certificat officiel NovaSavo :\n"

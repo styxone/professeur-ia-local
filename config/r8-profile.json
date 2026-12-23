@@ -1,0 +1,12 @@
+{
+  "schema": "professoria.runtime-profile/1",
+  "profile": "r8-production-v1",
+  "description": "Single production-equivalent runtime configuration (CL-R8-05). Read by the app at startup, by start.ps1 and by every R8 gate and bench. An environment variable that is already set overrides a profile value and is reported as such in effective_config.",
+  "decided_by": "Claude under the owner's global R8-L1-CLOSURE authorization (2026-12-17 18:32 UTC); owner may revise. Documentary integration ON is the configuration whose latency was measured and the one that delivers grounded progressive lessons; PROFESSEUR_DOCUMENTARY_INTEGRATION=0 remains the kill switch.",
+  "env": {
+    "PROFESSEUR_DOCUMENTARY_INTEGRATION": "1",
+    "PROFESSEUR_RESOURCE_MANAGER": "1",
+    "PROFESSEUR_DOCUMENTARY_V1": "0",
+    "PROFESSEUR_VOICE_PREWARM": "1"
+  }
+}

@@ -1,7 +1,8 @@
 import json, os
 from pathlib import Path
 
-DB_PATH = Path(os.getenv('PROFESSEUR_DB', str(Path.home()/'.professeur_ia'/'data.sqlite3')))
+HOME = Path(os.getenv('PROFESSEUR_HOME', str(Path.home()/'.professeur_ia')))
+DB_PATH = Path(os.getenv('PROFESSEUR_DB', str(HOME/'data.sqlite3')))
 
 def connect():
     from .study_store import connect as study_connection

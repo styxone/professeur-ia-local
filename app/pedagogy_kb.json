@@ -1,0 +1,77 @@
+{
+  "schema": "professoria-pedagogy-kb/1",
+  "version": "1.0.0",
+  "source": "AGENT1-PEDAGOGICAL-KNOWLEDGE-BASE.md v1 (owner-approved for integration 2026-12-21)",
+  "note": "Teaching know-how only. Never a source for a factual claim about a course.",
+  "lesson_rules": {
+    "fr": [
+      "PK-09 Une seule idée nouvelle à la fois ; au plus 3 termes techniques nouveaux dans ce segment.",
+      "PK-80 Phrases courtes (20 mots au plus), une idée par phrase.",
+      "PK-22 À la première mention, donne le nom complet puis le sigle.",
+      "PK-04 Donne un exemple concret introduit par « Par exemple », tiré des extraits.",
+      "PK-14 Après l'exemple, reviens au terme exact du cours."
+    ],
+    "en": [
+      "PK-09 One new idea at a time; at most 3 new technical terms in this segment.",
+      "PK-80 Short sentences (20 words at most), one idea per sentence.",
+      "PK-22 On first mention, give the full name, then the acronym.",
+      "PK-04 Give one concrete example introduced by \"For example\", taken from the excerpts.",
+      "PK-14 After the example, come back to the exact course term."
+    ]
+  },
+  "patterns": {
+    "COMPARE": {
+      "fr": "Méthode COMPARAISON : présente chaque option avec ce qu'elle contrôle, puis quand choisir l'une ou l'autre, avec un exemple de chaque côté.",
+      "en": "Method COMPARE: present each option with what it controls, then when to choose each one, with one example for each side.",
+      "cues": ["deux approches", "tandis que", "au lieu de", "alors que", "complémentaires", "two approaches", "whereas", "instead of", "versus", " vs "]
+    },
+    "STEPS": {
+      "fr": "Méthode ÉTAPES : explique le processus dans l'ordre (d'abord, ensuite, enfin), en ne citant que les acteurs des extraits.",
+      "en": "Method STEPS: explain the process in order (first, then, finally), naming only actors from the excerpts.",
+      "cues": ["lorsqu", "ensuite", "puis", "étape", "s'inscrit", "télécharge", "when a device", "then", "step", "enrolls"]
+    },
+    "WHY": {
+      "fr": "Méthode POURQUOI : problème, conséquence, puis comment la fonctionnalité du cours le résout.",
+      "en": "Method WHY: problem, consequence, then how the course feature solves it.",
+      "cues": ["pourquoi", "permet de", "réduit", "afin de", "why", "reduces", "so that"]
+    },
+    "DEF": {
+      "fr": "Méthode DÉFINITION : nomme la notion, définis-la en une phrase, puis dis ce qu'elle n'est pas (la notion voisine des extraits).",
+      "en": "Method DEFINITION: name the concept, define it in one sentence, then say what it is not (the neighbouring concept from the excerpts).",
+      "cues": []
+    }
+  },
+  "intent_cues": {
+    "question": {
+      "fr": ["pourquoi", "comment", "combien", "qu'est-ce que", "c'est quoi", "quelle est", "quel est", "quels sont", "est-ce que", "j'aimerais savoir", "je voudrais savoir", "parle-moi", "explique", "peux-tu expliquer", "dis-moi", "à quoi sert", "quelle différence"],
+      "en": ["why", "how", "how many", "what is", "what's", "which", "can you explain", "tell me about", "i'd like to know", "what's the difference", "what does"]
+    },
+    "confusion": {
+      "fr": ["je ne comprends pas", "j'ai pas compris", "je suis perdu", "c'est flou", "je ne vois pas", "ça veut dire quoi"],
+      "en": ["i don't understand", "i'm lost", "confused", "what does that mean"]
+    }
+  },
+  "feedback": {
+    "incorrect_first": {
+      "fr": "Pas tout à fait. {why} Indice : {hint} Essayez encore : {question}",
+      "en": "Not quite. {why} Hint: {hint} Try again: {question}"
+    },
+    "incorrect_with_answer": {
+      "fr": "Pas tout à fait. {why} La bonne réponse est : {answer} Retiens bien ce point. Dis « continue » pour reprendre le cours, ou pose-moi une autre question.",
+      "en": "Not quite. {why} The right answer is: {answer} Keep this point in mind. Say \"continue\" to resume the lesson, or ask me another question."
+    },
+    "incorrect_final": {
+      "fr": "La réponse attendue est : {answer} {why} Retenez bien ce point. Avançons : dites « continue » pour reprendre le cours, ou posez une autre question.",
+      "en": "The expected answer is: {answer} {why} Remember this point. Let's move on: say \"continue\" to resume the lesson, or ask another question."
+    },
+    "why_other_entity": {
+      "fr": "Vous avez parlé de {given} : selon le cours, {given_fact} Or la question porte sur {expected}.",
+      "en": "You talked about {given}: according to the course, {given_fact} But the question is about {expected}."
+    },
+    "why_generic": {
+      "fr": "Votre réponse ne correspond pas à ce que dit le cours sur ce point.",
+      "en": "Your answer does not match what the course says on this point."
+    }
+  },
+  "forbidden_openers": ["bienvenue", "dans ce cours", "aujourd'hui nous allons voir", "welcome to", "in this course"]
+}

@@ -4,11 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=originkit-v33">
+  <link rel="stylesheet" href="/assets/study.css?v=mindmap-5">
   <script src="/assets/particle-drift.js?v=originkit-v33" defer></script>
   <script src="/assets/anime-professor.js?v=originkit-v33" defer></script>
-  <script src="/assets/onboarding-tour.js?v=originkit-v33" defer></script>
-  <script src="/assets/study.js?v=originkit-v33" defer></script>
+  <script src="/assets/onboarding-tour.js?v=tour-2" defer></script>
+  <script src="/assets/study.js?v=mindmap-5" defer></script>
+  <link rel="stylesheet" href="/assets/interactive-board.css?v=agent4-2">
+  <script src="/assets/interactive-board.js?v=video13-2" defer></script>
+  <script src="/assets/interactive-board-adapter.js" defer></script>
 </head>
 <body>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -60,6 +63,7 @@
       <label class="theme-picker">
         <span class="sr" data-en="Theme">Thème</span>
         <select id="themeSelect" aria-label="Thème visuel">
+          <option value="aurora" data-en="🌌 Northern Lights">🌌 Aurore boréale</option>
           <option value="originkit" data-en="✨ OriginKit Academy">✨ OriginKit Academy</option>
           <option value="emerald" data-en="Emerald Studio">Emerald Studio</option>
           <option value="night" data-en="Night OLED (Reading)">🌙 Nuit sombre (OLED)</option>
@@ -78,13 +82,16 @@
   <main>
     <aside>
       <div class="section-title"><h2 data-en="Library">Bibliothèque</h2><span id="libraryCount" class="count-badge"></span></div>
+      <p class="aside-group-title aside-group-add" data-en="Add a course">Ajouter un cours</p>
       <form id="uploadForm" class="upload-zone">
         <label class="file-label" for="file" data-en="Choose a PDF, Word, subtitles (.srt/.vtt), Markdown, audio or video">Choisir un PDF, Word, sous-titres (.srt/.vtt), Markdown, audio ou vidéo</label>
         <input id="file" type="file" required accept=".pdf,.docx,.md,.srt,.vtt,.wav,.mp3,.ogg,.webm,.m4a,.mp4,.mov,.mkv,.flac">
         <button class="primary" data-en="Import file">Importer le fichier</button>
       </form>
-      <label for="documents" data-en="Study source">Support de cours</label>
+      <p class="aside-group-title aside-group-course" data-en="My course">Mon cours</p>
+      <label for="documents" class="aside-documents-label" data-en="Study source">Support de cours</label>
       <select id="documents"></select>
+      <p class="aside-group-title aside-group-platforms" data-en="Training platforms">Plateformes de formation</p>
       <div class="sidebar-platforms" role="group" aria-label="Plateformes de formation">
         <button id="openMsLearn" type="button" class="ms-learn-shortcut" title="Formation Microsoft Learn (gratuit)">
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#ms-learn"></use></svg>
@@ -129,6 +136,7 @@
     </aside>
     <nav class="study-nav" aria-label="Étude / Study">
       <button id="toggleNavIcons" type="button" class="nav-compact-toggle" aria-pressed="false" title="Basculer entre icônes seules et icônes avec texte" data-en="Icons only">⊟ Icônes</button>
+      <p class="nav-group-title nav-group-learn" data-en="Learn">Apprendre</p>
       <button data-panel="tutor" aria-pressed="true" title="Professeur">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#brain"></use></svg>
         <span data-en="Tutor">Professeur</span>
@@ -165,9 +173,10 @@
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#chart-bar"></use></svg>
         <span data-en="Progress">Progression</span>
       </button>
-      <button data-panel="cloudbenchPane" class="nav-cloudbench" aria-pressed="false" title="Simulateur Labo local Azure, Entra ID, IAM, Intune & AD DS">
+      <p class="nav-group-title nav-group-ext" data-en="Practice and external resources">Pratiquer et ressources externes</p>
+      <button data-panel="cloudbenchPane" class="nav-cloudbench" aria-pressed="false" title="Azure Labo Practice : Azure, Entra ID et Intune en local, guidé par le professeur">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#cloud"></use></svg>
-        <span data-en="Cloud Lab">Simulateur Labo</span>
+        <span data-en="Azure Lab Practice">Azure Labo Practice</span>
       </button>
       <button data-panel="msLearn" class="nav-ms-learn" aria-pressed="false" title="Formation Microsoft">
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#ms-learn"></use></svg>
@@ -222,8 +231,7 @@
         <button id="readerNextStepBtn" type="button" title="Étape suivante" aria-label="Étape suivante"><span class="rm-ico" aria-hidden="true">⏭️</span><span class="rm-lbl" data-en="Next step ⏭">Étape suivante</span></button>
         <button id="readerQuizBtn" type="button" title="Quiz du chapitre" aria-label="Quiz du chapitre"><span class="rm-ico" aria-hidden="true">📝</span><span class="rm-lbl" data-en="Chapter quiz">Quiz du chapitre</span></button>
         <button id="readerShowRoadmapBtn" type="button" title="Sommaire du cours" aria-label="Sommaire du cours"><span class="rm-ico" aria-hidden="true">🗺️</span><span class="rm-lbl" data-en="Outline">Sommaire</span></button>
-        <button id="readerIllustrateBtn" type="button" class="ai-image-btn" title="Illustrer avec l’IA" aria-label="Illustrer avec l’IA"><span class="rm-ico" aria-hidden="true">🎨</span><span class="rm-lbl" data-en="AI illustrate section">Illustrer avec l’IA</span></button>
-        <button id="readerOpenCloudLabBtn" type="button" class="cloud-lab-btn" title="Pratiquer sur le simulateur local Azure, Entra ID, Intune & AD DS avec le professeur" aria-label="Labo pratique"><span class="rm-ico" aria-hidden="true">🧪</span><span class="rm-lbl" data-en="Practice Lab">Labo pratique</span></button>
+        <button id="readerOpenCloudLabBtn" type="button" class="cloud-lab-btn" title="Pratiquer dans Azure Labo Practice, guidé par le professeur" aria-label="Azure Labo Practice"><span class="rm-ico" aria-hidden="true">🧪</span><span class="rm-lbl" data-en="Azure Lab Practice">Azure Labo Practice</span></button>
       </div>
       <form id="readerFind" class="reader-toolbar">
         <label for="readerQuery" class="rm-field-lbl" data-en="Search document">Rechercher dans le document</label>
@@ -262,7 +270,7 @@
             <span id="readerRoadmapProgress" class="teaching-step-badge"></span>
           </div>
           <div class="actions">
-            <button id="toggleRoadmapListBtn" type="button" class="teaching-mini-btn" aria-expanded="true" data-en="Compact">Réduire</button>
+            <button id="toggleRoadmapListBtn" type="button" class="teaching-mini-btn" aria-expanded="true" aria-controls="readerRoadmapList" data-en="Collapse">Réduire</button>
             <button id="closeRoadmapDockBtn" type="button" class="teaching-mini-btn" data-en="Hide">Masquer</button>
           </div>
         </div>
@@ -284,7 +292,7 @@
       <div class="reader-page" id="readerPageStage"><img id="pdfImage" alt="" hidden><div id="pdfText" hidden></div></div>
       <section id="readerLabInviteBanner" class="reader-lab-invite" hidden aria-label="Invitation au laboratoire pratique">
         <div class="reader-lab-invite-copy">
-          <strong id="readerLabInviteTitle" data-en="🧪 Guided Hands-On Lab Recommended">🧪 Pratique guidée recommandée sur CloudBench Atelier</strong>
+          <strong id="readerLabInviteTitle" data-en="🧪 Guided Hands-On Lab Recommended">🧪 Exercice pratique recommandé</strong>
           <p id="readerLabInviteDesc" data-en="Practice this concept directly in the local Azure / Entra ID / Intune simulator with your AI professor coaching you live.">Mettez en pratique cette notion directement dans le simulateur local Azure / Entra ID / Intune avec votre professeur IA à vos côtés.</p>
         </div>
         <div class="reader-lab-invite-actions">
@@ -345,6 +353,7 @@
         <div id="conversation" class="conversation" aria-live="polite"></div>
         <div class="actions">
           <button id="lesson" data-en="Start a lesson">Commencer une leçon</button>
+          <button type="button" id="openInteractiveBoard" data-en="Interactive board">Tableau interactif</button>
           <button id="prevStep" data-en="Previous step">Étape précédente</button>
           <button id="next" data-en="Next step">Étape suivante</button>
           <button id="summary" data-en="Summarize">Faire une synthèse</button>
@@ -355,7 +364,6 @@
           <div class="actions">
             <button class="primary" data-en="Send">Envoyer</button>
             <button type="button" id="requestVisual" data-en="Explain with a visual">Expliquer avec un visuel</button>
-            <button type="button" id="requestIllustration" data-en="Illustration">Illustration</button>
             <button type="button" id="requestAiImage" class="ai-image-btn" data-en="🎨 AI Image">🎨 Image IA</button>
             <button type="button" id="mic" data-en="Record a question">Enregistrer une question</button>
           </div>
@@ -369,6 +377,7 @@
         </div>
       </section>
       <section id="voiceRoom" class="panel" hidden>
+        <div id="voiceAvatarMount"></div>
         <div class="voice-room-head">
           <h2 data-en="Conversation">Conversation</h2>
           <button id="voiceConversation" class="voice-start" type="button" aria-pressed="false">
@@ -543,8 +552,8 @@
         </div>
         <div class="notes-callout">
           <div>
-            <strong data-en="Turn your notes into flashcards">Vos notes deviennent des cartes</strong>
-            <p data-en="Write Q:/R:, Term : Definition, or headings and convert them in one click.">Écrivez Q:/R:, Terme : Définition ou des sections, puis convertissez en 1 clic.</p>
+            <strong data-en="Your own notes on this course">Vos notes personnelles sur ce cours</strong>
+            <p data-en="This is your notebook: the professor writes nothing here. Write what you want to remember, or start from a template or the course chapters (“Insert chapters”). Then “Convert to cards” turns each “Term : Definition” or “Q: … / R: …” line into a review card (see Flashcards).">C’est votre cahier : la professeure n’y écrit rien. Notez ce que vous voulez retenir, ou partez d’un modèle ou des chapitres du cours (« Insérer chapitres »). Ensuite, « Créer des fiches » transforme chaque ligne « Terme : Définition » ou « Q: … / R: … » en carte de révision (voir Fiches).</p>
           </div>
           <button id="convertNoteToCards" type="button" class="primary" data-en="Convert to cards">Créer des fiches</button>
         </div>
@@ -885,74 +894,240 @@
       <section id="cloudbenchPane" class="panel cloudbench-panel" hidden>
         <div class="ms-learn-head">
           <div class="ms-learn-title-block">
-            <h2 data-en="CloudBench Lab Simulator (Azure, Entra ID, IAM, Intune &amp; AD DS)">🧪 Simulateur CloudBench Atelier (Azure, Entra ID, IAM, Intune &amp; AD DS)</h2>
-            <p class="ms-learn-meta" data-en="100% local, free, fictional hands-on labs. Your AI professor avatar and microphone stay active on top of the simulator to coach you step by step.">Environnement pratique 100 % local, gratuit et fictif (sans compte ni carte bancaire). L’avatar du professeur et son micro restent visibles au-dessus du simulateur pour vous accompagner pas à pas.</p>
+            <h2 data-en="🧪 Azure Lab Practice (Azure, Entra ID, Intune, Microsoft 365, Defender &amp; Active Directory)">🧪 Azure Labo Practice (Azure, Entra ID, Intune, Microsoft 365, Defender &amp; Active Directory)</h2>
+            <p class="ms-learn-meta" data-en="A local copy of the Azure portal with fictional data. Pick an exercise: the professor tells you aloud where to click, and the lab highlights the spot.">Une copie locale du portail Azure, avec des données fictives. Choisissez un exercice : le professeur vous dit à voix haute où cliquer, et le labo montre l’endroit.</p>
           </div>
-          <button id="openCloudbenchFullBtn" type="button" class="primary" data-en="🚀 Launch Full-Screen Lab">🚀 Lancer le simulateur plein écran</button>
+          <button id="openCloudbenchFullBtn" type="button" class="primary" data-en="🚀 Open the lab">🚀 Ouvrir le labo</button>
         </div>
         <div id="cloudbenchLabCards" class="cloudbench-lab-grid">
           <article class="study-item cloudbench-lab-card">
-            <strong data-en="1. Azure Infrastructure (RG, VNet, VM, Storage)">1. Infrastructure Azure (RG, VNet, VM, Stockage)</strong>
-            <p class="hint" data-en="Create a resource group, virtual network, virtual machine, and storage account.">Créer un groupe de ressources, un réseau virtuel, une machine virtuelle et un compte de stockage.</p>
-            <button type="button" class="primary" data-launch-cloudbench-lab="lab-1-azure" data-launch-cloudbench-view="azure-rgs" data-en="🚀 Launch with Professor">🚀 Lancer avec le professeur</button>
+            <strong data-en="1. Create a user (Entra ID)">1. Créer un utilisateur (Entra ID)</strong>
+            <p class="hint" data-en="Fill in the new user's tabs, review, create.">Remplir les onglets du nouvel utilisateur, vérifier, créer.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="user" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
           </article>
           <article class="study-item cloudbench-lab-card">
-            <strong data-en="2. Microsoft Entra ID (Users &amp; Groups)">2. Microsoft Entra ID (Utilisateurs &amp; Groupes)</strong>
-            <p class="hint" data-en="Create a fictional user in 4 steps and add them to a security group.">Créer un utilisateur fictif en 4 étapes et l’ajouter à un groupe de sécurité.</p>
-            <button type="button" class="primary" data-launch-cloudbench-lab="lab-2-entra" data-launch-cloudbench-view="entra" data-en="🚀 Launch with Professor">🚀 Lancer avec le professeur</button>
+            <strong data-en="2. Create a group (Entra ID)">2. Créer un groupe (Entra ID)</strong>
+            <p class="hint" data-en="Choose the group type, name it, add members.">Choisir le type de groupe, le nommer, ajouter des membres.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="group" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
           </article>
           <article class="study-item cloudbench-lab-card">
-            <strong data-en="3. Azure Access Control (IAM / RBAC)">3. Contrôle d’accès Azure (IAM / RBAC)</strong>
-            <p class="hint" data-en="Assign the Reader role, compare two users, and test access removal.">Attribuer le rôle Lecteur, comparer deux utilisateurs et tester le retrait d’accès.</p>
-            <button type="button" class="primary" data-launch-cloudbench-lab="lab-3-iam" data-launch-cloudbench-view="azure-rgs" data-en="🚀 Launch with Professor">🚀 Lancer avec le professeur</button>
+            <strong data-en="3. Enroll a Windows PC (Intune)">3. Enrôler un PC Windows (Intune)</strong>
+            <p class="hint" data-en="Set up automatic enrollment, then see the PC arrive in Intune.">Régler l’inscription automatique, puis voir le PC arriver dans Intune.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="enroll" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
           </article>
           <article class="study-item cloudbench-lab-card">
-            <strong data-en="4. Microsoft Intune (BitLocker Compliance &amp; Conditional Access)">4. Microsoft Intune (Conformité BitLocker &amp; Accès conditionnel)</strong>
-            <p class="hint" data-en="Create a compliance policy, sync, remediate a device, and test Conditional Access.">Créer une stratégie de conformité, synchroniser, corriger un poste et tester l’Accès conditionnel.</p>
-            <button type="button" class="primary" data-launch-cloudbench-lab="lab-4-intune" data-launch-cloudbench-view="intune" data-en="🚀 Launch with Professor">🚀 Lancer avec le professeur</button>
+            <strong data-en="4. Create and push a configuration profile (Intune)">4. Créer et pousser un profil de configuration (Intune)</strong>
+            <p class="hint" data-en="Create the profile, assign it to a group, sync the device.">Créer le profil, l’affecter à un groupe, synchroniser l’appareil.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="profile" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
           </article>
           <article class="study-item cloudbench-lab-card">
-            <strong data-en="5. Active Directory DS (ADUC, OUs &amp; GPOs)">5. Active Directory DS (ADUC, UO &amp; GPO)</strong>
-            <p class="hint" data-en="Create an OU hierarchy, AD users, and an inherited GPO separate from Entra ID.">Créer une hiérarchie d’UO, des utilisateurs AD et une GPO héritée séparée d’Entra ID.</p>
-            <button type="button" class="primary" data-launch-cloudbench-lab="lab-5-adds" data-launch-cloudbench-view="adds" data-en="🚀 Launch with Professor">🚀 Lancer avec le professeur</button>
+            <strong data-en="5. Create a compliance policy (Intune)">5. Créer une stratégie de conformité (Intune)</strong>
+            <p class="hint" data-en="Choose the rules, the action for non-compliance and the groups.">Choisir les règles, l’action en cas de non-conformité et les groupes.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="compliance" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
           </article>
           <article class="study-item cloudbench-lab-card">
-            <strong data-en="6. Complete Intune &amp; Microsoft 365 Lab">6. Parcours complet Intune &amp; Microsoft 365</strong>
-            <p class="hint" data-en="M365 license, Windows 11 join, configuration profile, and app deployment.">Licence M365, jonction Windows 11, profil de configuration et déploiement d’applications.</p>
-            <button type="button" class="primary" data-launch-cloudbench-lab="lab-6-intune-full" data-launch-cloudbench-view="m365-admin" data-en="🚀 Launch with Professor">🚀 Lancer avec le professeur</button>
+            <strong data-en="6. Create a Conditional Access policy (Entra ID)">6. Créer une stratégie d’accès conditionnel (Entra ID)</strong>
+            <p class="hint" data-en="Choose users, apps and access conditions.">Choisir les utilisateurs, les applications et les conditions d’accès.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="conditional-access" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="7. Assign an Azure Policy">7. Affecter une stratégie Azure Policy</strong>
+            <p class="hint" data-en="Choose the definition, scope and parameters, then assign.">Choisir la définition, l’étendue et les paramètres, puis affecter.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="azure-policy" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="8. Assign a Microsoft 365 license">8. Donner une licence Microsoft 365</strong>
+            <p class="hint" data-en="In the Microsoft 365 admin center, give a user a license that includes Intune.">Dans le centre d’administration Microsoft 365, donner à un utilisateur une licence qui contient Intune.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="license" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="9. Create an Azure infrastructure">9. Créer une infrastructure Azure</strong>
+            <p class="hint" data-en="Resource group, virtual network, virtual machine and storage account.">Groupe de ressources, réseau virtuel, machine virtuelle et compte de stockage.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="azure-infrastructure" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="10. Grant Azure access (IAM)">10. Donner un droit d’accès Azure (IAM)</strong>
+            <p class="hint" data-en="Assign a role on a resource, then check the access.">Attribuer un rôle sur une ressource, puis vérifier l’accès.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="azure-iam" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="11. Active Directory: OU, user and group">11. Active Directory : UO, utilisateur et groupe</strong>
+            <p class="hint" data-en="Create an organizational unit, an AD user and a group.">Créer une unité d’organisation, un utilisateur AD et un groupe.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="active-directory" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="12. Create a group policy (GPO)">12. Créer une stratégie de groupe (GPO)</strong>
+            <p class="hint" data-en="Create a GPO, link it to an OU and check inheritance.">Créer une GPO, la lier à une UO et vérifier l’héritage.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="group-policy" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="13. Add a user with a license (Microsoft 365)">13. Ajouter un utilisateur avec sa licence (Microsoft 365)</strong>
+            <p class="hint" data-en="Microsoft 365 admin center: identity, license, role, review.">Centre d’administration Microsoft 365 : identité, licence, rôle, vérification.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="admin-user" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="14. Create a Microsoft 365 group">14. Créer un groupe Microsoft 365</strong>
+            <p class="hint" data-en="Name, owner, members, address and privacy.">Nom, propriétaire, membres, adresse et confidentialité.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="admin-group" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="15. Delete and restore a user">15. Supprimer puis restaurer un utilisateur</strong>
+            <p class="hint" data-en="An employee leaves, then the change is undone within 30 days.">Le départ d’un employé, puis le retour en arrière dans les 30 jours.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="user-restore" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="16. Read the secure score in Defender">16. Lire le niveau de sécurité dans Defender</strong>
+            <p class="hint" data-en="Go from the admin center to Defender and plan an action.">Aller du centre d’administration à Defender et planifier une action.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="secure-score" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
           </article>
         </div>
       </section>
     </section>
+    <section id="interactiveBoard" class="workspace interactive-board" hidden aria-labelledby="boardHeading">
+      <header class="board-heading-row">
+        <div class="board-heading-actions">
+          <h2 id="boardHeading" data-en="Interactive board">Tableau interactif</h2>
+          <button type="button" id="boardFullscreen" data-en="Classroom fullscreen">Plein écran</button>
+          <button type="button" id="boardReturn" data-en="Back to course">Retour au cours</button>
+          <button type="button" id="boardTogglePlanBtn" class="board-plan-toggle" aria-expanded="false" title="Afficher ou masquer le sommaire et la carte du chapitre" data-en="Summary">Sommaire</button>
+        </div>
+        <label><input id="pausePerConcept" type="checkbox"> <span data-en="Check each concept">Vérifier chaque notion</span></label>
+        <div id="boardAvatarMount"></div>
+      </header>
+      <section id="boardPreparation" class="board-preparation" hidden>
+        <p id="boardPreparationStatus" role="status"></p>
+        <button id="cancelCoursePreparation" type="button" data-en="Cancel preparation" hidden>Arrêter la préparation</button>
+      </section>
+      <div id="boardRoadmapMount"></div>
+      <details id="boardChapterOutline" hidden>
+        <summary data-en="Chapter map">Carte du chapitre</summary>
+        <div id="boardChapterSections"></div>
+      </details>
+      <details id="boardSourceFigures" hidden>
+        <summary data-en="Figures from the course material">Figures du support</summary>
+        <div id="boardSourceFiguresList"></div>
+      </details>
+      <details id="boardSourceTables" hidden>
+        <summary data-en="Tables from the course material">Tableaux du support</summary>
+        <div id="boardSourceTablesList"></div>
+      </details>
+      <div class="board-title-row"><label for="boardTitle">Titre du schéma</label><input id="boardTitle" maxlength="90"></div>
+      <div class="board-toolbar" aria-label="Modèles">
+          <button type="button" data-board-template="flow">Schéma</button>
+          <button type="button" data-board-template="cycle">Cycle</button>
+          <button type="button" data-board-template="bars">Graphique en barres</button>
+          <button type="button" data-board-template="line">Courbe</button>
+      </div>
+      <div class="board-toolbar" aria-label="Outils de dessin">
+          <button type="button" data-board-tool="select">Sélection</button>
+          <button type="button" data-board-tool="pen">Stylo</button>
+          <button type="button" data-board-tool="rectangle">Rectangle</button>
+          <button type="button" data-board-tool="ellipse">Ellipse</button>
+          <button type="button" data-board-tool="arrow">Flèche</button>
+          <button type="button" data-board-tool="text">Texte</button>
+          <button type="button" data-board-tool="eraser">Gomme</button>
+        <label>Texte <input id="boardTextValue" maxlength="180"></label>
+        <label>Couleur du trait <input id="boardColor" type="color" value="#000000"></label>
+        <label>Épaisseur <input id="boardStrokeWidth" class="board-width-input" type="number" min="1" max="24" value="4"></label>
+      </div>
+      <div class="board-workspace">
+        <div class="board-canvas-column">
+          <div class="board-canvas-island">
+            <svg id="boardSvg" viewBox="0 0 1200 675" aria-label="Surface de dessin">
+              <defs>
+                <marker id="boardArrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="context-stroke"/></marker>
+                <filter id="boardSoftShadow"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity=".12"/></filter>
+              </defs>
+              <rect width="100%" height="100%" fill="#ffffff"/>
+              <g id="boardSceneLayer"></g>
+            </svg>
+          </div>
+          <figure id="boardNarrationFigure" hidden>
+            <img id="boardNarrationFigureImage" alt="">
+            <figcaption id="boardNarrationFigureCaption"></figcaption>
+          </figure>
+          <div class="board-playback-row">
+          <button type="button" id="boardPlayBtn" data-en="Play diagram">Lire le schéma</button>
+          <button type="button" id="boardPauseBtn">Pause</button>
+          <button type="button" id="boardStopBtn" data-en="Stop">Arrêter</button>
+            <span id="boardStepIndicator"></span>
+          </div>
+          <div class="board-narration-progress"><span id="boardSpeechProgress"></span></div>
+          <p id="boardNarrationCaption" class="board-narration-caption"></p>
+          <div id="boardAudioMount"></div><span id="boardAudioStatus"></span>
+        </div>
+        <aside class="board-side">
+          <section><h3>Sélection</h3><p id="boardSelection"></p>
+          <button type="button" id="boardExplainSelection">Expliquer</button>
+          <button type="button" id="boardDeleteSelection">Supprimer la sélection</button>
+          </section>
+          <section id="boardHistoryDock"><h3>Historique</h3><p id="boardHistoryEmpty">Aucun schéma enregistré.</p><ul id="boardHistory" class="board-history-list"></ul></section>
+        </aside>
+      </div>
+      <div class="board-toolbar">
+          <button type="button" id="boardUndo">Annuler</button>
+          <button type="button" id="boardRedo">Rétablir</button>
+          <button type="button" id="boardSave">Enregistrer</button>
+          <button type="button" id="boardExport">Exporter en SVG</button>
+          <button type="button" id="boardClear">Effacer le tableau</button>
+      </div>
+      <form id="boardCommandForm" class="board-command-row">
+        <label for="boardCommand">Commande</label>
+        <input id="boardCommand" placeholder="Dessine un cycle avec Lire, Pratiquer, Réviser">
+        <button type="submit">Exécuter</button>
+      </form>
+      <section id="boardQuizMount" class="board-quiz" aria-label="Quiz" hidden></section>
+      <section id="boardUnderstanding" class="board-section" aria-labelledby="boardCheckQuestion" hidden>
+        <p id="boardCheckQuestion"></p>
+        <label for="boardOwnAnswer" data-en="Your question">Ta question</label>
+        <textarea id="boardOwnAnswer" rows="2" maxlength="800"></textarea>
+        <button type="button" id="boardCheckAnswer" data-en="Ask the professor">Poser ma question</button>
+        <button type="button" id="boardNextScene" data-en="Go to the quiz">Passer au quiz</button>
+        <button type="button" id="boardQuizChoice" data-en="📝 Take the quiz" hidden>📝 Faire le quiz</button>
+        <p id="boardCheckReference" aria-live="polite" hidden></p>
+      </section>
+      <p id="boardStatus" role="status"></p>
+      <div id="boardReaderMount" class="board-reader-mount"></div>
+    </section>
   </main>
-  <section id="cloudbenchLabOverlay" class="cloudbench-lab-overlay" hidden role="dialog" aria-modal="false" aria-label="Simulateur CloudBench Atelier avec Professeur IA">
+  <section id="cloudbenchLabOverlay" class="cloudbench-lab-overlay" hidden role="dialog" aria-modal="false" aria-label="Azure Labo Practice avec le professeur">
     <header class="cloudbench-overlay-bar">
       <div class="cloudbench-bar-left">
-        <span class="cloudbench-badge">🧪 CloudBench Atelier</span>
-        <select id="cloudbenchLabSelect" aria-label="Choisir le laboratoire guidé">
-          <option value="lab-1-azure|azure-rgs" data-en="Lab 1 · Azure (RG, VNet, VM, Storage)">Labo 1 · Azure (RG, VNet, VM, Stockage)</option>
-          <option value="lab-2-entra|entra" data-en="Lab 2 · Entra ID (Users &amp; Groups)">Labo 2 · Entra ID (Utilisateurs &amp; Groupes)</option>
-          <option value="lab-3-iam|azure-rgs" data-en="Lab 3 · Azure Access Control (IAM / RBAC)">Labo 3 · Contrôle d’accès Azure (IAM / RBAC)</option>
-          <option value="lab-4-intune|intune" data-en="Lab 4 · Intune (BitLocker Compliance &amp; CA)">Labo 4 · Intune (Conformité BitLocker &amp; Accès cond.)</option>
-          <option value="lab-5-adds|adds" data-en="Lab 5 · Active Directory DS (OUs &amp; GPOs)">Labo 5 · Active Directory DS (UO &amp; GPO)</option>
-          <option value="lab-6-intune-full|m365-admin" data-en="Lab 6 · Complete M365 &amp; Intune Lab">Labo 6 · Parcours complet M365 &amp; Intune</option>
-          <option value="free|home" data-en="Free Mode · CloudBench Home">Mode libre · Accueil CloudBench</option>
+        <span class="cloudbench-badge" data-en="🧪 Azure Lab Practice">🧪 Azure Labo Practice</span>
+        <select id="cloudbenchLabSelect" aria-label="Choisir l’exercice guidé">
+          <option value="user" data-en="Create a user (Entra ID)">Créer un utilisateur (Entra ID)</option>
+          <option value="group" data-en="Create a group (Entra ID)">Créer un groupe (Entra ID)</option>
+          <option value="enroll" data-en="Enroll a Windows PC (Intune)">Enrôler un PC Windows (Intune)</option>
+          <option value="profile" data-en="Create and push a configuration profile (Intune)">Créer et pousser un profil de configuration (Intune)</option>
+          <option value="compliance" data-en="Create a compliance policy (Intune)">Créer une stratégie de conformité (Intune)</option>
+          <option value="conditional-access" data-en="Create a Conditional Access policy (Entra ID)">Créer une stratégie d’accès conditionnel (Entra ID)</option>
+          <option value="azure-policy" data-en="Assign an Azure Policy">Affecter une stratégie Azure Policy</option>
+          <option value="license" data-en="Assign a Microsoft 365 license">Donner une licence Microsoft 365</option>
+          <option value="azure-infrastructure" data-en="Create an Azure infrastructure">Créer une infrastructure Azure</option>
+          <option value="azure-iam" data-en="Grant Azure access (IAM)">Donner un droit d’accès Azure (IAM)</option>
+          <option value="active-directory" data-en="Active Directory: OU, user and group">Active Directory : UO, utilisateur et groupe</option>
+          <option value="group-policy" data-en="Create a group policy (GPO)">Créer une stratégie de groupe (GPO)</option>
+          <option value="admin-user" data-en="Add a user with a license (Microsoft 365)">Ajouter un utilisateur avec sa licence (Microsoft 365)</option>
+          <option value="admin-group" data-en="Create a Microsoft 365 group">Créer un groupe Microsoft 365</option>
+          <option value="user-restore" data-en="Delete and restore a user">Supprimer puis restaurer un utilisateur</option>
+          <option value="secure-score" data-en="Read the secure score in Defender">Lire le niveau de sécurité dans Defender</option>
+          <option value="free" data-en="Free mode (no guide)">Mode libre (sans guide)</option>
         </select>
         <select id="cloudbenchLangSelect" aria-label="Langue du simulateur / Simulator language" title="Choisir la langue du simulateur (Français / English)">
           <option value="fr">🇫🇷 Français</option>
           <option value="en">🇬🇧 English</option>
         </select>
-        <span id="cloudbenchLiveBadge" class="cloudbench-live-pill" data-en="🟢 AI Coach &amp; Mic active">🟢 Coach IA &amp; Micro actifs</span>
+        <span id="cloudbenchLiveBadge" class="cloudbench-live-pill" data-en="🟢 Professor &amp; mic active">🟢 Professeur &amp; micro actifs</span>
       </div>
       <div class="cloudbench-bar-actions">
-        <button id="cloudbenchCoachNextBtn" type="button" class="primary" data-en="🎯 Next Step Hint">🎯 Étape suivante (Professeur)</button>
-        <button id="cloudbenchVerifyBtn" type="button" data-en="✅ Check My Work">✅ Vérifier mon travail</button>
+        <button id="cloudbenchCoachNextBtn" type="button" class="primary" data-en="Next step ▶">Étape suivante ▶</button>
+        <button id="cloudbenchVerifyBtn" type="button" data-en="🔁 Repeat">🔁 Répéter</button>
         <button id="closeCloudbenchLabBtn" type="button" data-en="✕ Back to Course">✕ Retour au cours</button>
       </div>
     </header>
     <div id="cloudbenchCoachCaption" class="cloudbench-coach-caption" hidden aria-live="polite"></div>
     <div class="cloudbench-frame-wrap">
-      <iframe id="cloudbenchFrame" class="cloudbench-iframe" title="CloudBench Atelier — Simulateur Azure, Entra ID, IAM, Intune et AD DS"></iframe>
+      <iframe id="cloudbenchFrame" class="cloudbench-iframe" title="Azure Labo Practice"></iframe>
     </div>
   </section>
   <dialog id="courseModeDialog" class="course-mode-dialog" aria-labelledby="courseModeTitle">
@@ -1249,8 +1424,9 @@
         <button id="avatarStyleBtn" type="button" title="Changer d’avatar">🎭</button>
         <button id="avatarUploadBtn" type="button" title="Importer une vidéo (.mp4) ou photo d’avatar">🎬</button>
         <button id="avatarMicBtn" type="button" class="avatar-mic-btn" title="Maintenir pour poser une question (ou cliquer) — le professeur s’arrête, répond puis reprend le cours" aria-label="Poser une question au micro">🎤</button>
-        <button id="avatarPlayPauseBtn" type="button" title="Pause / Reprendre">⏸</button>
-        <button id="avatarStopBtn" type="button" title="Arrêter">⏹</button>
+        <button id="avatarAskBtn" type="button" class="avatar-ask-btn" title="Poser une question écrite ou orale au professeur" aria-label="Poser une question">❓</button>
+        <button id="avatarPlayPauseBtn" type="button" title="Pause / Reprendre" aria-label="Pause ou reprendre">⏸</button>
+        <button id="avatarStopBtn" type="button" title="Arrêter" aria-label="Arrêter le cours">⏹</button>
       </div>
       <input id="avatarMediaInput" type="file" accept="video/mp4,video/webm,image/*" hidden>
     </div>
@@ -1361,6 +1537,10 @@
                 <option value="openai">OpenAI TTS (gpt-4o-mini-tts · payant)</option>
                 <option value="elevenlabs">ElevenLabs TTS (Multilingual v2 · clé API)</option>
               </select>
+              <label class="check"><input type="checkbox" id="externalVoiceConsent">
+                <span data-en="Allow read-aloud text to be sent to external voices (Microsoft Edge Neural, Gemini, OpenAI, ElevenLabs). Without this consent, only local voices are used.">J’autorise l’envoi du texte à lire aux voix externes (Microsoft Edge Neural, Gemini, OpenAI, ElevenLabs). Sans ce consentement, seules les voix locales sont utilisées.</span>
+              </label>
+              <p class="hint" data-en="Stored server-side for this profile; revocable at any time.">Enregistré côté serveur pour ce profil ; révocable à tout moment.</p>
               <div id="geminiRepairBox" class="gemini-repair-box">
                 <span class="hint" data-en="If Gemini is unavailable, click here to repair Gemini:">Si Gemini n’est pas disponible, cliquez ici pour réparer Gemini :</span>
                 <button id="repairGeminiBtn" type="button" class="repair-gemini-btn" data-en="🔧 Repair Gemini">🔧 Réparer Gemini</button>
@@ -1453,10 +1633,127 @@
               <label class="check"><input type="checkbox" id="rememberGeminiStudy">
                 <span data-en="Always allow Gemini to receive questions, relevant course excerpts and conversation history for generation.">Toujours autoriser Gemini à recevoir les questions, les extraits du cours et l’historique utile pour générer les réponses.</span>
               </label>
+              <label class="check"><input type="checkbox" id="rememberDeepseekStudy">
+                <span data-en="Always allow DeepSeek to receive questions, relevant course excerpts and conversation history, without asking on each question (the spending cap still applies).">Toujours autoriser DeepSeek à recevoir les questions, les extraits du cours et l’historique utile, sans redemander à chaque question (le plafond de dépense reste appliqué).</span>
+              </label>
               <label class="check"><input type="checkbox" id="rememberGeminiReading">
                 <span data-en="Always allow remote read-aloud voices (Gemini / OpenAI / ElevenLabs) without asking each time.">Toujours autoriser la lecture en ligne (Gemini / OpenAI / ElevenLabs) sans redemander.</span>
               </label>
             </fieldset>
+          </div>
+          <div id="aiGovernanceGroup" class="settings-group">
+            <div class="settings-group-head">
+              <strong data-en="AI Operating Modes &amp; Budget">Modes IA, Agents &amp; Budget</strong>
+              <span id="aiModeStatusBadge" class="mode-badge" data-en="0 $ API">0 $ d’API</span>
+            </div>
+            <div class="ai-mode-cards" role="radiogroup" aria-label="Mode de fonctionnement IA">
+              <label class="ai-mode-card" data-ai-mode="hybrid" data-operating-mode="hybrid_auto">
+                <input type="radio" name="aiGovernanceMode" value="hybrid">
+                <span><strong>Mode A — Hybride automatique</strong><br><small>DeepSeek Flash pour l’enseignement et la vérification, secours local Llama 3.2 3B selon la politique · consentement cloud explicite requis</small></span>
+                <em class="mode-pill">Recommandé</em>
+              </label>
+              <label class="ai-mode-card" data-ai-mode="local" data-operating-mode="local_only">
+                <input type="radio" name="aiGovernanceMode" value="local" checked>
+                <span><strong>Mode B — Local uniquement</strong><br><small>Llama 3.2 3B local · aucune transmission de cours, question ou historique à un fournisseur externe · fonctionne hors ligne</small></span>
+                <em class="mode-pill is-free">0 $ d’API</em>
+              </label>
+              <label class="ai-mode-card" data-ai-mode="high_quality" data-operating-mode="cloud_preferred">
+                <input type="radio" name="aiGovernanceMode" value="high_quality">
+                <span><strong>Mode C — Cloud préféré</strong><br><small>DeepSeek Flash prioritaire pour l’enseignement et la vérification · infrastructure locale conservée · secours local uniquement si la politique l’autorise</small></span>
+                <em class="mode-pill">Cloud</em>
+              </label>
+            </div>
+            <div id="aiBudgetBox" class="ai-budget-box">
+              <label class="check"><input type="checkbox" id="aiRemoteAuthorized">
+                <span data-en="Explicitly authorize external document excerpts and API spend for enabled providers">Autoriser explicitement l’envoi d’extraits et les dépenses API pour les fournisseurs activés (consentement cloud)</span>
+              </label>
+              <label class="check"><input type="checkbox" id="aiFallbackLocal" checked>
+                <span data-en="Automatically fall back to local Ollama when budget or quota is reached">Autoriser le secours local Ollama en cas d’échec cloud, de quota ou de plafond (zéro recharge auto)</span>
+              </label>
+              <div class="ai-budget-row">
+                <label for="aiBudgetUsd" data-en="Budget cap (USD)">Plafond budgétaire total (USD)</label>
+                <select id="aiBudgetPreset">
+                  <option value="5">5 USD</option>
+                  <option value="10">10 USD</option>
+                  <option value="20">20 USD</option>
+                  <option value="custom">Personnalisé</option>
+                </select>
+                <input id="aiBudgetUsd" type="number" min="0" max="10000" step="0.5" value="5">
+              </div>
+              <div class="ai-budget-row">
+                <label for="aiDailyLimitUsd">Plafond journalier (0 = désactivé)</label><input id="aiDailyLimitUsd" type="number" min="0" max="10000" step="0.1" value="0">
+                <label for="aiMonthlyLimitUsd">Mensuel</label><input id="aiMonthlyLimitUsd" type="number" min="0" max="10000" step="0.5" value="0">
+                <label for="aiSessionLimitUsd">Session</label><input id="aiSessionLimitUsd" type="number" min="0" max="10000" step="0.1" value="0">
+                <label for="aiPerRequestLimitUsd">Par requête</label><input id="aiPerRequestLimitUsd" type="number" min="0" max="10000" step="0.01" value="0">
+              </div>
+              <p id="aiProviderStatus" class="hint" role="status" aria-live="polite">Traitement local actif — aucune donnée envoyée à un fournisseur externe.</p>
+              <p id="aiBudgetSummary" class="hint" aria-live="polite">Mode local actif — 0,00 $ dépensé · 5,00 $ restant (estimation interne, ne remplace pas le solde fournisseur).</p>
+            </div>
+            <details id="apiKeysCentralDetails" class="api-keys-details" open>
+              <summary><strong data-en="API Providers &amp; Keys (DPAPI encrypted)">Fournisseurs et clés API (DeepSeek, Qwen, Groq, Gemini)</strong></summary>
+              <div id="apiKeysCentralGrid" class="api-keys-grid">
+                <div class="api-provider-card" data-provider="deepseek">
+                  <div class="api-provider-head"><strong>DeepSeek API</strong><span class="api-key-status" data-status-for="deepseek">Non configurée</span><a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">Portail ↗</a></div>
+                  <div class="api-key-row">
+                    <input type="password" class="api-key-input" data-key-for="deepseek" placeholder="sk-…" autocomplete="off" spellcheck="false">
+                    <button type="button" class="api-key-toggle" data-toggle-for="deepseek" title="Afficher/Masquer">👁</button>
+                    <button type="button" class="api-key-save primary" data-save-for="deepseek">Enregistrer</button>
+                    <button type="button" class="api-key-test" data-test-for="deepseek">Tester</button>
+                    <button type="button" class="api-key-del" data-del-for="deepseek" title="Supprimer la clé">🗑</button>
+                  </div>
+                </div>
+                <div class="api-provider-card" data-provider="qwen">
+                  <div class="api-provider-head"><strong>Qwen API (DashScope)</strong><span class="api-key-status" data-status-for="qwen">Non configurée</span><a href="https://dashscope.console.aliyun.com/apiKey" target="_blank" rel="noopener noreferrer">Portail ↗</a></div>
+                  <div class="api-key-row">
+                    <input type="password" class="api-key-input" data-key-for="qwen" placeholder="sk-…" autocomplete="off" spellcheck="false">
+                    <button type="button" class="api-key-toggle" data-toggle-for="qwen" title="Afficher/Masquer">👁</button>
+                    <button type="button" class="api-key-save primary" data-save-for="qwen">Enregistrer</button>
+                    <button type="button" class="api-key-test" data-test-for="qwen">Tester</button>
+                    <button type="button" class="api-key-del" data-del-for="qwen" title="Supprimer la clé">🗑</button>
+                  </div>
+                </div>
+                <div class="api-provider-card" data-provider="groq">
+                  <div class="api-provider-head"><strong>Groq API</strong><span class="api-key-status" data-status-for="groq">Non configurée</span><a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Portail ↗</a></div>
+                  <div class="api-key-row">
+                    <input type="password" class="api-key-input" data-key-for="groq" placeholder="gsk_…" autocomplete="off" spellcheck="false">
+                    <button type="button" class="api-key-toggle" data-toggle-for="groq" title="Afficher/Masquer">👁</button>
+                    <button type="button" class="api-key-save primary" data-save-for="groq">Enregistrer</button>
+                    <button type="button" class="api-key-test" data-test-for="groq">Tester</button>
+                    <button type="button" class="api-key-del" data-del-for="groq" title="Supprimer la clé">🗑</button>
+                  </div>
+                </div>
+                <div class="api-provider-card" data-provider="gemini">
+                  <div class="api-provider-head"><strong>Google Gemini API</strong><span class="api-key-status" data-status-for="gemini">Non configurée</span><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Portail ↗</a></div>
+                  <div class="api-key-row">
+                    <input type="password" class="api-key-input" data-key-for="gemini" placeholder="AIza…" autocomplete="off" spellcheck="false">
+                    <button type="button" class="api-key-toggle" data-toggle-for="gemini" title="Afficher/Masquer">👁</button>
+                    <button type="button" class="api-key-save primary" data-save-for="gemini">Enregistrer</button>
+                    <button type="button" class="api-key-test" data-test-for="gemini">Tester</button>
+                    <button type="button" class="api-key-del" data-del-for="gemini" title="Supprimer la clé">🗑</button>
+                  </div>
+                </div>
+              </div>
+              <p id="apiKeyActionMsg" class="hint" aria-live="polite"></p>
+            </details>
+            <details id="agentRoutingDetails" class="api-keys-details">
+              <summary><strong data-en="Per-Agent Provider Routing (8 agents)">Configuration individuelle des 8 agents</strong></summary>
+              <div class="api-key-actions" style="margin:0.45rem 0 0.6rem;display:flex;flex-wrap:wrap;gap:0.4rem;">
+                <button type="button" id="applyRecommendedHybridBtn" data-en="Apply recommended hybrid profile">Profil hybride recommandé (Ollama + DeepSeek)</button>
+                <button type="button" id="resetLocalRoutingBtn" data-en="Reset all to Local (Ollama)">Tout en Local (Ollama)</button>
+              </div>
+              <p class="hint" id="agentRoutingHint" data-en="Optional and customizable. Voice TTS remains independent (Kokoro / Edge / Piper). Remote APIs are only called if you enable them above.">Optionnel et personnalisable. La voix (Kokoro / Edge / Piper) reste indépendante. Les API distantes ne sont appelées que si vous cochez l'autorisation ci-dessus.</p>
+              <p class="hint" data-en="Last 20 measured calls across all roles. Local rules and speech synthesis do not require a language model.">20 derniers appels mesurés, tous rôles confondus. Les règles locales et la synthèse vocale ne nécessitent pas de modèle de langage.</p>
+              <div id="agentRoutingGrid" class="agent-routing-grid"></div>
+            </details>
+            <details id="professorVoiceCuratedDetails" class="api-keys-details" open>
+              <summary><strong data-en="Professor — Language &amp; Curated Voices">Professeur — Langue et voix (FR / EN)</strong></summary>
+              <div class="curated-voice-bar">
+                <select id="curatedVoiceLang" aria-label="Langue des voix"><option value="fr">Français</option><option value="en">English</option></select>
+                <select id="curatedVoiceSelect" aria-label="Voix sélectionnée"></select>
+                <button type="button" id="curatedVoicePreviewBtn">🔊 Écouter un extrait</button>
+              </div>
+              <p id="curatedVoiceNotice" class="hint">Les voix Microsoft Edge Neural (Vivienne, Rémy, Emma, Andrew) nécessitent Internet et envoient le texte à Microsoft ; Kokoro fonctionne 100 % hors ligne.</p>
+            </details>
           </div>
         </div>
       </div>

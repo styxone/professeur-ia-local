@@ -188,6 +188,10 @@ professeur-ia-local/
 
 ---
 
+## Validation Status
+
+Current engineering status is maintained in [STATUS.md](./STATUS.md). Phase 2D is **NOT VALIDATED / FAIL** until independent Qwen review, Antigravity validation, and the owner's human classroom acceptance test (30 minutes, at least 10 physical microphone interruptions, overall score >= 90/100 with every category >= 80%) are completed. Round 7 hybrid architecture, real cancellation, API budget/consent, and progressive validated delivery are documented in `../reports/ROUND7-*.md` with raw evidence in `../professoria-round7/evidence/`; Round 6 history remains in `../reports/ROUND6-*.md`.
+
 ## Security & Data Privacy Notes
 
 - **Never commit** `%LOCALAPPDATA%\ProfesseurIA\*.dpapi` (your encrypted API keys) or `%USERPROFILE%\.professeur_ia\` (your personal courses, SQLite DB, notes, logs, and generated image cache).

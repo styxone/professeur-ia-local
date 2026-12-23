@@ -31,7 +31,7 @@ def open_database():
         db.execute("PRAGMA secure_delete=ON")
         try:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 2:
+            if version > 3:
                 raise RuntimeError("Version SQLite incompatible")
             if version == 0:
                 if existed and not profile.get():
@@ -64,6 +64,24 @@ def open_database():
                         content BLOB NOT NULL
                     );
                     PRAGMA user_version=2;
+                    COMMIT;
+                """)
+            if version < 3:
+                db.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS learner_states (
+                        profile_key TEXT NOT NULL,
+                        course_id TEXT NOT NULL,
+                        unit_id TEXT NOT NULL,
+                        session_id TEXT NOT NULL,
+                        state_json TEXT NOT NULL,
+                        revision INTEGER NOT NULL,
+                        updated TEXT NOT NULL,
+                        PRIMARY KEY (profile_key, course_id, unit_id, session_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS learner_states_by_profile
+                        ON learner_states(profile_key, course_id, session_id);
+                    PRAGMA user_version=3;
                     COMMIT;
                 """)
             return db
@@ -101,7 +119,7 @@ def items(doc_id, kind=None, exclude_embeddings=False):
     with connect() as db:
         rows = db.execute(
             """SELECT * FROM study_items WHERE document_id=?
-               AND (? IS NULL OR kind=?) AND (NOT ? OR kind != 'embedding') ORDER BY updated DESC""",
+               AND (? IS NULL OR kind=?) AND (NOT ? OR kind NOT IN ('embedding', 'prepared_course', 'prepared_lesson')) ORDER BY updated DESC""",
             (doc_id, kind, kind, exclude_embeddings))
         return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
 
