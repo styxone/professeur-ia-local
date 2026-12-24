@@ -815,6 +815,8 @@
       setTimeout(() => {
         // Don't interrupt if user already opened a modal dialog
         if (document.querySelector("dialog[open]")) return;
+        // The first-launch student questions come first; study.js starts the tour after them.
+        if (window.ProfesseurWelcome?.pending) return;
         startTour(true);
       }, 850);
     }
@@ -829,6 +831,9 @@
       } catch (_) {}
     },
     isActive: () => active,
+    isDone: () => {
+      try { return localStorage.getItem(STORAGE_KEY) === "1"; } catch (_) { return true; }
+    },
   };
 
   if (document.readyState === "loading") {

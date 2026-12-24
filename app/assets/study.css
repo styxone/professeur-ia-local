@@ -7328,3 +7328,6 @@ body.cloudbench-lab-open .professor-avatar-dock:not([style*="left"]):not([style*
 .mindmap-canvas-preview { cursor: zoom-in; }
 #mindmapDialog { width: 98vw; max-width: 98vw; max-height: 96vh; }
 #mindmapDialog .mindmap-visual-stage { max-height: 80vh; }
+
+/* Owner 24 Dec 2026: the student's chosen subjects come first in the course catalogs. */
+.ms-chip.is-for-you::before { content: "★ "; color: var(--accent, #3df0bd); }

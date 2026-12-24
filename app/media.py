@@ -16,7 +16,7 @@ from xml.etree import ElementTree
 from fastapi import HTTPException
 from pypdf import PdfReader
 
-from . import audio_clean, pocket_voice, pronunciation, supertonic_voice, voice_assets
+from . import audio_clean, pocket_voice, pronunciation, supertonic3_voice, supertonic_voice, voice_assets
 
 AUDIO = {".wav", ".mp3", ".ogg", ".webm", ".m4a", ".mp4", ".mov", ".mkv", ".flac"}
 TEXT_DOCS = {".md", ".srt", ".vtt"}
@@ -385,6 +385,9 @@ def local_engine_identity(language: str = "fr", voice: str = "") -> dict:
     if requested in PIPER_VOICES:
         return {"engine": "piper", "model": PIPER_VOICES[requested], "voice_id": PIPER_VOICES[requested],
                 "label": requested, "fallback": False}
+    if requested in supertonic3_voice.VOICES:
+        return {"engine": "supertonic3", "model": "supertonic-3-int8", "voice_id": requested,
+                "label": requested.replace("Supertonic ", "") + " (Supertonic)", "fallback": False}
     if requested in supertonic_voice.VOICES:
         return {"engine": "supertonic", "model": requested, "voice_id": requested,
                 "label": requested, "fallback": False}
@@ -606,13 +609,16 @@ def _synthesis_config_class():
 
 def synthesize(action, language="fr", text="", voice="", rate=1.0):
     if action == "list":
-        voices = piper_voices() + supertonic_voice.available_voices()
+        voices = piper_voices() + supertonic3_voice.available_voices() + supertonic_voice.available_voices()
         if pocket_voice.runtime():
             voices.append({"name": pocket_voice.ESTELLE, "language": "fr-FR"})
         try:
             return voices + windows_speech(action)
         except HTTPException:
             return voices
+    if voice in supertonic3_voice.VOICES:
+        # Marc / Claire prepare their own text (French respelling tuned for them).
+        return supertonic3_voice.speak(language, text, voice, rate)
     text = pronunciation.prepare_speech_text(text, language, "local")
     if not voice and language == "en" and _piper_en_available():
         # Round 8 Loop 1: the installed English Piper voice is the authorized fast

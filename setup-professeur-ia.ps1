@@ -192,8 +192,8 @@ if ($Minimal) {
     if ($LASTEXITCODE -eq 0) {
         $piperDir = Join-Path $PSScriptRoot '.models\piper'
         New-Item -ItemType Directory -Force -Path $piperDir | Out-Null
-        & $venvPython -m piper.download_voices --download-dir $piperDir fr_FR-tom-medium fr_FR-siwis-medium
-        if ($LASTEXITCODE -eq 0) { Write-Ok "Offline Piper French voices (Siwis & Tom) downloaded." }
+        & $venvPython -m piper.download_voices --download-dir $piperDir fr_FR-siwis-medium fr_FR-upmc-medium en_US-lessac-medium
+        if ($LASTEXITCODE -eq 0) { Write-Ok "Offline Piper voices (Siwis, Pierre, Lessac) downloaded." }
     } else {
         Write-Warn "Piper installation failed; Microsoft Edge Neural TTS and Windows voices remain available."
     }

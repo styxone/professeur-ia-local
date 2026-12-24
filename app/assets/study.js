@@ -703,7 +703,16 @@ function showVoiceNotification({engine = "local", voice = "", fallback = false, 
       : t("Voix active : " + label + " (voix locale)", "Active voice: " + label + " (local)");
   }
 
-  const key = `${engine}|${label}|${fallback ? "fb:" + requestedEngine : "ok"}`;
+  // Owner 23 Dec 2026: when a male voice was chosen and the local fallback can only speak with a
+  // woman's voice, say so instead of switching silently.
+  const genderGap = engine !== "edge" && !isRemoteEngine && preferredVoiceGender() === "male"
+    && !MALE_VOICE_NAME.test(String(voice || label));
+  if (pill && pillText && genderGap) {
+    pillText.textContent += t(" · pas de voix d'homme hors ligne", " · no offline male voice");
+    pill.title = t("La voix d'homme en ligne ne répond pas, et aucune voix d'homme hors ligne n'est installée : la voix de secours est une voix de femme.",
+      "The online male voice is not answering and no offline male voice is installed, so the backup voice is a woman's voice.");
+  }
+  const key = `${engine}|${label}|${fallback ? "fb:" + requestedEngine : "ok"}|${genderGap ? "gap" : ""}`;
   if (toast && (forceToast || key !== lastNotifiedVoiceKey)) {
     lastNotifiedVoiceKey = key;
     toast.classList.toggle("is-gemini", isGemini || (fallback && (engine === "edge" || isKokoro)));
@@ -760,7 +769,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
       const edgeVoice = applied("edgeVoice") || byId("edgeTtsVoice")?.value
         || (language === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural");
       const res = await api("/speech", {
-        data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice: edgeVoice, rate, engine: "edge"},
+        data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), ...(preferredVoiceGender() ? {voice_gender: preferredVoiceGender()} : {}), text, language, voice: edgeVoice, rate, engine: "edge"},
         sendRemote: false,
         output: "speech",
         signal,
@@ -778,7 +787,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
     }
   }
   try {
-    const res = await api("/speech", {data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice, rate, engine, local_only: Boolean(localOnly)}, sendRemote, output: "speech", signal});
+    const res = await api("/speech", {data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), ...(preferredVoiceGender() ? {voice_gender: preferredVoiceGender()} : {}), text, language, voice, rate, engine, local_only: Boolean(localOnly)}, sendRemote, output: "speech", signal});
     return {
       ...res,
       speechEngine: res.speechEngine || engine,
@@ -800,7 +809,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
             || (language === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural");
           clientLog("SPEECH_FALLBACK", `requested=${engine} -> edge (${error.message || "error"})`, "warn");
           const res = await api("/speech", {
-            data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice: edgeVoice, rate, engine: "edge"},
+            data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), ...(preferredVoiceGender() ? {voice_gender: preferredVoiceGender()} : {}), text, language, voice: edgeVoice, rate, engine: "edge"},
             sendRemote: false,
             output: "speech",
             signal,
@@ -822,7 +831,7 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
           const kVoice = applied("kokoroVoice") || (language === "en" ? "af_heart" : "ff_siwis");
           clientLog("SPEECH_FALLBACK", `requested=${engine} -> kokoro (${error.message || "error"})`, "warn");
           const res = await api("/speech", {
-            data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice: kVoice, rate, engine: "kokoro"},
+            data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), ...(preferredVoiceGender() ? {voice_gender: preferredVoiceGender()} : {}), text, language, voice: kVoice, rate, engine: "kokoro"},
             sendRemote: false,
             output: "speech",
             signal,
@@ -840,8 +849,9 @@ async function fetchSpeechBlob({text, language, voice, rate, engine, sendRemote,
         }
       }
       clientLog("SPEECH_FALLBACK", `requested=${engine} -> local (${error.message || "error"})`, "warn");
-      const localVoice = selectedVoice(language);
-      const res = await api("/speech", {data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), text, language, voice: localVoice, rate, engine: "local", local_only: true}, sendRemote: false, output: "speech", signal});
+      // A chosen man's or woman's voice lets the server pick an installed local voice of that gender.
+      const localVoice = preferredVoiceGender() ? "" : selectedVoice(language);
+      const res = await api("/speech", {data: {...(voiceSession ? {voice_session: String(voiceSession).slice(0, 80)} : {}), ...(preferredVoiceGender() ? {voice_gender: preferredVoiceGender()} : {}), text, language, voice: localVoice, rate, engine: "local", local_only: true}, sendRemote: false, output: "speech", signal});
       return {
         ...res,
         speechEngine: res.speechEngine || "local",
@@ -6876,6 +6886,47 @@ let avatarPoseIdx = 0;
 let avatarLastGestureTs = 0;
 let avatarSilentSince = 0;
 
+// Owner (23 Dec 2026): choosing a man as the professor (Atlas…) makes a man's voice speak:
+// Rémy in French, Andrew in English; choosing a woman goes back to Vivienne / Emma.
+// Pierre before Marc in French: about 0.3 s against 2 s per sentence on the PC.
+const PROFESSOR_LOCAL_VOICES = {
+  male: {fr: "Piper Pierre", en: "Supertonic Marc"},
+  female: {fr: "Piper Siwis", en: "Supertonic Claire"},
+};
+const PROFESSOR_EDGE_VOICES = {
+  male: {fr: "fr-FR-RemyMultilingualNeural", en: "en-US-AndrewMultilingualNeural"},
+  female: {fr: "fr-FR-VivienneMultilingualNeural", en: "en-US-EmmaMultilingualNeural"},
+};
+function avatarChoiceGender(choice) {
+  if (["anime-m", "duo-m", "male"].includes(choice)) return "male";
+  if (["anime-f", "duo-f", "temi"].includes(choice)) return "female";
+  return "";
+}
+function matchVoiceToProfessor(gender = localStorage.getItem(preference("professorVoiceGender")) || "") {
+  if (!PROFESSOR_EDGE_VOICES[gender]) return;
+  const lang = byId("language")?.value === "en" ? "en" : "fr";
+  const id = PROFESSOR_EDGE_VOICES[gender][lang];
+  localStorage.setItem(preference("professorVoiceGender"), gender);
+  localStorage.setItem(preference("edgeVoice"), id);
+  const select = byId("edgeTtsVoice");
+  if (select && [...select.options].some(option => option.value === id)) select.value = id;
+  // Offline voice of the same gender, when it is installed (owner's choice 24 Dec 2026).
+  const local = PROFESSOR_LOCAL_VOICES[gender][lang];
+  const localSelect = byId("voice");
+  const installed = (state.settings?.voices || []).some(v => v.name === local && String(v.language || "").toLowerCase().startsWith(lang));
+  if (local !== undefined && (local === "" || installed)) {
+    localStorage.setItem(preference("voice:" + lang), local);
+    if (localSelect && [...localSelect.options].some(option => option.value === local)) localSelect.value = local;
+  }
+}
+
+// The local voice of each gender is picked by the server (library.LOCAL_VOICES_BY_GENDER):
+// owner's choice 24 Dec 2026, FR man Marc / Pierre, FR woman Siwis, EN Marc / Claire.
+const MALE_VOICE_NAME = /(marc|gilles|pierre|tom|paul|henri|claude|remy|antoine|andrew|onyx|echo|adam|antoni|david|mark|george|guy|christopher|ryan|daniel|thomas|eric|charon|fenrir|puck|orus|alnilam|michael|am_|bm_|male|homme)/i;
+function preferredVoiceGender() {
+  return localStorage.getItem(preference("professorVoiceGender")) || "";
+}
+
 function isMaleVoiceActive() {
   const lang = byId("language")?.value || "fr";
   const chosen = applied("readingEngine") || (state.settings.kokoro_tts ? "kokoro" : "local");
@@ -6886,7 +6937,7 @@ function isMaleVoiceActive() {
     : chosen === "openai"
     ? (applied("openaiVoice") || "")
     : (selectedVoice(lang) || byId("voice")?.value || "");
-  return /(gilles|pierre|tom|paul|henri|claude|remy|antoine|andrew|onyx|echo|adam|antoni|david|mark|george|guy|christopher|ryan|daniel|thomas|eric|charon|fenrir|puck|orus|alnilam|michael|am_|bm_|male|homme)/i.test(activeV);
+  return MALE_VOICE_NAME.test(activeV);
 }
 
 function resolvedAvatarKind() {
@@ -7649,6 +7700,8 @@ document.querySelectorAll("[data-avatar-choice]").forEach(card => {
       byId("avatarMediaInput")?.click();
       return;
     }
+    // An explicit voice answer in the student profile wins over the Atlas -> Rémy rule.
+    if (localStorage.getItem(preference("professorVoiceExplicit")) !== "yes") matchVoiceToProfessor(avatarChoiceGender(choice));
     applyAvatarStyle(choice);
     const badge = byId("avatarStateBadge");
     if (badge && byId("professorAvatarDock")?.classList.contains("is-speaking")) {
@@ -10158,6 +10211,7 @@ function lessonStart(chapters, page) {
 
 async function startLesson() {
   lessonStarting = true;
+  noteLessonStartForDailyTime();
   const controller = new AbortController();
   programmePreparation = controller;
   setRoadmapCompact(true);
@@ -10508,7 +10562,42 @@ bind("newProfile", async () => {
   optionList(byId("profile"), profiles.map(p => [p.key, p.name]), key);
   await changeProfile();
 });
+// Owner 24 Dec 2026: a profile can be deleted. The main profile cannot. The student must type the
+// profile's name to confirm; the server moves its files to a "deleted" folder rather than erasing them.
+function syncDeleteProfileButton() {
+  const button = byId("deleteProfile");
+  if (!button) return;
+  const main = !selection();
+  button.disabled = main;
+  button.title = main ? t("Le profil principal ne peut pas être supprimé.", "The main profile cannot be deleted.")
+    : t("Supprime ce profil et toutes ses données d'étude.", "Deletes this profile and all its study data.");
+}
+bind("deleteProfile", async () => {
+  const key = selection();
+  const entry = profiles.find(item => item.key === key);
+  if (!key || !entry) return;
+  const typed = prompt(t(
+    `Supprimer le profil « ${entry.name} » ? Ses réponses, sa progression, ses quiz et son historique seront retirés de l'application.\n\nPour confirmer, écris le nom du profil :`,
+    `Delete the profile "${entry.name}"? Its answers, progress, quizzes and history will be removed from the app.\n\nTo confirm, type the profile's name:`));
+  if (typed === null) return;
+  if (typed.trim() !== entry.name.trim()) {
+    notice(t("Nom différent : le profil n'a pas été supprimé.", "The name did not match: the profile was not deleted."));
+    return;
+  }
+  await api("/study-profile", {method: "DELETE"});
+  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+    const name = localStorage.key(index);
+    if (name && (name.startsWith("professeur:" + key + ":") || name === "studyWelcomeProfile_v1:" + key)) localStorage.removeItem(name);
+  }
+  profiles.splice(profiles.indexOf(entry), 1);
+  localStorage.setItem("studyProfiles", JSON.stringify(profiles));
+  optionList(byId("profile"), profiles.map(p => [p.key, p.name]), "");
+  byId("profile").value = "";
+  await changeProfile();
+  notice(t(`Profil « ${entry.name} » supprimé.`, `Profile "${entry.name}" deleted.`));
+});
 async function changeProfile() {
+  syncDeleteProfileButton();
   clearTimeout(sessionSaveTimer);
   cachedSessionState = null;
   byId("remote").checked = false;
@@ -10518,6 +10607,8 @@ async function changeProfile() {
   await loadLibrary("");
   learnCatalog.stale = true;
   if (!byId("msLearn").hidden) void loadLearnCatalog({page: 1});
+  if (!navigator.webdriver || /[?&]welcome=1/.test(location.search)) void openStudentWelcome();
+  void loadStudentProfileAnswers();
 }
 bind("profile", changeProfile, "change");
 bind("language", async () => {
@@ -13148,6 +13239,7 @@ byId("cloudbenchLangSelect")?.addEventListener("change", event => {
 
 byId("language")?.addEventListener("change", () => {
   syncCloudbenchLanguage(byId("language")?.value || "fr");
+  matchVoiceToProfessor();  // Atlas stays a man in both languages (Rémy <-> Andrew)
 });
 
 byId("cloudbenchLabSelect")?.addEventListener("change", event => {
@@ -13484,6 +13576,141 @@ run(async () => {
   const loadingSettings = api("/settings").then(settings => {state.settings = settings; refreshSettings();});
   await Promise.all([loadLibrary(), loadingSettings, syncAiGovernanceUi(), syncProviderKeysAndVoicesUi()]);
 });
+
+// ---- First-launch student profile (owner request, 23 Dec 2026) ----
+// Shown once per study profile, before the guided tour, when that profile has neither answers
+// nor an "answer later". Answers are stored in the profile's own SQLite database.
+function applyStudentProfile(p) {
+  if (!p) return;
+  if (p.language && p.language !== byId("language").value) {
+    byId("language").value = p.language;
+    byId("language").dispatchEvent(new Event("change"));
+  }
+  if (p.level && byId("level")) byId("level").value = p.level;
+  if (p.voice) {
+    localStorage.setItem(preference("professorVoiceExplicit"), "yes");
+    matchVoiceToProfessor(p.voice);
+  }
+  if (p.avatar) applyAvatarStyle(p.avatar);
+  const name = String(p.name || "").trim().slice(0, 50);
+  const entry = profiles.find(item => item.key === selection());
+  if (name && entry && entry.name !== name) {
+    entry.name = name;
+    localStorage.setItem("studyProfiles", JSON.stringify(profiles));
+    optionList(byId("profile"), profiles.map(item => [item.key, item.name]), selection());
+  }
+  syncConfiguredVoicePill({notify: false});
+}
+// The student's answers act on the lessons (owner, 24 Dec 2026). The course content never changes:
+// the server adds style guidance to the professor's prompt; here the daily time and the subjects.
+let studentProfileAnswers = null;
+async function loadStudentProfileAnswers() {
+  try {
+    const stored = await api("/student-profile");
+    studentProfileAnswers = stored?.exists && !stored.skipped ? stored.profile : null;
+  } catch { studentProfileAnswers = null; }
+  markProfileSubjects();
+}
+const PROFILE_SUBJECT_TOPICS = {
+  cloud: ["azure", "m365", "google cloud", "kubernetes", "cloud practitioner", "ec2", "s3", "vpc", "lambda", "cloud+"],
+  security: ["security", "securite", "iam", "security+", "cysa+", "pentest+", "securityx"],
+  code: ["dotnet", "github", "python", "javascript", "web", "git", "devops"],
+  data: ["ai", "machine learning", "bases de donnees", "data+", "bedrock"],
+  science: ["ai", "machine learning"],
+};
+function markProfileSubjects() {
+  const wanted = new Set((studentProfileAnswers?.subjects || []).flatMap(subject => PROFILE_SUBJECT_TOPICS[subject] || []));
+  for (const group of ["msLearnChips", "openLearnChips", "awsLearnChips", "comptiaLearnChips"]) {
+    const box = byId(group);
+    if (!box) continue;
+    const chips = [...box.querySelectorAll("button.ms-chip")];
+    chips.forEach((chip, index) => { if (!chip.dataset.homeOrder) chip.dataset.homeOrder = String(index); });
+    const topic = chip => chip.dataset.msTopic ?? chip.dataset.openTopic ?? chip.dataset.awsTopic ?? chip.dataset.comptiaTopic ?? "";
+    const picked = chip => topic(chip) !== "" && wanted.has(topic(chip));
+    chips.sort((x, y) => (picked(y) - picked(x)) || (Number(x.dataset.homeOrder) - Number(y.dataset.homeOrder)));
+    // « Tous » stays first; the student's subjects come right after it.
+    const all = chips.find(chip => topic(chip) === "");
+    if (all) { chips.splice(chips.indexOf(all), 1); chips.unshift(all); }
+    chips.forEach(chip => {
+      chip.classList.toggle("is-for-you", picked(chip));
+      if (picked(chip)) chip.title = t("Choisi dans ton profil", "From your profile");
+      else if (chip.title === t("Choisi dans ton profil", "From your profile") || chip.title === "From your profile" || chip.title === "Choisi dans ton profil") chip.removeAttribute("title");
+      box.appendChild(chip);
+    });
+  }
+}
+// Daily study time: from the first lesson of the day, a gentle reminder once the student's
+// minutes are done. The lesson is never cut.
+function studyDayKey() { return preference("studyDay"); }
+function noteLessonStartForDailyTime() {
+  const minutes = Number(studentProfileAnswers?.minutesPerDay || 0);
+  if (!minutes) return;
+  const today = new Date().toISOString().slice(0, 10);
+  let day = null;
+  try { day = JSON.parse(localStorage.getItem(studyDayKey()) || "null"); } catch {}
+  if (!day || day.date !== today) localStorage.setItem(studyDayKey(), JSON.stringify({date: today, startedAt: Date.now(), warned: false}));
+}
+function showStudyTimeReminder(minutes) {
+  let toast = byId("studyTimeToast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "studyTimeToast";
+    toast.setAttribute("role", "status");
+    toast.style.cssText = "position:fixed;right:1.2rem;bottom:1.2rem;z-index:9000;max-width:22rem;padding:.85rem 1rem;border-radius:14px;"
+      + "background:var(--panel,#101826);color:var(--ink,#eef);border:1px solid var(--accent,#3df0bd);box-shadow:0 .6rem 2rem rgba(0,0,0,.45);font-size:.95rem;line-height:1.4";
+    document.body.appendChild(toast);
+  }
+  toast.textContent = t(`Tu as fait tes ${minutes} minutes du jour. Tu peux t'arrêter ici, ou continuer si tu en as envie.`,
+    `You've done your ${minutes} minutes for today. You can stop here, or keep going if you like.`);
+  toast.hidden = false;
+  clearTimeout(showStudyTimeReminder.timer);
+  showStudyTimeReminder.timer = setTimeout(() => { toast.hidden = true; }, 20000);
+}
+setInterval(() => {
+  const minutes = Number(studentProfileAnswers?.minutesPerDay || 0);
+  if (!minutes) return;
+  let day = null;
+  try { day = JSON.parse(localStorage.getItem(studyDayKey()) || "null"); } catch {}
+  if (!day || day.warned || day.date !== new Date().toISOString().slice(0, 10)) return;
+  if (Date.now() - Number(day.startedAt || 0) < minutes * 60000) return;
+  day.warned = true;
+  localStorage.setItem(studyDayKey(), JSON.stringify(day));
+  showStudyTimeReminder(minutes);
+}, 30000);
+async function openStudentWelcome({force = false} = {}) {
+  const welcome = window.ProfesseurWelcome;
+  if (!welcome) return;
+  let stored = null;
+  try { stored = await api("/student-profile"); } catch { stored = null; }
+  if (!force && (!stored || stored.exists)) { welcome.pending = false; return; }
+  welcome.pending = true;
+  welcome.open({profileKey: selection(), saved: stored?.profile || null, language: byId("language").value});
+}
+window.addEventListener("professeur:profil", async event => {
+  event.preventDefault();  // the app opens the study space itself
+  const {skipped, profile} = event.detail || {};
+  try {
+    const stored = await api("/student-profile", {data: {skipped: Boolean(skipped), profile: skipped ? null : profile}});
+    if (!skipped) applyStudentProfile(stored.profile);
+    studentProfileAnswers = stored?.exists && !stored.skipped ? stored.profile : null;
+    markProfileSubjects();
+    notice(skipped ? t("Tu pourras répondre plus tard avec le bouton 👤.", "You can answer later with the 👤 button.")
+      : t("Profil enregistré.", "Profile saved."));
+  } catch (error) {
+    notice(error.message);
+  }
+  window.ProfesseurWelcome?.close();
+  const welcome = window.ProfesseurWelcome;
+  const firstTime = welcome?.pending;
+  if (welcome) welcome.pending = false;
+  const tour = window.ProfesseurOnboardingTour;
+  if (firstTime && tour && !tour.isDone?.() && !navigator.webdriver) setTimeout(() => tour.start(), 400);
+});
+byId("openStudentProfileBtn")?.addEventListener("click", () => run(() => openStudentWelcome({force: true})));
+if (window.ProfesseurWelcome) window.ProfesseurWelcome.pending = !navigator.webdriver || /[?&]welcome=1/.test(location.search);
+if (window.ProfesseurWelcome?.pending) void openStudentWelcome();
+void loadStudentProfileAnswers();
+syncDeleteProfileButton();
 
 // Owner 2026-12-22: the professor's window floats over the board and can be dragged anywhere;
 // where it was put is remembered for this browser.

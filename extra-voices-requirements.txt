@@ -1,0 +1,5 @@
+# Optional extra offline voices (tested on Windows 11 with Python 3.11).
+# Kokoro "Siwis" (French, female) and Supertonic 3 "Marc" (FR/EN, male) and "Claire" (EN, female).
+# The model files are NOT in this repository: see INSTALL.md section "Extra offline voices".
+sherpa-onnx==2.0.4
+kokoro-onnx==0.6.1

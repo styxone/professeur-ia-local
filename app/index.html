@@ -4,16 +4,47 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=mindmap-5">
+  <link rel="stylesheet" href="/assets/study.css?v=profile-1">
   <script src="/assets/particle-drift.js?v=originkit-v33" defer></script>
   <script src="/assets/anime-professor.js?v=originkit-v33" defer></script>
-  <script src="/assets/onboarding-tour.js?v=tour-2" defer></script>
-  <script src="/assets/study.js?v=mindmap-5" defer></script>
+  <script src="/assets/onboarding-tour.js?v=tour-3" defer></script>
+  <script src="/assets/welcome/welcome.js?v=welcome-1" defer></script>
+  <script src="/assets/study.js?v=profile-2" defer></script>
   <link rel="stylesheet" href="/assets/interactive-board.css?v=agent4-2">
+  <link rel="stylesheet" href="/assets/welcome/welcome.css?v=welcome-3">
   <script src="/assets/interactive-board.js?v=video13-2" defer></script>
   <script src="/assets/interactive-board-adapter.js" defer></script>
 </head>
 <body>
+<dialog id="studentWelcome" aria-label="Bienvenue dans Professeur IA">
+  <header>
+    <span class="logo" aria-hidden="true">P</span>
+    <strong>Professeur IA</strong>
+    <div class="lang" role="group" aria-label="Langue / Language">
+      <button type="button" id="wl-lang-fr" data-lang="fr">Français</button>
+      <button type="button" id="wl-lang-en" data-lang="en">English</button>
+    </div>
+  </header>
+  <div class="wl-main">
+    <section class="prof" id="wl-prof">
+      <div class="faces" aria-hidden="true">
+        <img id="wl-nova" src="/assets/avatar-duo-female.png?v=originkit-v32" alt="" width="400" height="400">
+        <img id="wl-atlas" src="/assets/avatar-duo-male.png?v=originkit-v32" alt="" width="400" height="400">
+      </div>
+      <p class="bubble" id="wl-bubble" aria-live="polite"></p>
+    </section>
+    <form id="wl-form" novalidate>
+      <div class="progress" id="wl-progress"><div class="track"><i id="wl-fill"></i></div><span id="wl-count"></span></div>
+      <div id="wl-step"></div>
+      <p class="error" id="wl-error" role="alert"></p>
+      <div class="nav">
+        <button type="button" id="wl-back"></button>
+        <button type="button" id="wl-skip"></button>
+        <button type="submit" id="wl-next" class="go"></button>
+      </div>
+    </form>
+  </div>
+</dialog>
   <div id="topProcessingBar" class="top-processing-bar" hidden role="progressbar" aria-live="polite" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
     <div class="top-processing-edge-track" aria-hidden="true"><span id="topProcessingEdgeFill"></span></div>
     <div class="top-processing-banner">
@@ -57,6 +88,7 @@
         <span id="activeVoiceText">Voix · Locale</span>
       </div>
       <button id="startOnboardingTourBtn" type="button" class="icon-btn top-ico-btn guide-tour-btn" title="Lancer la visite guidée interactive des boutons" aria-label="Guide interactif">🧭</button>
+      <button id="openStudentProfileBtn" type="button" class="icon-btn top-ico-btn" title="Mon profil d'élève : revoir ou changer mes réponses" aria-label="Mon profil">👤</button>
       <button id="quickNightToggle" type="button" class="icon-btn top-ico-btn night-toggle-btn" aria-pressed="false" title="Activer / désactiver le mode lecture de nuit" aria-label="Mode nuit">🌙</button>
       <button id="openAvatarPicker" type="button" class="icon-btn top-ico-btn avatar-picker-btn" title="Choisir ou personnaliser l’avatar du professeur" aria-label="Avatar du professeur">🎭</button>
       <button id="cycleBgBtn" type="button" class="icon-btn top-ico-btn bg-cycle-btn" title="Changer le fond animé (Wire Terrain 4)" aria-label="Changer le fond animé">✦</button>
@@ -1526,6 +1558,7 @@
             <div class="settings-inline-row">
               <select id="profile"></select>
               <button id="newProfile" type="button" data-en="New profile">Nouveau profil</button>
+              <button id="deleteProfile" type="button" class="danger" data-en="Delete profile">Supprimer le profil</button>
             </div>
             <div id="readingEngineRow">
               <label for="readingEngine" data-en="Read-aloud engine">Moteur de lecture (voix)</label>
@@ -1703,7 +1736,7 @@
                   </div>
                 </div>
                 <div class="api-provider-card" data-provider="qwen">
-                  <div class="api-provider-head"><strong>Qwen API (DashScope)</strong><span class="api-key-status" data-status-for="qwen">Non configurée</span><a href="https://dashscope.console.aliyun.com/apiKey" target="_blank" rel="noopener noreferrer">Portail ↗</a></div>
+                  <div class="api-provider-head"><strong>Qwen API (DashScope)</strong><span class="api-key-status" data-status-for="qwen">Non configurée</span><a href="https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key" target="_blank" rel="noopener noreferrer">Portail ↗</a></div>
                   <div class="api-key-row">
                     <input type="password" class="api-key-input" data-key-for="qwen" placeholder="sk-…" autocomplete="off" spellcheck="false">
                     <button type="button" class="api-key-toggle" data-toggle-for="qwen" title="Afficher/Masquer">👁</button>

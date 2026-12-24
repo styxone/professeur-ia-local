@@ -1,206 +1,107 @@
-# Professeur IA Local (`1.0.0rc1`)
+# Professeur IA Local
 
-**Professeur IA Local** is a privacy-first, local-first AI learning studio and interactive study companion built with **FastAPI**, **Uvicorn**, **SQLite**, and vanilla **HTML / CSS / JavaScript** (zero frontend build step required).
-
-Study PDFs, Word documents, Markdown, audio recordings, Microsoft Learn courses, Google Training paths, NovaSavo courses, ServiceNow tracks, and your own Udemy transcripts with an interactive voice-enabled AI professor, live full-screen illuminated visual explanations, contextual AI illustrations, chapter quizzes, spaced-repetition flashcards, and mind maps — running strictly on `127.0.0.1:8000`.
-
-> Looking for the French installation & compilation guide? See [`GUIDE_INSTALLATION_ET_COMPILATION.md`](./GUIDE_INSTALLATION_ET_COMPILATION.md).
+**[English](#english) · [Français](#français)**
 
 ---
 
-## Key Features
+## English
 
-- **100% Local-First & Private by Design**
-  - Runs exclusively on loopback (`127.0.0.1:8000`) with strict Content-Security-Policy (CSP), origin/host validation, and zero mandatory cloud telemetry.
-  - Optional API keys (Gemini, Groq, OpenAI, ElevenLabs, ServiceNow) are encrypted at rest per Windows user with **Windows DPAPI** (`%LOCALAPPDATA%\ProfesseurIA\*.dpapi`) — never stored in plaintext inside the repository.
-- **Flexible AI Engine (Offline or Free-Tier Online)**
-  - **Local Ollama** (`llama3.2:3b`, `gemma3:4b`, `qwen2.5:1.5b`, etc.) + semantic search (`embeddinggemma`) for 100% offline study.
-  - **Optional Cloud Providers**: Google Gemini (`gemini-3.1-flash-lite` / `gemini-2.5-flash` + Gemini Live), Groq, and Mistral.
-  - **Full-Course Context**: The tutor indexes and sees the entire course syllabus and units (even 250+ unit Microsoft Learn courses), always citing `[Page N]`.
-- **Natural Studio-Quality Voices (100% Free Options Included)**
-  - **Microsoft Edge Neural TTS** (built-in, 100% free, zero API key required): studio French & English neural voices (`Vivienne`, `Rémy`, `Denise`, `Henri`, `Sylvie CA`, `Antoine CA`, `Emma`, `Andrew`) with word-level teleprompter sync.
-  - **Offline Piper TTS** (`Siwis`, `Tom`) + Windows SAPI fallback for completely offline narration.
-  - **Optional Premium Voices**: Gemini TTS (with automatic multi-model 429 fallback), OpenAI TTS, and ElevenLabs.
-  - **Local Speech-to-Text**: Offline microphone dictation via `faster-whisper`.
-- **Contextual AI Image Generator & Full-Screen Visual Stage**
-  - Generates bespoke 1280×720 contextual educational vector illustrations tailored to the exact course section via **Gemini Studio** (free tier compatible, strict backend SVG XSS sanitizer, local disk cache, offline fallback, 1-click PNG export, and optional OpenAI/Gemini raster mode).
-  - Presented in a **Full-Screen Illuminated Visual Stage** with voice-reactive glow while the professor narrates each visual point.
-- **Immersive Full-Screen Course Experience**
-  - Automatic full-screen focus mode when starting a lesson, complete **Detailed Course Table of Contents (Sommaire)** with clickable steps, spoken roadmap enumeration at course launch, animated **Top Full-Screen Progress Bar with live ETA**, `Next step` control, and **Integrated In-App YouTube Player**.
-  - **Interactive First-Launch Onboarding Tour (`🧭 Guide`)**: automatically highlights and explains every key button on first startup with a glowing spotlight cutout, conversational bilingual (FR/EN) guidance, optional spoken narration (`🔊 Listen`), keyboard navigation (`←`/`→`/`Esc`), and 1-click replay anytime from the top bar.
-  - **Bilingual Animated Professor Avatars (`Aria` & `Léo`)** at 60 FPS with real-time voice lip-sync, eye gaze following the lesson, natural blinking & gestures, plus selectable themes (`OriginKit Academy`, `Emerald Studio`, `Night OLED`, `Midnight`, `Day / Warm Paper`) and animated backdrops (`✦ Wire Terrain 4`, `✦ ASCII Rain`, `✦ Lattice Flight`, `✦ Particle Drift`).
-- **Built-In Free Training Platforms & Profile Badge Sync**
-  - **Microsoft Learn** full catalog + public profile & shared Transcript sync (badges, trophies, XP, certifications, completed modules).
-  - **Google Training** (24 official free Google Cloud, AI/ML & Web.dev courses) + public profile sync (**Google Cloud Skills Boost**, **Google Developer Profile `g.dev`**, **Credly**).
-  - **Amazon AWS Training** (15 official free AWS guides in French & English — Cloud Practitioner, Well-Architected, EC2, S3, IAM, VPC, Lambda, API Gateway, RDS, DynamoDB, EKS, Bedrock GenAI, SageMaker, CloudFormation & CloudWatch) + **Credly / AWS Skill Builder** badge sync.
-  - **CompTIA Training** (13 complete structured free certification courses aligned to official exam objectives — **Tech+/ITF+, A+ Core 1 & 2, Network+, Security+ SY0-701, Cloud+, Linux+, CySA+, PenTest+, SecurityX/CASP+, Server+, Data+ & Project+**) + free YouTube video courses & **Credly** badge sync.
-  - **Open Courses** (Python, MDN, Kubernetes, Git), **NovaSavo** (courses + certificates sync), **ServiceNow**, and **Udemy** (official transcript / `.srt` / `.vtt` / slides importer).
-- **Active Recall Study Tools**
-  - Auto-generated chapter quizzes & exams (answer keys stay server-side in SQLite until submission), spaced-repetition flashcards (SM-2 style scheduling + PDF figure occlusion), structured summaries, interactive mind maps, personal notes, and study audio podcasts.
+**Professeur IA Local** is an AI teacher that runs on your own computer. Give it a course (PDF, Word, Markdown, subtitles, audio, video, or a Microsoft, Google, AWS, CompTIA, NovaSavo, ServiceNow or Udemy course) and it teaches it to you on an interactive whiteboard, in French or English, with a voice, diagrams, examples, quizzes and flashcards. You can interrupt it with a question at any time, by keyboard or microphone, and it resumes where it stopped.
 
----
+The app runs only on `http://127.0.0.1:8000`. Your courses, profiles and progress stay on your computer.
 
-## Architecture Overview
+### What it does
+- **Lessons on an interactive whiteboard**, step by step, with diagrams synchronised with the voice and citations of the course pages.
+- **Questions at any time** (keyboard or microphone, transcribed locally with Whisper); the professor answers and resumes the lesson.
+- **Student questionnaire** on first launch: first name, language, subjects, level, goal, time per day, way of learning, tone, avatar, and a male or female voice. The answers adapt *how* the professor teaches, never the facts of the course.
+- **Profiles**: one database per student, with **New profile** and **Delete profile** (confirmation by typing the name; files are moved aside, not erased).
+- **Study tools**: quizzes with corrections, spaced-repetition flashcards, summary, audio, notes, mind map (study plan of the whole course), progress, document view.
+- **Training platforms**: Microsoft Learn, Google, AWS, CompTIA, Udemy, NovaSavo, ServiceNow, and the built-in **Azure Labo Practice** lab.
+- **Voices**: Vivienne, Rémy, Emma and Andrew online (free, no key); Siwis, Pierre and Lessac offline (Piper); optional offline Marc, Claire and Kokoro Siwis.
+- **Avatars** (Nova & Atlas, Aria & Léo, photorealistic, Temi) and six themes.
 
-```mermaid
-flowchart LR
-  Browser["Browser UI (HTML/CSS/JS)<br/>127.0.0.1:8000"] -->|"Loopback HTTP + Strict CSP"| FastAPI["FastAPI + Uvicorn<br/>(app/main.py)"]
-  FastAPI --> Learning["Tutor, Quizzes, Cards &<br/>Contextual Image Gen"]
-  FastAPI --> Library["Catalogs, Voices, YouTube &<br/>Profile Badge Sync"]
-  FastAPI --> SQLite["SQLite Local Store<br/>(~/.professeur_ia/)"]
-  Learning --> LocalAI["Ollama Local LLM<br/>(127.0.0.1:11434)"]
-  Learning -.->|"Optional User Consent"| CloudAI["Gemini / Groq / Mistral"]
-  Library --> Voice["Edge Neural TTS (Free)<br/>Piper Offline / Whisper"]
-```
+### Requirements
+- Windows 10/11 64-bit (tested on Windows 11), macOS 12+ or Linux.
+- Python 3.11 or 3.12 (64-bit) — the Windows installer can install it.
+- Microsoft Edge or Google Chrome.
+- **Recommended: a DeepSeek API key** for the best teaching quality. DeepSeek is **paid per use** from a prepaid balance: create an account and a key at **[platform.deepseek.com](https://platform.deepseek.com/)** ([API keys page](https://platform.deepseek.com/api_keys), [pricing](https://api-docs.deepseek.com/quick_start/pricing)). With DeepSeek, the student's question, the relevant course passages and the useful part of the conversation are sent to DeepSeek, after the app asks for permission.
+- **Without any key**, the app still works fully on your computer with **[Ollama](https://ollama.com/download)** (free, local AI; 16 GB of RAM recommended).
 
----
+### Install (Windows)
+1. Download this repository (green **Code** button → **Download ZIP**) or `git clone https://github.com/styxone/professeur-ia-local.git`.
+2. Double-click **`INSTALLER_PROFESSEUR_IA.bat`**.
+3. Start with **`LANCER_PROFESSEUR_IA.bat`** or the **Professeur IA** desktop shortcut. The browser opens http://127.0.0.1:8000.
+4. Add your DeepSeek key: **⚙️ Settings and data → API Providers & Keys → DeepSeek API → Save → Test**, then choose **Online AI → DeepSeek** (or **Mode A — Automatic hybrid**).
 
-## System Requirements
+macOS, Linux, manual installation, every API key (DeepSeek, Groq, Gemini, Qwen, Mistral, OpenAI, ElevenLabs), the offline voices, and how to create accounts on each training platform (including ServiceNow): **[INSTALL.md](./INSTALL.md)**.
 
-| Component | Minimum | Recommended |
+### Other AI and voice services (optional)
+| Service | Get a key | Cost |
 | :--- | :--- | :--- |
-| **Operating System** | Windows 10 (64-bit), macOS 12+, or Linux | Windows 11 (64-bit) |
-| **Python** | CPython **3.11** (64-bit) | CPython **3.11 or 3.12** (64-bit, added to `PATH`) |
-| **RAM** | 8 GB (with cloud LLM like Gemini/Groq) | 16 GB+ (with local Ollama + Whisper + Piper) |
-| **Disk Space** | 1.5 GB (lightweight install) | 6–8 GB (with local Ollama, Whisper, Piper & OCR models) |
-| **Browser** | Modern Edge, Chrome, or Firefox | Microsoft Edge or Google Chrome |
-| **Ollama (optional)** | Required only for 100% offline LLM | [ollama.com](https://ollama.com) + `llama3.2:3b` + `embeddinggemma` |
+| Groq | [console.groq.com/keys](https://console.groq.com/keys) | Free plan with limits |
+| Google Gemini | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Free tier with limits |
+| Qwen (Alibaba Cloud) | [Model Studio API keys](https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key) | Pay as you go |
+| Mistral | [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys) | See Mistral |
+| OpenAI voices | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | Paid |
+| ElevenLabs voices | [elevenlabs.io API keys](https://elevenlabs.io/app/settings/api-keys) | See ElevenLabs |
+
+### Privacy
+- Keys are encrypted on Windows with DPAPI for your Windows user (`%LOCALAPPDATA%\ProfesseurIA\credentials\`), never stored in the project folder.
+- Data is stored in `~/.professeur_ia/`. In **Mode B — Local only**, nothing leaves your computer.
+
+### Status
+This is a development version. Automated tests pass on the development PC; full human validation (long lessons, many microphone interruptions, scoring by teachers) is still to be done.
 
 ---
 
-## Quick Start
+## Français
 
-For full step-by-step instructions, manual setup, troubleshooting, and desktop packaging, read **[`INSTALL.md`](./INSTALL.md)**.
+**Professeur IA Local** est un professeur IA qui fonctionne sur votre ordinateur. Donnez-lui un cours (PDF, Word, Markdown, sous-titres, audio, vidéo, ou un cours Microsoft, Google, AWS, CompTIA, NovaSavo, ServiceNow ou Udemy) et il vous l'enseigne sur un tableau interactif, en français ou en anglais, avec une voix, des schémas, des exemples, des quiz et des fiches. Vous pouvez l'interrompre par une question à tout moment, au clavier ou au micro, et il reprend là où il s'était arrêté.
 
-### Windows (1-Click All-in-One Installer — Installs Python, Ollama, Voices & Shortcuts Automatically)
+L'application fonctionne seulement sur `http://127.0.0.1:8000`. Vos cours, profils et progrès restent sur votre ordinateur.
 
-1. Download or clone the repository:
-   ```powershell
-   git clone https://github.com/styxone/professeur-ia-local.git
-   cd professeur-ia-local
-   ```
-2. **Double-click `INSTALLER_PROFESSEUR_IA.bat`** — or run the PowerShell prerequisite installer directly:
-   ```powershell
-   # Full all-in-one install (automatically installs Python 3.12, Ollama, Whisper, offline Piper voices, free Edge TTS & Desktop shortcut)
-   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-professeur-ia.ps1
+### Ce qu'elle fait
+- **Leçons sur un tableau interactif**, pas à pas, avec des schémas synchronisés avec la voix et les pages du cours citées.
+- **Questions à tout moment** (clavier ou micro, transcrit sur votre ordinateur avec Whisper) ; le professeur répond puis reprend la leçon.
+- **Questionnaire de l'élève** au premier lancement : prénom, langue, sujets, niveau, objectif, temps par jour, façon d'apprendre, ton, avatar, et une voix d'homme ou de femme. Les réponses adaptent *la manière* d'enseigner, jamais les faits du cours.
+- **Profils** : une base de données par élève, avec **Nouveau profil** et **Supprimer le profil** (confirmation en écrivant le nom ; les fichiers sont mis de côté, pas effacés).
+- **Outils d'étude** : quiz corrigés, fiches de révision espacée, résumé, audio, notes, carte mentale (plan d'étude de tout le cours), progression, vue document.
+- **Plateformes de formation** : Microsoft Learn, Google, AWS, CompTIA, Udemy, NovaSavo, ServiceNow, et le laboratoire intégré **Azure Labo Practice**.
+- **Voix** : Vivienne, Rémy, Emma et Andrew en ligne (gratuites, sans clé) ; Siwis, Pierre et Lessac hors ligne (Piper) ; Marc, Claire et Siwis Kokoro hors ligne en option.
+- **Avatars** (Nova et Atlas, Aria et Léo, photoréalistes, Temi) et six thèmes.
 
-   # Fast cloud-ready install (skips Ollama; installs Python, free Edge Neural TTS + Whisper & launches immediately)
-   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-professeur-ia.ps1 -SkipOllama -Launch
-   ```
-3. **Double-click `LANCER_PROFESSEUR_IA.bat`** (or the **Professeur IA** Desktop shortcut) to start the server and open **`http://127.0.0.1:8000`** automatically!
+### Prérequis
+- Windows 10/11 64 bits (testé sous Windows 11), macOS 12+ ou Linux.
+- Python 3.11 ou 3.12 (64 bits) — l'installateur Windows peut l'installer.
+- Microsoft Edge ou Google Chrome.
+- **Recommandé : une clé API DeepSeek** pour la meilleure qualité d'enseignement. DeepSeek est **payant à l'usage** sur un solde prépayé : créez un compte et une clé sur **[platform.deepseek.com](https://platform.deepseek.com/)** ([page des clés API](https://platform.deepseek.com/api_keys), [tarifs](https://api-docs.deepseek.com/quick_start/pricing)). Avec DeepSeek, la question de l'élève, les passages utiles du cours et la partie utile de la conversation sont envoyés à DeepSeek, après que l'application a demandé la permission.
+- **Sans aucune clé**, l'application fonctionne entièrement sur votre ordinateur avec **[Ollama](https://ollama.com/download)** (IA locale gratuite ; 16 Go de mémoire vive conseillés).
 
-### macOS (1-Click All-in-One Installer — Homebrew, Python 3.12, Ollama & Voices)
+### Installation (Windows)
+1. Téléchargez ce dépôt (bouton vert **Code** → **Download ZIP**) ou `git clone https://github.com/styxone/professeur-ia-local.git`.
+2. Double-cliquez sur **`INSTALLER_PROFESSEUR_IA.bat`**.
+3. Démarrez avec **`LANCER_PROFESSEUR_IA.bat`** ou le raccourci **Professeur IA** du bureau. Le navigateur ouvre http://127.0.0.1:8000.
+4. Ajoutez votre clé DeepSeek : **⚙️ Paramètres et données → Fournisseurs et clés API → DeepSeek API → Enregistrer → Tester**, puis choisissez **IA en ligne → DeepSeek** (ou **Mode A — Hybride automatique**).
 
-1. Download or clone the repository:
-   ```bash
-   git clone https://github.com/styxone/professeur-ia-local.git
-   cd professeur-ia-local
-   ```
-2. **Double-click `INSTALLER_PROFESSEUR_IA_MAC.command`** in Finder — or run in Terminal:
-   ```bash
-   chmod +x setup-professeur-ia-mac.sh INSTALLER_PROFESSEUR_IA_MAC.command LANCER_PROFESSEUR_IA_MAC.command start.sh
-   ./setup-professeur-ia-mac.sh            # Full install (Homebrew, Python 3.12, Ollama, Whisper, Piper, Edge TTS)
-   # Or lightweight cloud-ready install:
-   ./setup-professeur-ia-mac.sh --skip-ollama --launch
-   ```
-3. **Double-click `LANCER_PROFESSEUR_IA_MAC.command`** (or run `./start.sh --semantic`) to launch and open **`http://127.0.0.1:8000`**.
+macOS, Linux, installation manuelle, toutes les clés API (DeepSeek, Groq, Gemini, Qwen, Mistral, OpenAI, ElevenLabs), les voix hors ligne, et la création de compte sur chaque plateforme de formation (dont ServiceNow) : **[GUIDE_INSTALLATION_ET_COMPILATION.md](./GUIDE_INSTALLATION_ET_COMPILATION.md)**.
 
-### Linux (Bash)
+### Autres services d'IA et de voix (facultatifs)
+| Service | Obtenir une clé | Coût |
+| :--- | :--- | :--- |
+| Groq | [console.groq.com/keys](https://console.groq.com/keys) | Offre gratuite avec limites |
+| Google Gemini | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Niveau gratuit avec limites |
+| Qwen (Alibaba Cloud) | [Clés API Model Studio](https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key) | Paiement à l'usage |
+| Mistral | [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys) | Voir Mistral |
+| Voix OpenAI | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | Payant |
+| Voix ElevenLabs | [Clés API ElevenLabs](https://elevenlabs.io/app/settings/api-keys) | Voir ElevenLabs |
 
-```bash
-git clone https://github.com/styxone/professeur-ia-local.git
-cd professeur-ia-local
-chmod +x install.sh start.sh
-./install.sh --voice --skip-model
-./start.sh
-```
+### Confidentialité
+- Sous Windows, les clés sont chiffrées avec DPAPI pour votre utilisateur Windows (`%LOCALAPPDATA%\ProfesseurIA\credentials\`), jamais dans le dossier du projet.
+- Les données sont dans `~/.professeur_ia/`. En **Mode B — Local uniquement**, rien ne quitte votre ordinateur.
 
----
-
-## Initial Configuration
-
-1. Open `http://127.0.0.1:8000` and click **`⚙️ Settings and data`** (`Paramètres et données`) in the bottom-left sidebar to open the centered settings modal.
-2. **Voice Engine**:
-   - **Microsoft Edge Neural TTS** works out of the box for free with no API key required.
-   - Choose **Local (Piper / Windows SAPI)** for completely offline speech.
-3. **AI Provider**:
-   - Use **Local (Ollama)** offline, or paste a free **Google Gemini API key** (from [aistudio.google.com](https://aistudio.google.com/)) or **Groq API key** to enable fast online tutoring, **Gemini Studio contextual AI images**, and **Gemini Live** voice conversations.
-4. **ServiceNow REST API (`x-sn-apikey`) & Other API Keys**:
-   - Follow the complete step-by-step guide in **[`INSTALL.md` §5](./INSTALL.md#5-post-install-setup--acquiring-api-keys-voices--platform-connectors)** (or **[`GUIDE_INSTALLATION_ET_COMPILATION.md` §5](./GUIDE_INSTALLATION_ET_COMPILATION.md#5-configuration-initiale--acqu%C3%A9rir-vos-cl%C3%A9s-api-voix-et-connecteurs)** in French) for acquiring **Gemini**, **Groq**, **OpenAI**, **ElevenLabs**, and **ServiceNow PDI (`x-sn-apikey` Inbound Auth Profile → REST API Key → REST API Access Policies)** credentials.
-5. **Profile & Badges Sync (Optional)**:
-   - Open **Microsoft Learn**, **Google Training**, **AWS**, or **CompTIA** and expand **My Profile & Badges** to connect your public Microsoft Learn profile / shared Transcript URL, Google Cloud Skills Boost public profile, `g.dev`, or Credly profile.
+### État
+Version en développement. Les tests automatiques passent sur le PC de développement ; la validation humaine complète (longues leçons, nombreuses interruptions au micro, notation par des enseignants) reste à faire.
 
 ---
 
-## Verification, Testing & Release Packaging
-
-```powershell
-# 1. Bytecode & JavaScript syntax verification
-.\.venv\Scripts\python.exe -m compileall -q app tests
-node --check app\assets\study.js
-
-# 2. Full unit test suite
-.\.venv\Scripts\python.exe -m pytest -q
-
-# 3. Full End-to-End browser tests (Playwright + Microsoft Edge)
-$env:PLAYWRIGHT_BROWSER = "msedge"
-.\.venv\Scripts\python.exe -m pytest tests/test_browser.py -q
-
-# 4. Build a clean distributable ZIP archive (excludes secrets, .venv, local DB & caches)
-.\build_release.ps1
-```
-
----
-
-## Project Structure
-
-```text
-professeur-ia-local/
-├── app/
-│   ├── main.py             # FastAPI app, HTTP diagnostic middleware & file upload routes
-│   ├── local_access.py     # Strict loopback-only middleware, CSP & request boundaries
-│   ├── learning.py         # Tutor, streaming chat, lessons, quizzes, flashcards, contextual images
-│   ├── image_gen.py        # Multi-engine contextual AI image generator, SVG sanitizer & cache
-│   ├── library.py          # Speech/TTS, catalogs, Udemy/NovaSavo/ServiceNow & profile badge routes
-│   ├── profile_badges.py   # Microsoft Learn & Google (Skills Boost / g.dev / Credly) badge sync
-│   ├── remote_tts.py       # Free Microsoft Edge Neural TTS + optional OpenAI/ElevenLabs TTS
-│   ├── gemini_live.py      # Gemini Live bidirectional voice & Gemini TTS auto-fallback
-│   ├── learn_import.py     # Microsoft Learn catalog & multi-unit importer
-│   ├── open_courses.py     # Curated Google Training & Open Courses catalog + importer
-│   ├── novasavo.py         # NovaSavo connector, course importer & certificate sync
-│   ├── servicenow.py       # ServiceNow training tracks & KB integration
-│   ├── media.py            # PDF, DOCX, Whisper STT, OCR & local Piper/SAPI audio
-│   ├── model.py            # Ollama + Gemini/Groq/Mistral transport layer
-│   ├── credentials.py      # Windows DPAPI encrypted API key storage
-│   ├── diagnostics.py      # Rotating diagnostic logger (~/.professeur_ia/professeur-ia.log)
-│   ├── index.html          # Single-page application shell
-│   └── assets/             # study.js, study.css, course-icons.svg, animated avatar media
-├── tests/                  # Automated unit, security & Playwright browser E2E tests
-├── install.ps1 / install.sh
-├── start.ps1   / start.sh
-├── build_release.ps1       # Clean distributable ZIP builder
-├── requirements.txt        # Core dependencies (FastAPI, Uvicorn, PyPDF, Edge TTS, PyAV, etc.)
-├── requirements-voice.txt  # Optional Whisper local speech-to-text
-├── requirements-ocr.txt    # Optional Tesseract OCR for scanned PDFs
-├── INSTALL.md              # Detailed step-by-step English installation & deployment guide
-└── GUIDE_INSTALLATION_ET_COMPILATION.md  # Complete French guide
-```
-
----
-
-## Validation Status
-
-Current engineering status is maintained in [STATUS.md](./STATUS.md). Phase 2D is **NOT VALIDATED / FAIL** until independent Qwen review, Antigravity validation, and the owner's human classroom acceptance test (30 minutes, at least 10 physical microphone interruptions, overall score >= 90/100 with every category >= 80%) are completed. Round 7 hybrid architecture, real cancellation, API budget/consent, and progressive validated delivery are documented in `../reports/ROUND7-*.md` with raw evidence in `../professoria-round7/evidence/`; Round 6 history remains in `../reports/ROUND6-*.md`.
-
-## Security & Data Privacy Notes
-
-- **Never commit** `%LOCALAPPDATA%\ProfesseurIA\*.dpapi` (your encrypted API keys) or `%USERPROFILE%\.professeur_ia\` (your personal courses, SQLite DB, notes, logs, and generated image cache).
-- Rotating runtime logs are stored locally at `%USERPROFILE%\.professeur_ia\professeur-ia.log` and inspectable via `GET http://127.0.0.1:8000/diagnostics/logs`.
-
----
-
-## Author & License
-
-- **Author**: **[@styxone](https://github.com/styxone)**
-- **Repository**: [github.com/styxone/professeur-ia-local](https://github.com/styxone/professeur-ia-local)
-- **License**: Released freely under the **[MIT License](./LICENSE)** — Copyright © 2026 **styxone**.
+Licence : voir [LICENSE](./LICENSE). Validation : [VALIDATION.md](./VALIDATION.md).

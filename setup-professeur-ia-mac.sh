@@ -141,8 +141,8 @@ else
   info "Installing offline Piper neural TTS + French voices..."
   if "$VENV_PY" -m pip install "piper-tts>=1.3,<2"; then
     mkdir -p .models/piper
-    "$VENV_PY" -m piper.download_voices --download-dir .models/piper fr_FR-tom-medium fr_FR-siwis-medium \
-      && ok "Offline Piper French voices (Siwis & Tom) downloaded." || warn "Piper voice download skipped."
+    "$VENV_PY" -m piper.download_voices --download-dir .models/piper fr_FR-siwis-medium fr_FR-upmc-medium en_US-lessac-medium \
+      && ok "Offline Piper voices (Siwis, Pierre, Lessac) downloaded." || warn "Piper voice download skipped."
   else
     warn "Piper install failed; Microsoft Edge Neural TTS remains available."
   fi

@@ -52,7 +52,7 @@ fi
 if [ "$PIPER" -eq 1 ]; then
   "$VENV_PY" -m pip install "piper-tts>=1.3,<2"
   mkdir -p .models/piper
-  "$VENV_PY" -m piper.download_voices --download-dir .models/piper fr_FR-tom-medium fr_FR-siwis-medium
+  "$VENV_PY" -m piper.download_voices --download-dir .models/piper fr_FR-siwis-medium fr_FR-upmc-medium en_US-lessac-medium
 fi
 
 if [ "$OCR" -eq 1 ]; then

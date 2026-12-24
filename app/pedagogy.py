@@ -172,6 +172,25 @@ def student_claimed_understood(question: str) -> bool:
 
 def core_teacher_header(language_code: str, level: str) -> str:
     """Base human-teacher persona shared across lesson, question, and quiz prompts."""
+    header = _core_teacher_header(language_code, level)
+    from . import student_profile  # the student's own answers, when there are any
+    try:
+        note = student_profile.teaching_note(language_code)
+    except Exception:  # never let a profile problem block teaching
+        note = ""
+    return f"{header} {note}" if note else header
+
+
+def _student_note_line(language_code: str) -> str:
+    from . import student_profile
+    try:
+        note = student_profile.teaching_note("en" if str(language_code).lower().startswith("en") else "fr")
+    except Exception:
+        note = ""
+    return f"{note}\n" if note else ""
+
+
+def _core_teacher_header(language_code: str, level: str) -> str:
     if language_code == "en":
         return (
             f"You are a patient, rigorous, attentive human professor. Answer exclusively in English. Level: {level}. "
@@ -919,7 +938,8 @@ def build_structured_pedagogy_prompt(
     return (
         f"You are Professoria's Pedagogical Planner & Natural Human Teacher. Language: {lang}. Level: {level}. Strategy: {strategy}.\n"
         f"Pedagogical rule: {guidance}\n"
-        "Strict rules:\n"
+        + _student_note_line(lang)
+        + "Strict rules:\n"
         "- In 'spoken_lesson': speak naturally as a warm human teacher (110-190 words), NO headings ('Mécanisme:', 'Cas concret:', 'Question:'), "
         "NO bullet lists, NO syllabus recital, end with 1 transfer question.\n"
         "- NEVER copy or repeat the opening sentence or analogy from a previous turn in Recent conversation; answer the new request or interruption freshly, then offer to resume.\n"

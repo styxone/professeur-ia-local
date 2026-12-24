@@ -18,7 +18,7 @@ from urllib.parse import urljoin, urlsplit
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, SecretStr, StrictBool
 
-from . import comptia, course_preparation, course_source, credentials, core, diagnostics, gemini_live, kokoro_tts, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, updater, voice_consent, voice_fallback, web_study
+from . import comptia, course_preparation, course_source, credentials, core, diagnostics, gemini_live, kokoro_tts, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, supertonic3_voice, supertonic_voice, updater, voice_consent, voice_fallback, web_study
 
 router = APIRouter()
 
@@ -34,6 +34,46 @@ class Speech(BaseModel):
     # CL-R8-13: clips of one lesson share a voice session so the voice that answered
     # the first clip keeps speaking (no Vivienne <-> Siwis switch inside a lesson).
     voice_session: str = Field(default="", max_length=80)
+    # Owner 23 Dec 2026: the student picks a man's or a woman's voice; the local
+    # fallback keeps that choice when such a local voice is installed.
+    voice_gender: Literal["", "female", "male"] = ""
+
+
+# Offline voices the owner chose by ear (24 Dec 2026), best first. Only installed
+# voices are used; a missing one is skipped.
+# French man: Pierre first for the fallback (about 0.3 s against 2 s for Marc on the PC).
+LOCAL_VOICES_BY_GENDER = {
+    "fr": {"female": ["Piper Siwis"], "male": ["Piper Pierre", "Supertonic Marc"]},
+    "en": {"female": ["Supertonic Claire", ""], "male": ["Supertonic Marc"]},   # "" = Piper lessac
+}
+
+
+def _is_remote_voice_id(voice: str) -> bool:
+    """Edge / online voice ids (e.g. fr-FR-RemyMultilingualNeural) are not local voices."""
+    return (voice or "").strip().endswith("Neural")
+
+
+def _installed_local_voices() -> set:
+    names = {row["name"] for row in media.piper_voices()}
+    try:
+        names |= {row["name"] for row in supertonic_voice.available_voices()}
+        names |= {row["name"] for row in supertonic3_voice.available_voices()}
+    except Exception:  # noqa: BLE001
+        pass
+    return names
+
+
+def gendered_local_voice(language: str, gender: str):
+    """First installed local voice of this gender, "" for the default, or None if none is installed."""
+    code = str(language or "").strip().lower()[:2]
+    wanted = LOCAL_VOICES_BY_GENDER.get(code, {}).get(gender or "")
+    if not wanted:
+        return None
+    installed = _installed_local_voices()
+    for name in wanted:
+        if name == "" or name in installed:
+            return name
+    return None
 
 
 class VoiceConsent(BaseModel):
@@ -773,7 +813,7 @@ def hedged_edge_workers() -> int:
     return sum(1 for row in threading.enumerate() if row.name == EDGE_HEDGE_WORKER_NAME)
 
 
-def _local_fallback_voice(language: str, requested: str = "") -> str:
+def _local_fallback_voice(language: str, requested: str = "", gender: str = "") -> str:
     """Authorized local fallback voice (Round 8 AUD-R8-02 / AUD-R8-04).
 
     Piper speaks both languages when installed (French Siwis measured at ~160 ms
@@ -783,8 +823,12 @@ def _local_fallback_voice(language: str, requested: str = "") -> str:
     voice is always honoured (its failure stays a 503, never a silent switch).
     """
     chosen = (requested or "").strip()
-    if chosen:
+    if chosen and not _is_remote_voice_id(chosen):
         return chosen
+    if gender:
+        picked = gendered_local_voice(language, gender)
+        if picked is not None:
+            return picked
     code = str(language or "").strip().lower()[:2]
     if code == "fr" and "Piper Siwis" in {row["name"] for row in media.piper_voices()}:
         return "Piper Siwis"
@@ -793,11 +837,15 @@ def _local_fallback_voice(language: str, requested: str = "") -> str:
 
 def _local_fallback_audio(q: Speech) -> tuple:
     """Local audio plus the identity of the engine that really spoke."""
-    voice = _local_fallback_voice(q.language, q.voice)
+    # The gender argument is only passed when chosen, so older callers and test doubles
+    # with the (language, requested) signature keep working.
+    voice = (_local_fallback_voice(q.language, q.voice, q.voice_gender) if q.voice_gender
+             else _local_fallback_voice(q.language, q.voice))
+    explicit = bool((q.voice or "").strip()) and not _is_remote_voice_id(q.voice)
     try:
         audio = media.synthesize("speak", q.language, q.text, voice, q.rate)
     except HTTPException:
-        if not voice or (q.voice or "").strip():
+        if not voice or explicit:
             raise
         audio = media.synthesize("speak", q.language, q.text, "", q.rate)
         voice = ""
@@ -924,7 +972,8 @@ def speech(q: Speech):
             # Owner-approved automatic Viviane -> offline Piper/local fallback.
             # Consent was already checked above; local-only mode never reaches here.
             reason = allow_reason if outcome is None else outcome["reason"]
-            identity = media.local_engine_identity(q.language, _local_fallback_voice(q.language))
+            identity = media.local_engine_identity(q.language, _local_fallback_voice(q.language, "", q.voice_gender) if q.voice_gender
+                                                 else _local_fallback_voice(q.language))
             if outcome is not None and outcome.get("audio") is not None:
                 audio = outcome["audio"]
                 # The hedge already resolved which local engine spoke for this clip.

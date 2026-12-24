@@ -216,12 +216,12 @@ _PROVIDER_META = {
     "deepseek": {
         "name": "DeepSeek API",
         "portal_url": "https://platform.deepseek.com/api_keys",
-        "models": ["deepseek-chat", "deepseek-reasoner"],
-        "default_model": "deepseek-chat",
+        "models": ["deepseek-flash", "deepseek-v4-pro"],
+        "default_model": "deepseek-flash",
     },
     "qwen": {
         "name": "Qwen API (Alibaba Cloud DashScope)",
-        "portal_url": "https://dashscope.console.aliyun.com/apiKey",
+        "portal_url": "https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key",
         "models": ["qwen-plus", "qwen-turbo", "qwen-max"],
         "default_model": "qwen-plus",
     },
@@ -249,20 +249,26 @@ def favicon():
 def get_curated_voice_catalog(language: str | None = None):
     kokoro_ok = kokoro_tts.kokoro_available()
     piper_installed = {v["name"] for v in media.piper_voices()}
+    supertonic3_ok = media.supertonic3_voice.model_ready()
+    # Owner's offline choice by ear (24 Dec 2026): FR man Marc and Pierre, FR woman Siwis (Kokoro)
+    # and Siwis (Piper); EN man Marc, EN woman Claire. Only those are marked recommended offline.
     voices = [
         # French — Online Edge Neural (free, sends text to Microsoft)
         {"id": "fr-FR-VivienneMultilingualNeural", "name": "Vivienne (FR · Femme)", "language": "fr", "gender": "female", "engine": "edge", "mode": "online", "requires_internet": True, "recommended": True, "available": True},
         {"id": "fr-FR-RemyMultilingualNeural", "name": "Rémy (FR · Homme)", "language": "fr", "gender": "male", "engine": "edge", "mode": "online", "requires_internet": True, "recommended": True, "available": True},
         # French — Local 100% Offline
         {"id": "ff_siwis", "name": "Kokoro Siwis (FR · Femme · 24 kHz)", "language": "fr", "gender": "female", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": True, "available": kokoro_ok},
-        {"id": "Piper Pierre", "name": "Piper Pierre (FR · Homme · Local)", "language": "fr", "gender": "male", "engine": "local", "mode": "local", "requires_internet": False, "recommended": False, "available": "Piper Pierre" in piper_installed},
+        {"id": "Piper Pierre", "name": "Piper Pierre (FR · Homme · Local)", "language": "fr", "gender": "male", "engine": "local", "mode": "local", "requires_internet": False, "recommended": True, "available": "Piper Pierre" in piper_installed},
         {"id": "Piper Siwis", "name": "Piper Siwis (FR · Femme · Local)", "language": "fr", "gender": "female", "engine": "local", "mode": "local", "requires_internet": False, "recommended": False, "available": "Piper Siwis" in piper_installed},
+        {"id": "Supertonic Marc", "name": "Marc (FR · Homme · Local)", "language": "fr", "gender": "male", "engine": "local", "mode": "local", "requires_internet": False, "recommended": True, "available": supertonic3_ok},
         # English — Online Edge Neural (free, sends text to Microsoft)
         {"id": "en-US-EmmaMultilingualNeural", "name": "Emma (EN · Female)", "language": "en", "gender": "female", "engine": "edge", "mode": "online", "requires_internet": True, "recommended": True, "available": True},
         {"id": "en-US-AndrewMultilingualNeural", "name": "Andrew (EN · Male)", "language": "en", "gender": "male", "engine": "edge", "mode": "online", "requires_internet": True, "recommended": True, "available": True},
+        {"id": "Supertonic Marc", "name": "Marc (EN · Male · Local)", "language": "en", "gender": "male", "engine": "local", "mode": "local", "requires_internet": False, "recommended": True, "available": supertonic3_ok},
+        {"id": "Supertonic Claire", "name": "Claire (EN · Female · Local)", "language": "en", "gender": "female", "engine": "local", "mode": "local", "requires_internet": False, "recommended": True, "available": supertonic3_ok},
         # English — Local 100% Offline (Kokoro 24 kHz)
-        {"id": "af_heart", "name": "Kokoro Heart (EN-US · Female · 24 kHz)", "language": "en", "gender": "female", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": True, "available": kokoro_ok},
-        {"id": "am_michael", "name": "Kokoro Michael (EN-US · Male · 24 kHz)", "language": "en", "gender": "male", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": True, "available": kokoro_ok},
+        {"id": "af_heart", "name": "Kokoro Heart (EN-US · Female · 24 kHz)", "language": "en", "gender": "female", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": False, "available": kokoro_ok},
+        {"id": "am_michael", "name": "Kokoro Michael (EN-US · Male · 24 kHz)", "language": "en", "gender": "male", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": False, "available": kokoro_ok},
         {"id": "bf_emma", "name": "Kokoro Emma (EN-GB · Female · 24 kHz)", "language": "en", "gender": "female", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": False, "available": kokoro_ok},
         {"id": "bm_george", "name": "Kokoro George (EN-GB · Male · 24 kHz)", "language": "en", "gender": "male", "engine": "kokoro", "mode": "local", "requires_internet": False, "recommended": False, "available": kokoro_ok},
     ]
@@ -381,6 +387,29 @@ def update_ai_governance(payload: dict):
 @app.get("/settings/budget")
 def get_budget_summary():
     return ai_budget.budget_summary()
+
+
+@app.get("/student-profile")
+def get_student_profile():
+    from . import student_profile
+    return student_profile.load()
+
+
+@app.post("/student-profile")
+def save_student_profile(payload: dict):
+    from . import student_profile
+    return student_profile.save(payload)
+
+
+@app.delete("/study-profile")
+def delete_study_profile():
+    from . import student_profile
+    try:
+        return student_profile.delete_current_profile()
+    except ValueError:
+        raise HTTPException(400, "Le profil principal ne peut pas être supprimé.")
+    except OSError:
+        raise HTTPException(409, "Ce profil est encore utilisé. Réessaie dans quelques secondes.")
 
 
 @app.get("/settings/session-state")

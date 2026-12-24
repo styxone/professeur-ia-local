@@ -1,0 +1,109 @@
+/* First-launch student page, scoped to <dialog id="studentWelcome"> (from the accueil-eleve preview). */
+#studentWelcome{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:auto;z-index:2147483000}
+#studentWelcome:not([open]){display:none!important}
+#studentWelcome::backdrop{background:#060913}
+#studentWelcome{color-scheme:dark;--bg:#060913;--panel:#0d1322;--line:#2a3650;--ink:#f3f6fc;--soft:#b3bfd6;--mint:#3df0bd;--mint-bg:#0d2c2b;--pink:#ff9db0}
+#studentWelcome *{box-sizing:border-box;min-width:0}
+#studentWelcome{min-height:100%}
+#studentWelcome{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;display:flex;flex-direction:column;min-height:100vh;overflow-x:clip}
+#studentWelcome h1{font-size:clamp(28px,3.4vw,42px);line-height:1.1;margin:0 0 8px;text-wrap:balance}
+#studentWelcome h1:focus{outline:none}
+#studentWelcome h2{font-size:18px;margin:26px 0 10px}
+#studentWelcome p{margin:0}
+#studentWelcome .hint{color:var(--soft);margin-bottom:22px;max-width:60ch}
+#studentWelcome button,#studentWelcome input{font:inherit;color:inherit}
+#studentWelcome button{cursor:pointer;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:8px 18px}
+#studentWelcome button:hover{border-color:var(--mint)}
+#studentWelcome :focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+#studentWelcome header{display:flex;align-items:center;gap:12px;padding:12px max(20px,3vw);border-bottom:1px solid #1a2338}
+#studentWelcome .logo{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#42e8c8,#a78bfa 60%,#f472b6);color:#0a1020;font-weight:800;font-size:19px}
+#studentWelcome .lang{margin-left:auto;display:flex;gap:4px}
+#studentWelcome .lang button{border-color:transparent;background:none;color:var(--soft);padding:8px 12px}
+#studentWelcome .lang button[aria-pressed=true]{color:var(--mint);background:var(--mint-bg)}
+#studentWelcome .wl-main{flex:1;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+#studentWelcome .prof{position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:26px;padding:36px;background:radial-gradient(ellipse 90% 45% at 30% 0,#0f6b5c99,transparent),radial-gradient(ellipse 80% 50% at 90% 100%,#4a236e99,transparent),#080d1b;border-right:1px solid #1a2338}
+#studentWelcome .faces{display:flex;justify-content:center;width:min(100%,360px)}
+#studentWelcome .faces img{width:100%;height:auto;aspect-ratio:1;border-radius:50%;border:4px solid var(--mint);background:#1a1240}
+#studentWelcome .faces img[hidden]{display:none}
+#studentWelcome .both img{width:58%}
+#studentWelcome .both img+img{margin-left:-14%}
+#studentWelcome .quiet .faces{opacity:.28}
+#studentWelcome .bubble{position:relative;background:#f3f6fc;color:#10182b;border-radius:20px;padding:16px 22px;font-size:18px;line-height:1.4;max-width:400px;text-align:center}
+#studentWelcome .bubble::before{content:"";position:absolute;top:-9px;left:calc(50% - 10px);width:20px;height:20px;background:inherit;transform:rotate(45deg);border-radius:4px}
+#studentWelcome form{display:flex;flex-direction:column;padding:clamp(22px,4vw,52px) max(20px,4.5vw);max-width:860px;width:100%}
+#studentWelcome .progress{display:flex;align-items:center;gap:14px;color:var(--soft);font-size:14px;margin-bottom:26px}
+#studentWelcome .progress[hidden]{display:none}
+#studentWelcome .track{flex:1;height:6px;border-radius:6px;background:#1a2338;overflow:hidden}
+#studentWelcome .track i{display:block;height:100%;width:var(--p,0%);background:var(--mint);border-radius:6px;transition:width .3s}
+#studentWelcome .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#studentWelcome .opt{position:relative;display:block;cursor:pointer}
+#studentWelcome .opt input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+#studentWelcome .opt span{display:block;height:100%;padding:13px 44px 13px 16px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+#studentWelcome .opt b{display:block;font-weight:600}
+#studentWelcome .opt small{display:block;color:var(--soft);font-size:14px;line-height:1.35;margin-top:2px}
+#studentWelcome .opt:hover span{border-color:#5c7199}
+#studentWelcome .opt input:checked+span{border-color:var(--mint);background:var(--mint-bg);box-shadow:inset 0 0 0 1px var(--mint)}
+#studentWelcome .opt input:checked+span::after{content:"";position:absolute;right:18px;top:16px;width:8px;height:14px;border:solid var(--mint);border-width:0 3px 3px 0;transform:rotate(42deg)}
+#studentWelcome .opt input:focus-visible+span{outline:3px solid var(--mint);outline-offset:2px}
+#studentWelcome .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+#studentWelcome .days .opt span{padding:11px 2px;text-align:center}
+#studentWelcome .days .opt input:checked+span{color:var(--mint);font-weight:600}
+#studentWelcome .days .opt input:checked+span::after{display:none}
+#studentWelcome .presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+#studentWelcome .presets button[aria-pressed=true]{border-color:var(--mint);background:var(--mint-bg);color:var(--mint)}
+#studentWelcome .field{display:block;margin-top:18px}
+#studentWelcome .field>span{display:block;margin-bottom:6px}
+#studentWelcome .field input{width:100%;min-height:50px;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:10px 14px}
+#studentWelcome .field input::placeholder{color:#8a97b3}
+#studentWelcome .time{font-size:clamp(44px,6vw,68px);font-weight:700;line-height:1;color:var(--mint);margin:4px 0 14px}
+#studentWelcome input[type=range]{width:100%;height:44px;accent-color:var(--mint);margin:0;background:none}
+#studentWelcome .sum{margin-top:18px;font-size:17px}
+#studentWelcome .sum b{color:var(--mint)}
+#studentWelcome .nav{display:flex;gap:10px;align-items:center;margin-top:28px}
+#studentWelcome .nav button[hidden]{display:none}
+#studentWelcome #wl-skip{border-color:transparent;background:none;color:var(--soft);margin-left:auto}
+#studentWelcome #wl-skip:hover{color:var(--ink);text-decoration:underline}
+#studentWelcome .go{border:0;background:linear-gradient(100deg,#8b8cf8,#2fd3b4);color:#071019;font-weight:700;padding:12px 28px;min-height:50px}
+#studentWelcome .go:hover{filter:brightness(1.1)}
+#studentWelcome .error{color:var(--pink);min-height:24px;margin-top:14px}
+#studentWelcome .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:6px 0 10px}
+#studentWelcome .week div{border-radius:12px;padding:12px 2px;text-align:center;background:var(--panel);color:#8a97b3;font-size:14px}
+#studentWelcome .week div.on{background:var(--mint);color:#062019}
+#studentWelcome .week b{display:block;font-size:17px}
+#studentWelcome .parts{display:flex;gap:4px;margin-top:8px}
+#studentWelcome .parts div{flex:var(--w) 1 0;border-radius:10px;padding:10px 12px;color:#071019;font-size:14px;line-height:1.3;min-width:max-content}
+#studentWelcome .parts div:nth-child(1){background:#a9b4ff}
+#studentWelcome .parts div:nth-child(2){background:#8be9d0}
+#studentWelcome .parts div:nth-child(3){background:#ffc4d3}
+#studentWelcome .parts b{display:block;font-size:17px}
+#studentWelcome dl{margin:0;border-top:1px solid var(--line)}
+#studentWelcome dl>div{display:grid;grid-template-columns:130px minmax(0,1fr) auto;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:5px 0}
+#studentWelcome dt{color:var(--soft)}
+#studentWelcome dd{margin:0;overflow-wrap:anywhere}
+#studentWelcome dl button{border-color:transparent;background:none;color:var(--mint);padding:8px 10px}
+@media(max-width:860px){#studentWelcome .wl-main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
+#studentWelcome .prof{flex-direction:row;justify-content:flex-start;gap:20px;padding:16px 20px;border-right:0;border-bottom:1px solid #1a2338}
+#studentWelcome .faces{width:84px;flex:none}
+#studentWelcome .faces img{border-width:3px}
+#studentWelcome .both .faces{width:120px}
+#studentWelcome .bubble{font-size:16px;padding:12px 16px;text-align:start;border-radius:16px}
+#studentWelcome .bubble::before{top:calc(50% - 8px);left:-7px;width:16px;height:16px}}
+@media(max-width:520px){#studentWelcome header{padding:8px 16px}
+#studentWelcome .lang button{padding:8px}
+#studentWelcome .grid{grid-template-columns:minmax(0,1fr)}
+#studentWelcome .days,#studentWelcome .week{gap:4px}
+#studentWelcome .days .opt span,#studentWelcome .week div{font-size:13px}
+#studentWelcome .week b{font-size:14px}
+#studentWelcome .nav{flex-wrap:wrap}
+#studentWelcome .go{flex:1 1 100%;order:-1}
+#studentWelcome dl>div{grid-template-columns:minmax(0,1fr) auto}
+#studentWelcome dt{grid-column:1/-1;font-size:14px;margin-top:6px}
+#studentWelcome dd{margin-top:-6px}}
+@media(prefers-reduced-motion:reduce){#studentWelcome *{transition:none!important}}
+/* Reset the app's own page rules (main grid, gradient titles, dialog frame) inside the welcome page. */
+#studentWelcome{border-radius:0;box-shadow:none}
+#studentWelcome .wl-main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);grid-template-areas:none;gap:0;max-width:none;width:100%;margin:0;padding:0;flex:1}
+#studentWelcome h1{font-weight:700;letter-spacing:normal;color:var(--ink);background:none;-webkit-text-fill-color:currentColor;filter:none}
+#studentWelcome h2{letter-spacing:normal}
+#studentWelcome h1,#studentWelcome h2,#studentWelcome p{overflow-wrap:normal}
+@media(max-width:860px){#studentWelcome .wl-main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}}
