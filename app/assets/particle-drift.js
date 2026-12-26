@@ -16,10 +16,16 @@
     localStorage.setItem("studyBgMigrated", "wire-terrain-v1");
     localStorage.setItem("studyBgEffect", reducedMotion ? "off" : "wire-terrain");
   }
-  const VALID_MODES = new Set(["wire-terrain", "ascii-rain", "lattice", "particles", "off"]);
+  const VALID_MODES = new Set(["wire-terrain", "ascii-rain", "lattice", "particles", "clouds", "paper-grain", "hills", "sunset", "off"]);
+  // Reading themes: each has its matching calm background, and its own saved choice, so the
+  // background chosen for the other themes is never changed.
+  const CALM_MODES = new Set(["clouds", "paper-grain", "hills", "sunset"]);
+  const READING_MATCH = { sky: "clouds", cream: "paper-grain", sage: "hills", dusk: "sunset" };
+  let readingTheme = "";
   let currentMode = VALID_MODES.has(localStorage.getItem("studyBgEffect"))
     ? localStorage.getItem("studyBgEffect")
     : (reducedMotion ? "off" : "wire-terrain");
+  let savedMode = currentMode;
   let currentTheme = document.documentElement.dataset.theme || "originkit";
 
   function parseColor(input, fb) {
@@ -773,15 +779,25 @@ void main(){
   const asciiRain = createAsciiRainRenderer(asciiCanvas);
   const wireTerrain = createWireTerrainRenderer(wireCanvas);
 
+  function effectiveMode() {
+    if (!readingTheme) return savedMode;
+    const own = localStorage.getItem("studyReadingBg-" + readingTheme);
+    return VALID_MODES.has(own) ? own : READING_MATCH[readingTheme];
+  }
+
   function sync() {
-    const allowBg = currentMode !== "off" && (currentTheme !== "paper" || currentMode === "wire-terrain");
+    currentMode = effectiveMode();
+    const calm = CALM_MODES.has(currentMode);
+    const allowBg = currentMode !== "off" && !calm && (currentTheme !== "paper" || currentMode === "wire-terrain");
     const showLattice = allowBg && currentMode === "lattice" && !document.hidden;
     const showParticles = allowBg && currentMode === "particles" && !document.hidden;
     const showAscii = allowBg && currentMode === "ascii-rain" && !document.hidden;
     const showWire = allowBg && currentMode === "wire-terrain" && !document.hidden;
 
     document.documentElement.classList.toggle("has-live-bg", allowBg);
-    document.documentElement.dataset.bgEffect = allowBg ? currentMode : "off";
+    document.documentElement.dataset.bgEffect = allowBg || calm ? currentMode : "off";
+    const calmBackdrop = document.getElementById("calmBackdrop");
+    if (calmBackdrop) calmBackdrop.hidden = !calm;
 
     if (latticeCanvas) latticeCanvas.hidden = !showLattice;
     if (particleCanvas) particleCanvas.hidden = !showParticles;
@@ -798,15 +814,20 @@ void main(){
     getMode: () => currentMode,
     isEnabled: () => currentMode !== "off",
     setMode(mode) {
-      currentMode = VALID_MODES.has(mode) ? mode : "wire-terrain";
-      localStorage.setItem("studyBgEffect", currentMode);
+      const next = VALID_MODES.has(mode) ? mode : "wire-terrain";
+      if (readingTheme) localStorage.setItem("studyReadingBg-" + readingTheme, next);
+      else {
+        savedMode = next;
+        localStorage.setItem("studyBgEffect", next);
+      }
       sync();
     },
     setEnabled(next) {
       api.setMode(next ? "wire-terrain" : "off");
     },
     setTheme(theme) {
-      currentTheme = theme || "originkit";
+      readingTheme = READING_MATCH[theme] ? theme : "";
+      currentTheme = readingTheme ? (theme === "dusk" ? "night" : "paper") : theme || "originkit";
       sync();
     },
   };

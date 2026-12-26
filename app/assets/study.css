@@ -7331,3 +7331,13 @@ body.cloudbench-lab-open .professor-avatar-dock:not([style*="left"]):not([style*
 
 /* Owner 24 Dec 2026: the student's chosen subjects come first in the course catalogs. */
 .ms-chip.is-for-you::before { content: "★ "; color: var(--accent, #3df0bd); }
+
+.cloudbench-more-labs { margin-top: 1rem; display: grid; gap: .6rem; }
+.cloudbench-lab-group > summary { cursor: pointer; font-weight: 700; padding: .35rem .1rem; }
+.cloudbench-lab-group .cloudbench-lab-grid { margin-top: .4rem; }
+
+/* Video avatars Temi and Professeur (25 Dec 2026): the clips move by themselves, so the poster
+   under them keeps still, and the voice bars stay above the clips. */
+.avatar-portrait-frame.has-video-avatar .prof-pose-layer.is-active { animation: none; }
+.avatar-portrait-frame.has-video-avatar .video-avatar-layer { object-position: center 30%; }
+.avatar-portrait-frame.has-video-avatar .avatar-eq { z-index: 2147483000; }

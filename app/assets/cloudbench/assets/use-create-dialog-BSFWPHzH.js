@@ -1,0 +1,1 @@
+import{z as c,r as n}from"./index-DEdYFOVU.js";function u(){const[e,a]=c(),[r,s]=n.useState(e.get("create")==="true");return[r,t=>{s(t),!t&&e.has("create")&&(e.delete("create"),a(e,{replace:!0}))}]}export{u};

@@ -4,14 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=profile-1">
-  <script src="/assets/particle-drift.js?v=originkit-v33" defer></script>
+  <link rel="stylesheet" href="/assets/study.css?v=video-avatar-1">
+  <script src="/assets/particle-drift.js?v=reading-themes-1" defer></script>
   <script src="/assets/anime-professor.js?v=originkit-v33" defer></script>
-  <script src="/assets/onboarding-tour.js?v=tour-3" defer></script>
+  <script src="/assets/onboarding-tour.js?v=reading-themes-1" defer></script>
   <script src="/assets/welcome/welcome.js?v=welcome-1" defer></script>
-  <script src="/assets/study.js?v=profile-2" defer></script>
+  <script src="/assets/video-avatar.js?v=video-avatar-2" defer></script>
+  <script src="/assets/study.js?v=reading-themes-1" defer></script>
   <link rel="stylesheet" href="/assets/interactive-board.css?v=agent4-2">
   <link rel="stylesheet" href="/assets/welcome/welcome.css?v=welcome-3">
+  <link rel="stylesheet" href="/assets/reading-themes.css?v=reading-themes-1">
   <script src="/assets/interactive-board.js?v=video13-2" defer></script>
   <script src="/assets/interactive-board-adapter.js" defer></script>
 </head>
@@ -55,6 +57,7 @@
       <span id="topProcessingEta" class="top-processing-eta"></span>
     </div>
   </div>
+  <div id="calmBackdrop" class="calm-backdrop" aria-hidden="true" hidden></div>
   <canvas id="latticeFlightCanvas" class="originkit-bg-canvas lattice-flight-canvas" aria-hidden="true"></canvas>
   <canvas id="particleDriftCanvas" class="originkit-bg-canvas particle-drift-canvas" aria-hidden="true"></canvas>
   <canvas id="asciiRainCanvas" class="originkit-bg-canvas ascii-rain-canvas" aria-hidden="true"></canvas>
@@ -101,6 +104,10 @@
           <option value="night" data-en="Night OLED (Reading)">🌙 Nuit sombre (OLED)</option>
           <option value="midnight" data-en="Midnight Dark">🌌 Bleu minuit</option>
           <option value="paper" data-en="Day / Warm Paper">☀️ Jour / Papier</option>
+          <option value="sky" data-en="🩵 Sky Blue">🩵 Bleu ciel</option>
+          <option value="cream" data-en="📜 Cream Paper">📜 Papier crème</option>
+          <option value="sage" data-en="🌿 Sage Green">🌿 Vert sauge</option>
+          <option value="dusk" data-en="🌇 Soft Evening">🌇 Soirée douce</option>
         </select>
       </label>
       <button id="toggleWideMode" type="button" class="hud-btn" aria-pressed="false" data-en="Wide view">Vue large</button>
@@ -1012,6 +1019,16 @@
             <p class="hint" data-en="Go from the admin center to Defender and plan an action.">Aller du centre d’administration à Defender et planifier une action.</p>
             <button type="button" class="primary" data-launch-cloudbench-lab="secure-score" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
           </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="17. Create a profile for iPhone and iPad (Intune)">17. Créer un profil pour iPhone et iPad (Intune)</strong>
+            <p class="hint" data-en="Block the camera with the iOS/iPadOS settings catalog.">Bloquer l’appareil photo avec le catalogue de paramètres iOS/iPadOS.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="profile-ios" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
+          <article class="study-item cloudbench-lab-card">
+            <strong data-en="18. Create a profile for Android (Intune)">18. Créer un profil pour Android (Intune)</strong>
+            <p class="hint" data-en="Block the camera with the Android Enterprise settings catalog.">Bloquer l’appareil photo avec le catalogue de paramètres Android Enterprise.</p>
+            <button type="button" class="primary" data-launch-cloudbench-lab="profile-android" data-en="🚀 Start with the professor">🚀 Commencer avec le professeur</button>
+          </article>
         </div>
       </section>
     </section>
@@ -1143,6 +1160,8 @@
           <option value="admin-group" data-en="Create a Microsoft 365 group">Créer un groupe Microsoft 365</option>
           <option value="user-restore" data-en="Delete and restore a user">Supprimer puis restaurer un utilisateur</option>
           <option value="secure-score" data-en="Read the secure score in Defender">Lire le niveau de sécurité dans Defender</option>
+          <option value="profile-ios" data-en="Create a profile for iPhone and iPad (Intune)">Créer un profil pour iPhone et iPad (Intune)</option>
+          <option value="profile-android" data-en="Create a profile for Android (Intune)">Créer un profil pour Android (Intune)</option>
           <option value="free" data-en="Free mode (no guide)">Mode libre (sans guide)</option>
         </select>
         <select id="cloudbenchLangSelect" aria-label="Langue du simulateur / Simulator language" title="Choisir la langue du simulateur (Français / English)">
@@ -1488,21 +1507,6 @@
         <strong data-en="Atlas (Your Male AI)">Atlas (Avatar Masculin IA)</strong>
         <span data-en="Live lip-sync, blink &amp; gaze">Synchro lèvres, clignements &amp; voix</span>
       </button>
-      <button type="button" class="avatar-choice-card" data-avatar-choice="anime" aria-pressed="false">
-        <span class="avatar-choice-thumb avatar-choice-icon avatar-choice-anime" aria-hidden="true">✨</span>
-        <strong data-en="Anime Studio (Auto FR/EN)">Animé Studio (Aria &amp; Léo)</strong>
-        <span data-en="Lip-sync + course gaze (FR/EN)">Synchro lèvres + suivi du cours</span>
-      </button>
-      <button type="button" class="avatar-choice-card" data-avatar-choice="anime-f" aria-pressed="false">
-        <span class="avatar-choice-thumb avatar-choice-icon avatar-choice-anime" aria-hidden="true">👩‍🏫</span>
-        <strong data-en="Aria (Anime Prof)">Aria (Animé Féminin)</strong>
-        <span data-en="Animated anime tutor · FR/EN">Professeure animée · FR/EN</span>
-      </button>
-      <button type="button" class="avatar-choice-card" data-avatar-choice="anime-m" aria-pressed="false">
-        <span class="avatar-choice-thumb avatar-choice-icon avatar-choice-anime" aria-hidden="true">👨‍🏫</span>
-        <strong data-en="Léo (Anime Prof)">Léo (Animé Masculin)</strong>
-        <span data-en="Animated anime tutor · FR/EN">Professeur animé · FR/EN</span>
-      </button>
       <button type="button" class="avatar-choice-card" data-avatar-choice="auto" aria-pressed="false">
         <span class="avatar-choice-duo" aria-hidden="true">
           <img src="/assets/professor-temi-1.jpg?v=originkit-v9" alt="">
@@ -1605,12 +1609,16 @@
               </div>
             </div>
             <div id="localBgRow" class="settings-bg-row">
-              <label for="bgEffectSelect" data-en="Animated background">Fond d’écran animé</label>
+              <label for="bgEffectSelect" data-en="Background">Fond d’écran</label>
               <select id="bgEffectSelect" class="bg-effect-select" aria-label="Fond animé OriginKit">
                 <option value="wire-terrain" data-en="✦ Wire Terrain 4">✦ Wire Terrain 4</option>
                 <option value="ascii-rain" data-en="✦ ASCII Rain">✦ ASCII Rain</option>
                 <option value="lattice" data-en="✦ Lattice Flight">✦ Lattice Flight</option>
                 <option value="particles" data-en="✦ Particle Drift">✦ Particle Drift</option>
+                <option value="clouds" data-en="☁️ Light clouds">☁️ Nuages légers</option>
+                <option value="paper-grain" data-en="📄 Paper grain">📄 Grain de papier</option>
+                <option value="hills" data-en="⛰️ Green hills">⛰️ Collines</option>
+                <option value="sunset" data-en="🌅 Sunset">🌅 Coucher de soleil</option>
                 <option value="off" data-en="Static background">Fond fixe</option>
               </select>
             </div>

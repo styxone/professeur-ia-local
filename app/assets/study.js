@@ -6847,14 +6847,49 @@ const AVATAR_POSES = {
     "/assets/professor-male-3.jpg?v=originkit-v9",
   ],
 };
-const AVATAR_VIDEOS = {
-  temi: "/assets/professor-temi.mp4?v=originkit-v11",
+// Owner (25 Dec 2026): Temi and the Professeur are video avatars. Two "talk" clips and one
+// "listen" clip each, played by video-avatar.js; the poster has the same framing as the clips.
+// The old single clip (professor-temi.mp4) and the pose pictures stay on disk for rollback.
+const AVATAR_VIDEO_SETS = {
+  temi: {
+    poster: "/assets/temi-poster.jpg?v=video-avatar-1",
+    talk: ["/assets/temi-talk-1.mp4?v=video-avatar-1", "/assets/temi-talk-2.mp4?v=video-avatar-1"],
+    listen: "/assets/temi-listen.mp4?v=video-avatar-1",
+  },
+  male: {
+    poster: "/assets/professor-male-poster.jpg?v=video-avatar-1",
+    talk: ["/assets/professor-male-talk-1.mp4?v=video-avatar-1", "/assets/professor-male-talk-2.mp4?v=video-avatar-1"],
+    listen: "/assets/professor-male-listen.mp4?v=video-avatar-1",
+  },
 };
+let videoAvatar = null;
+let videoAvatarKind = "";
+function videoAvatarSetFor(kind) {
+  return window.ProfesseurVideoAvatar?.create ? AVATAR_VIDEO_SETS[kind] || null : null;
+}
+// Create the player once per kind; destroy it when another avatar is chosen.
+function syncVideoAvatar(kind) {
+  const set = videoAvatarSetFor(kind);
+  const frame = byId("avatarPortraitFrame");
+  if (videoAvatar && videoAvatarKind === kind && set) return videoAvatar;
+  if (videoAvatar) { videoAvatar.destroy(); videoAvatar = null; videoAvatarKind = ""; }
+  frame?.classList.toggle("has-video-avatar", Boolean(set && frame));
+  if (!set || !frame) return null;
+  videoAvatar = window.ProfesseurVideoAvatar.create(frame, set);
+  videoAvatarKind = kind;
+  return videoAvatar;
+}
 function activeAvatarVideoUrl(kind) {
   if (kind === "custom" && avatarCustomType === "video" && avatarMediaUrl) return avatarMediaUrl;
-  return AVATAR_VIDEOS[kind] || "";
+  return "";
 }
-const VALID_AVATAR_STYLES = new Set(["duo", "duo-f", "duo-m", "anime", "anime-f", "anime-m", "auto", "temi", "male", "cartoon", "custom", "off"]);
+const VALID_AVATAR_STYLES = new Set(["duo", "duo-f", "duo-m", "auto", "temi", "male", "cartoon", "custom", "off"]);
+// Owner (25 Dec 2026): the animated Aria, Léo and Animé Studio avatars are removed from the list.
+// A saved choice of one of them moves to the AI duo avatar of the same kind.
+const RETIRED_AVATAR_STYLES = {anime: "duo", "anime-f": "duo-f", "anime-m": "duo-m"};
+if (RETIRED_AVATAR_STYLES[localStorage.getItem("studyAvatarStyle")]) {
+  localStorage.setItem("studyAvatarStyle", RETIRED_AVATAR_STYLES[localStorage.getItem("studyAvatarStyle")]);
+}
 if (localStorage.getItem("studyAvatarMigrated") !== "duo-perso-v1") {
   localStorage.setItem("studyAvatarMigrated", "duo-perso-v1");
   localStorage.setItem("studyAvatarStyle", "duo");
@@ -7001,8 +7036,8 @@ function syncAvatarPickerUi() {
 }
 
 function applyAvatarStyle(style) {
-  avatarStyle = VALID_AVATAR_STYLES.has(style) ? style : "anime";
-  localStorage.setItem("studyAvatarStyle", avatarStyle === "custom" ? "anime" : avatarStyle);
+  avatarStyle = VALID_AVATAR_STYLES.has(style) ? style : (RETIRED_AVATAR_STYLES[style] || "duo");
+  localStorage.setItem("studyAvatarStyle", avatarStyle === "custom" ? "duo" : avatarStyle);
   const kind = resolvedAvatarKind();
   const frame = byId("avatarPortraitFrame");
   const animeCanvas = byId("profAnimeCanvas");
@@ -7011,6 +7046,8 @@ function applyAvatarStyle(style) {
   const vid = byId("profAvatarVideo");
   const poseImgs = [0, 1, 2, 3].map(i => byId("profPose" + i));
 
+  const videoSet = videoAvatarSetFor(kind);
+  syncVideoAvatar(kind);
   const showAnime = isAnimeAvatarKind(kind);
   const showPortrait = kind === "temi" || kind === "male" || kind === "custom";
   const maleVoice = isMaleVoiceActive();
@@ -7048,6 +7085,22 @@ function applyAvatarStyle(style) {
       if (byId("professorAvatarDock")?.classList.contains("is-speaking")) {
         void vid.play().catch(() => {});
       }
+    } else if (videoSet) {
+      // The clips play above the poster; the pose pictures have another framing, so they stay hidden.
+      if (vid) { vid.pause(); vid.toggleAttribute("hidden", true); }
+      poseImgs.forEach((img, idx) => {
+        if (!img) return;
+        if (idx === 0) {
+          if (img.getAttribute("src") !== videoSet.poster) img.src = videoSet.poster;
+          img.alt = kind === "male" ? "Professeur IA" : "Temi — Professeure IA";
+          img.classList.add("is-active");
+          img.toggleAttribute("hidden", false);
+        } else {
+          img.classList.remove("is-active");
+          img.toggleAttribute("hidden", true);
+        }
+      });
+      avatarPoseIdx = 0;
     } else {
       if (vid) { vid.pause(); vid.toggleAttribute("hidden", true); }
       const srcs = AVATAR_POSES[kind];
@@ -7146,12 +7199,14 @@ function setProfessorAvatar(mode) {
     mouths.forEach(m => { m.style.transform = "scaleY(0.35)"; });
     eqBars.forEach(bar => { bar.style.height = "3px"; });
     if (vid && !vid.hidden) { vid.pause(); vid.currentTime = 0; }
+    videoAvatar?.set("still");
     return;
   }
   dock.hidden = false;
   document.body.classList.add("avatar-dock-visible");
   dock.classList.toggle("is-lab-coach", labOverlayOpen);
   if (mode === "lab-ready" || mode === "classroom-ready") {
+    videoAvatar?.set("listen");
     dock.classList.remove("is-speaking", "is-paused", "is-listening");
     dock.style.setProperty("--voice-lvl", "0.08");
     setAvatarPoseLayer(0);
@@ -7176,6 +7231,7 @@ function setProfessorAvatar(mode) {
     return;
   }
   if (mode === "listening") {
+    videoAvatar?.set("listen");
     dock.classList.remove("is-speaking", "is-paused");
     dock.classList.add("is-listening");
     dock.style.setProperty("--voice-lvl", "0.28");
@@ -7199,6 +7255,7 @@ function setProfessorAvatar(mode) {
   }
   dock.classList.remove("is-listening");
   if (mode === "paused") {
+    videoAvatar?.set("still");
     dock.classList.remove("is-speaking");
     dock.classList.add("is-paused");
     dock.style.setProperty("--voice-lvl", "0");
@@ -7235,7 +7292,8 @@ function setProfessorAvatar(mode) {
 
   const kind = resolvedAvatarKind();
   const hasVideo = Boolean(activeAvatarVideoUrl(kind) && vid && !vid.hidden);
-  const useMultiPose = !hasVideo && (kind === "temi" || kind === "male");
+  const useMultiPose = !hasVideo && !videoAvatar && (kind === "temi" || kind === "male");
+  videoAvatar?.set("talk");
   const gestureSeq = [1, 2, 1, 3, 2];
   let seqPos = 0;
   avatarLastGestureTs = performance.now();
@@ -7266,6 +7324,7 @@ function setProfessorAvatar(mode) {
       hasLiveAudio = !player.paused && Boolean(player.getAttribute("src"));
     }
     const speakingNow = hasLiveAudio ? level > 0.014 : true;
+    videoAvatar?.voice(speakingNow, ts);
     const effective = level > 0.014 ? Math.min(1, level * 2.2) : (hasLiveAudio ? 0.08 : (0.34 + Math.abs(Math.sin(ts * 0.011)) * 0.45));
     dock.style.setProperty("--voice-lvl", effective.toFixed(2));
     const fsStage = byId("fullscreenVisualStage");
@@ -7721,7 +7780,7 @@ byId("avatarMediaInput")?.addEventListener("change", () => {
   applyAvatarStyle("custom");
   if (byId("professorAvatarDock")?.classList.contains("is-speaking")) {
     const vid = byId("profAvatarVideo");
-    if (avatarCustomType === "video" && vid) void vid.play().catch(() => {});
+    if (avatarStyle === "custom" && avatarCustomType === "video" && vid) void vid.play().catch(() => {});
   }
 });
 
@@ -12569,10 +12628,13 @@ byId("settingsDialog")?.addEventListener("click", event => {
   applyWide(localStorage.getItem("studyWideMode") === "1");
   wideBtn?.addEventListener("click", () => applyWide(!document.body.classList.contains("wide-layout")));
 
+  let syncBgSelect = null;
   const themeSelect = byId("themeSelect");
   const nightBtn = byId("quickNightToggle");
   const brandTag = byId("brandThemeTag");
-  const validThemes = new Set(["originkit", "aurora", "emerald", "night", "midnight", "paper"]);
+  const validThemes = new Set(["originkit", "aurora", "emerald", "night", "midnight", "paper", "sky", "cream", "sage", "dusk"]);
+  // Reading themes (owner, 25 Dec 2026): the Aurore layout with the colours of reading-themes.css.
+  const readingThemes = new Set(["sky", "cream", "sage", "dusk"]);
   const themeTagNames = {
     originkit: "ORIGINKIT ACADEMY",
     aurora: "AURORE BORÉALE",
@@ -12580,6 +12642,10 @@ byId("settingsDialog")?.addEventListener("click", event => {
     night: "NUIT OLED",
     midnight: "BLEU MINUIT",
     paper: "JOUR · PAPIER",
+    sky: "BLEU CIEL",
+    cream: "PAPIER CRÈME",
+    sage: "VERT SAUGE",
+    dusk: "SOIRÉE DOUCE",
   };
   if (localStorage.getItem("studyThemeMigrated") !== "originkit-v1") {
     localStorage.setItem("studyThemeMigrated", "originkit-v1");
@@ -12589,9 +12655,12 @@ byId("settingsDialog")?.addEventListener("click", event => {
   const applyTheme = theme => {
     const next = validThemes.has(theme) ? theme : "originkit";
     // "aurora" is a skin over OriginKit: same rules and layout, new colours and glass panels.
-    document.documentElement.dataset.theme = next === "aurora" ? "originkit" : next;
-    if (next === "aurora") document.documentElement.dataset.skin = "aurora";
+    const reading = readingThemes.has(next);
+    document.documentElement.dataset.theme = next === "aurora" || reading ? "originkit" : next;
+    if (next === "aurora" || reading) document.documentElement.dataset.skin = "aurora";
     else delete document.documentElement.dataset.skin;
+    if (reading) document.documentElement.dataset.read = next;
+    else delete document.documentElement.dataset.read;
     localStorage.setItem("studyTheme", next);
     if (next !== "night") {
       lastNonNightTheme = next;
@@ -12600,6 +12669,7 @@ byId("settingsDialog")?.addEventListener("click", event => {
     if (themeSelect) themeSelect.value = next;
     if (brandTag) brandTag.textContent = themeTagNames[next] || "ORIGINKIT ACADEMY";
     window.OriginKitParticleDrift?.setTheme(next === "aurora" ? "originkit" : next);
+    syncBgSelect?.();
     if (nightBtn) {
       const isNight = next === "night";
       nightBtn.setAttribute("aria-pressed", String(isNight));
@@ -12623,17 +12693,27 @@ byId("settingsDialog")?.addEventListener("click", event => {
 
   const bgSelect = byId("bgEffectSelect");
   const cycleBgBtn = byId("cycleBgBtn");
-  const bgOrder = ["wire-terrain", "ascii-rain", "lattice", "particles", "off"];
+  const bgOrder = ["wire-terrain", "ascii-rain", "lattice", "particles", "clouds", "paper-grain", "hills", "sunset", "off"];
+  // The three bright animations are not drawn on a light theme (same rule as "Jour / Papier").
+  const darkOnlyBg = new Set(["ascii-rain", "lattice", "particles"]);
+  const bgAllowed = mode => !(darkOnlyBg.has(mode) && ["sky", "cream", "sage"].includes(document.documentElement.dataset.read));
   const bgNames = {
     "wire-terrain": "Wire Terrain 4",
     "ascii-rain": "ASCII Rain",
     "lattice": "Lattice Flight",
     "particles": "Particle Drift",
+    "clouds": t("Nuages légers", "Light clouds"),
+    "paper-grain": t("Grain de papier", "Paper grain"),
+    "hills": t("Collines", "Green hills"),
+    "sunset": t("Coucher de soleil", "Sunset"),
     "off": t("Fond fixe", "Static background"),
   };
-  const syncBgSelect = () => {
+  syncBgSelect = () => {
     const mode = window.OriginKitBackdrop?.getMode() || "wire-terrain";
-    if (bgSelect) bgSelect.value = mode;
+    if (bgSelect) {
+      bgSelect.value = mode;
+      [...bgSelect.options].forEach(option => { option.disabled = !bgAllowed(option.value); });
+    }
     if (cycleBgBtn) {
       const label = bgNames[mode] || mode;
       cycleBgBtn.title = t(`Fond d’écran : ${label} (cliquer pour changer)`, `Background: ${label} (click to switch)`);
@@ -12648,8 +12728,8 @@ byId("settingsDialog")?.addEventListener("click", event => {
   });
   cycleBgBtn?.addEventListener("click", () => {
     const cur = window.OriginKitBackdrop?.getMode() || "wire-terrain";
-    const idx = bgOrder.indexOf(cur);
-    const next = bgOrder[(idx + 1) % bgOrder.length];
+    const order = bgOrder.filter(bgAllowed);
+    const next = order[(order.indexOf(cur) + 1) % order.length];
     window.OriginKitBackdrop?.setMode(next);
     syncBgSelect();
     notice(t(`✦ Fond d’écran : ${bgNames[next] || next}`, `✦ Background: ${bgNames[next] || next}`));
@@ -12939,6 +13019,10 @@ const CLOUDBENCH_LABS = [
     pattern: /\b(?:acc[eè]s\s+conditionnel|conditional\s+access)(?![a-zà-ÿ])/i},
   {id: "compliance", labelFr: "Créer une stratégie de conformité Intune", labelEn: "Create an Intune compliance policy",
     pattern: /\b(?:strat[eé]gies?\s+de\s+conformit[eé]|compliance\s+polic(?:y|ies)|conformit[eé]\s+des\s+appareils|device\s+compliance|bitlocker)(?![a-zà-ÿ])/i},
+  {id: "profile-ios", labelFr: "Créer un profil pour iPhone et iPad (Intune)", labelEn: "Create a profile for iPhone and iPad (Intune)",
+    pattern: /\b(?:ios\/ipados|ipados|profils?\s+(?:de\s+configuration\s+)?(?:pour\s+)?(?:ios|iphones?|ipads?)|(?:ios|iphone|ipad)\s+(?:configuration\s+)?profiles?)(?![a-zà-ÿ])/i},
+  {id: "profile-android", labelFr: "Créer un profil pour Android (Intune)", labelEn: "Create a profile for Android (Intune)",
+    pattern: /\b(?:android\s+enterprise|profils?\s+(?:de\s+configuration\s+)?(?:pour\s+)?android|android\s+(?:configuration\s+)?profiles?)(?![a-zà-ÿ])/i},
   {id: "profile", labelFr: "Créer et pousser un profil de configuration", labelEn: "Create and push a configuration profile",
     pattern: /\b(?:profils?\s+de\s+configuration|configuration\s+profiles?|catalogue\s+de\s+param[eè]tres|settings\s+catalog)(?![a-zà-ÿ])/i},
   {id: "enroll", labelFr: "Enrôler un PC Windows dans Intune", labelEn: "Enroll a Windows PC in Intune",
@@ -12950,8 +13034,330 @@ const CLOUDBENCH_LABS = [
   {id: "azure-policy", labelFr: "Affecter une stratégie Azure Policy", labelEn: "Assign an Azure Policy",
     pattern: /\b(?:azure\s+policy|strat[eé]gies?\s+azure|az-104|az-900)(?![a-zà-ÿ])/i},
 ];
+// <cloudbench-exercises>
+// Generated from the lab's docs/EXERCISES.md by evidence/gen_cloudbench_exercises.py: do not edit by hand.
+// units = MD-102T00 unit numbers; tags = other courses (AZ-104) or products; after = exercise to finish first.
+const CLOUDBENCH_EXERCISES = [
+  {"id": "user", "platform": "Entra ID", "fr": "Créer un utilisateur dans Entra ID", "en": "Create a user in Entra ID", "units": [], "tags": [], "after": "", "steps": 13},
+  {"id": "group", "platform": "Entra ID", "fr": "Créer un groupe", "en": "Create a group", "units": [], "tags": [], "after": "", "steps": 10},
+  {"id": "conditional-access", "platform": "Entra ID", "fr": "Créer une stratégie d’accès conditionnel", "en": "Create a Conditional Access policy", "units": [], "tags": [], "after": "", "steps": 11},
+  {"id": "guest-user", "platform": "Entra ID", "fr": "Inviter un partenaire", "en": "Invite a partner", "units": [10], "tags": ["AZ-104"], "after": "", "steps": 7},
+  {"id": "reset-password", "platform": "Entra ID", "fr": "Réinitialiser un mot de passe", "en": "Reset a password", "units": [10], "tags": [], "after": "", "steps": 4},
+  {"id": "self-service-reset", "platform": "Entra ID", "fr": "Laisser chacun réinitialiser son mot de passe", "en": "Let people reset their password", "units": [15], "tags": [], "after": "", "steps": 6},
+  {"id": "dynamic-group", "platform": "Entra ID", "fr": "Créer un groupe dynamique", "en": "Create a dynamic group", "units": [14], "tags": [], "after": "", "steps": 5},
+  {"id": "group-expiration", "platform": "Entra ID", "fr": "Retirer les groupes inutilisés", "en": "Remove unused groups", "units": [14], "tags": [], "after": "", "steps": 5},
+  {"id": "entra-role", "platform": "Entra ID", "fr": "Donner un rôle à un administrateur", "en": "Give a role to an administrator", "units": [12], "tags": [], "after": "", "steps": 4},
+  {"id": "device-settings", "platform": "Entra ID", "fr": "Décider qui peut joindre des appareils", "en": "Decide who can join devices", "units": [13, 21], "tags": [], "after": "", "steps": 4},
+  {"id": "named-location", "platform": "Entra ID", "fr": "Déclarer un endroit de confiance", "en": "Declare a trusted place", "units": [103], "tags": [], "after": "", "steps": 6},
+  {"id": "block-legacy", "platform": "Entra ID", "fr": "Bloquer les anciennes méthodes de connexion", "en": "Block old sign-in methods", "units": [103], "tags": [], "after": "", "steps": 4},
+  {"id": "what-if", "platform": "Entra ID", "fr": "Tester l’accès conditionnel avec What If", "en": "Test Conditional Access with What If", "units": [103], "tags": [], "after": "", "steps": 2},
+  {"id": "app-registration", "platform": "Entra ID", "fr": "Inscrire une application", "en": "Register an application", "units": [181], "tags": [], "after": "", "steps": 4},
+  {"id": "admin-unit", "platform": "Entra ID", "fr": "Déléguer un seul bureau", "en": "Delegate one office", "units": [], "tags": ["AZ-104"], "after": "", "steps": 6},
+  {"id": "access-package", "platform": "Entra ID", "fr": "Créer un package d’accès", "en": "Create an access package", "units": [], "tags": ["AZ-104"], "after": "", "steps": 4},
+  {"id": "enroll", "platform": "Intune", "fr": "Enrôler un PC Windows", "en": "Enroll a Windows PC", "units": [], "tags": [], "after": "", "steps": 10},
+  {"id": "profile", "platform": "Intune", "fr": "Créer et pousser un profil de configuration", "en": "Create and push a configuration profile", "units": [], "tags": [], "after": "", "steps": 19},
+  {"id": "profile-ios", "platform": "Intune", "fr": "Créer un profil pour iPhone et iPad", "en": "Create a profile for iPhone and iPad", "units": [], "tags": [], "after": "", "steps": 18},
+  {"id": "profile-android", "platform": "Intune", "fr": "Créer un profil pour Android", "en": "Create a profile for Android", "units": [], "tags": [], "after": "", "steps": 18},
+  {"id": "compliance", "platform": "Intune", "fr": "Créer une stratégie de conformité", "en": "Create a compliance policy", "units": [], "tags": [], "after": "", "steps": 13},
+  {"id": "enrollment-manager", "platform": "Intune", "fr": "Nommer un gestionnaire d’inscription", "en": "Name a device enrollment manager", "units": [27, 31], "tags": [], "after": "", "steps": 5},
+  {"id": "corporate-identifier", "platform": "Intune", "fr": "Déclarer un appareil de l’entreprise", "en": "Declare a company device", "units": [31], "tags": [], "after": "", "steps": 6},
+  {"id": "assignment-filter", "platform": "Intune", "fr": "Créer un filtre d’affectation", "en": "Create an assignment filter", "units": [47], "tags": [], "after": "", "steps": 11},
+  {"id": "device-category", "platform": "Intune", "fr": "Créer une catégorie d’appareils", "en": "Create a device category", "units": [14, 47], "tags": [], "after": "", "steps": 6},
+  {"id": "group-policy-analytics", "platform": "Intune", "fr": "Étudier une GPO avant de la migrer", "en": "Study a group policy before moving it", "units": [50], "tags": [], "after": "", "steps": 3},
+  {"id": "remediation", "platform": "Intune", "fr": "Réparer les PC avec une correction", "en": "Repair PCs with a remediation", "units": [57, 80, 197], "tags": [], "after": "", "steps": 5},
+  {"id": "platform-script", "platform": "Intune", "fr": "Envoyer un script PowerShell", "en": "Send a PowerShell script", "units": [183], "tags": [], "after": "", "steps": 7},
+  {"id": "endpoint-analytics", "platform": "Intune", "fr": "Lire l’analytique des points de terminaison", "en": "Read endpoint analytics", "units": [56, 122, 196], "tags": [], "after": "", "steps": 6},
+  {"id": "update-ring", "platform": "Intune", "fr": "Créer un anneau de mise à jour", "en": "Create an update ring", "units": [58, 66], "tags": [], "after": "", "steps": 14},
+  {"id": "feature-update", "platform": "Intune", "fr": "Amener les PC à une version de Windows", "en": "Bring the PCs to one version of Windows", "units": [67], "tags": [], "after": "", "steps": 13},
+  {"id": "hotpatch", "platform": "Intune", "fr": "Installer les correctifs sans redémarrer (hotpatch)", "en": "Install fixes without a restart (hotpatch)", "units": [68, 69], "tags": [], "after": "", "steps": 13},
+  {"id": "driver-update", "platform": "Intune", "fr": "Gérer les pilotes", "en": "Manage the drivers", "units": [66], "tags": [], "after": "", "steps": 14},
+  {"id": "retire-device", "platform": "Intune", "fr": "Mettre un appareil hors service", "en": "Retire a device", "units": [71], "tags": [], "after": "", "steps": 4},
+  {"id": "device-query", "platform": "Intune", "fr": "Interroger un PC avec une requête", "en": "Question a PC with device query", "units": [75, 222], "tags": [], "after": "", "steps": 3},
+  {"id": "store-app", "platform": "Intune", "fr": "Ajouter une application du Microsoft Store", "en": "Add a Microsoft Store app", "units": [84, 128], "tags": [], "after": "", "steps": 8},
+  {"id": "win32-app", "platform": "Intune", "fr": "Préparer une application Win32", "en": "Prepare a Win32 app", "units": [87, 88, 129], "tags": [], "after": "", "steps": 6},
+  {"id": "app-protection-ios", "platform": "Intune", "fr": "Protéger les applications d’un iPhone", "en": "Protect the apps of an iPhone", "units": [97, 98, 99], "tags": [], "after": "", "steps": 17},
+  {"id": "app-protection-android", "platform": "Intune", "fr": "Protéger les applications d’un téléphone Android", "en": "Protect the apps of an Android phone", "units": [100, 101], "tags": [], "after": "", "steps": 17},
+  {"id": "app-configuration", "platform": "Intune", "fr": "Configurer une application avant son ouverture", "en": "Configure an app before it opens", "units": [104, 105, 113], "tags": [], "after": "", "steps": 13},
+  {"id": "policy-set", "platform": "Intune", "fr": "Réunir applications et stratégies", "en": "Bundle apps and policies", "units": [87], "tags": [], "after": "", "steps": 14},
+  {"id": "bitlocker", "platform": "Intune", "fr": "Chiffrer les PC avec BitLocker", "en": "Encrypt the PCs with BitLocker", "units": [145, 146, 147], "tags": [], "after": "", "steps": 15},
+  {"id": "firewall", "platform": "Intune", "fr": "Activer le Pare-feu Windows", "en": "Turn on Windows Firewall", "units": [135], "tags": [], "after": "", "steps": 14},
+  {"id": "antivirus", "platform": "Intune", "fr": "Régler l’antivirus des PC", "en": "Set the antivirus of the PCs", "units": [135], "tags": [], "after": "", "steps": 14},
+  {"id": "asr-rules", "platform": "Intune", "fr": "Réduire la surface d’attaque", "en": "Reduce the attack surface", "units": [154], "tags": [], "after": "", "steps": 13},
+  {"id": "security-baseline", "platform": "Intune", "fr": "Appliquer une ligne de base de sécurité", "en": "Apply a security baseline", "units": [137], "tags": [], "after": "", "steps": 13},
+  {"id": "defender-connection", "platform": "Intune", "fr": "Relier Defender et Intune", "en": "Connect Defender and Intune", "units": [136, 138], "tags": [], "after": "", "steps": 18},
+  {"id": "privilege-management", "platform": "Intune", "fr": "Laisser un programme s’exécuter en administrateur", "en": "Let one program run as administrator", "units": [245], "tags": [], "after": "", "steps": 25},
+  {"id": "compliance-notification", "platform": "Intune", "fr": "Prévenir le propriétaire d’un appareil non conforme", "en": "Warn the owner of a noncompliant device", "units": [162], "tags": [], "after": "", "steps": 7},
+  {"id": "compliance-default", "platform": "Intune", "fr": "Refuser les appareils sans stratégie", "en": "Refuse devices without a policy", "units": [160, 162], "tags": [], "after": "", "steps": 4},
+  {"id": "cloud-pki", "platform": "Intune", "fr": "Créer des certificats sans serveur", "en": "Create certificates without a server", "units": [174, 175], "tags": [], "after": "", "steps": 8},
+  {"id": "microsoft-tunnel", "platform": "Intune", "fr": "Préparer Microsoft Tunnel", "en": "Prepare Microsoft Tunnel", "units": [168], "tags": [], "after": "", "steps": 16},
+  {"id": "intune-role", "platform": "Intune", "fr": "Donner ses droits au support", "en": "Give the help desk its rights", "units": [209, 210], "tags": [], "after": "", "steps": 18},
+  {"id": "scope-tag", "platform": "Intune", "fr": "Séparer deux équipes avec une balise", "en": "Separate two teams with a scope tag", "units": [211], "tags": [], "after": "", "steps": 9},
+  {"id": "intune-audit", "platform": "Intune", "fr": "Trouver qui a changé quoi", "en": "Find who changed what", "units": [212, 216], "tags": [], "after": "", "steps": 3},
+  {"id": "intune-alert", "platform": "Intune", "fr": "Créer une règle d’alerte", "en": "Create an alert rule", "units": [217], "tags": [], "after": "", "steps": 10},
+  {"id": "intune-report", "platform": "Intune", "fr": "Générer un rapport", "en": "Generate a report", "units": [202, 203, 205], "tags": [], "after": "", "steps": 8},
+  {"id": "remote-help", "platform": "Intune", "fr": "Activer l’assistance à distance", "en": "Turn on Remote Help", "units": [223, 231], "tags": [], "after": "", "steps": 8},
+  {"id": "cleanup-rule", "platform": "Intune", "fr": "Retirer les appareils oubliés", "en": "Remove forgotten devices", "units": [71], "tags": [], "after": "", "steps": 7},
+  {"id": "maintenance-window", "platform": "Intune", "fr": "Mettre à jour la nuit seulement", "en": "Update at night only", "units": [58], "tags": [], "after": "", "steps": 13},
+  {"id": "azure-policy", "platform": "Azure", "fr": "Affecter une stratégie Azure Policy", "en": "Assign an Azure Policy", "units": [], "tags": [], "after": "", "steps": 6},
+  {"id": "azure-infrastructure", "platform": "Azure", "fr": "Créer une infrastructure Azure", "en": "Create an Azure infrastructure", "units": [], "tags": [], "after": "", "steps": 23},
+  {"id": "azure-iam", "platform": "Azure", "fr": "Donner un droit d’accès Azure (IAM)", "en": "Grant Azure access (IAM)", "units": [], "tags": [], "after": "", "steps": 7},
+  {"id": "az-management-group", "platform": "Azure", "fr": "Créer un groupe d’administration", "en": "Create a management group", "units": [], "tags": ["AZ-104"], "after": "", "steps": 7},
+  {"id": "az-budget", "platform": "Azure", "fr": "Définir un budget", "en": "Set a budget", "units": [], "tags": ["AZ-104"], "after": "", "steps": 11},
+  {"id": "az-lock", "platform": "Azure", "fr": "Protéger une ressource avec un verrou", "en": "Protect a resource with a lock", "units": [], "tags": ["AZ-104"], "after": "", "steps": 6},
+  {"id": "az-tags", "platform": "Azure", "fr": "Classer les ressources avec des étiquettes", "en": "Sort resources with tags", "units": [], "tags": ["AZ-104"], "after": "", "steps": 2},
+  {"id": "az-template", "platform": "Azure", "fr": "Déployer un modèle", "en": "Deploy a template", "units": [], "tags": ["AZ-104"], "after": "", "steps": 10},
+  {"id": "az-storage-share", "platform": "Azure", "fr": "Créer un partage de fichiers", "en": "Create a file share", "units": [], "tags": ["AZ-104"], "after": "", "steps": 5},
+  {"id": "az-storage-sas", "platform": "Azure", "fr": "Partager un fichier pour un temps limité", "en": "Share a file for a limited time", "units": [], "tags": ["AZ-104"], "after": "", "steps": 6},
+  {"id": "az-storage-network", "platform": "Azure", "fr": "Fermer un compte de stockage à Internet", "en": "Close a storage account to the internet", "units": [], "tags": ["AZ-104"], "after": "", "steps": 5},
+  {"id": "az-storage-redundancy", "platform": "Azure", "fr": "Choisir la redondance", "en": "Choose the redundancy", "units": [], "tags": ["AZ-104"], "after": "", "steps": 4},
+  {"id": "az-storage-lifecycle", "platform": "Azure", "fr": "Déplacer les anciennes données vers un niveau moins cher", "en": "Move old data to a cheaper tier", "units": [], "tags": ["AZ-104"], "after": "", "steps": 6},
+  {"id": "az-storage-protection", "platform": "Azure", "fr": "Récupérer un fichier supprimé", "en": "Recover a deleted file", "units": [], "tags": ["AZ-104"], "after": "", "steps": 4},
+  {"id": "az-vm-resize", "platform": "Azure", "fr": "Changer la taille d’une machine", "en": "Change the size of a machine", "units": [], "tags": ["AZ-104"], "after": "", "steps": 2},
+  {"id": "az-vm-disk", "platform": "Azure", "fr": "Ajouter un disque de données", "en": "Add a data disk", "units": [], "tags": ["AZ-104"], "after": "", "steps": 5},
+  {"id": "az-vm-shutdown", "platform": "Azure", "fr": "Éteindre une machine chaque soir", "en": "Turn a machine off every evening", "units": [], "tags": ["AZ-104"], "after": "", "steps": 5},
+  {"id": "az-vm-command", "platform": "Azure", "fr": "Réparer une machine sans ouvrir de session", "en": "Repair a machine without signing in", "units": [], "tags": ["AZ-104"], "after": "", "steps": 6},
+  {"id": "az-vm-backup", "platform": "Azure", "fr": "Sauvegarder une machine", "en": "Back up a machine", "units": [], "tags": ["AZ-104"], "after": "", "steps": 6},
+  {"id": "az-scale-set", "platform": "Azure", "fr": "Suivre la charge avec un groupe identique", "en": "Follow the load with a scale set", "units": [], "tags": ["AZ-104"], "after": "", "steps": 8},
+  {"id": "az-web-app", "platform": "Azure", "fr": "Publier une application web", "en": "Publish a web app", "units": [], "tags": ["AZ-104"], "after": "", "steps": 9},
+  {"id": "az-container", "platform": "Azure", "fr": "Démarrer un conteneur", "en": "Start a container", "units": [], "tags": ["AZ-104"], "after": "", "steps": 8},
+  {"id": "az-peering", "platform": "Azure", "fr": "Relier deux réseaux", "en": "Connect two networks", "units": [], "tags": ["AZ-104"], "after": "", "steps": 3},
+  {"id": "az-nsg", "platform": "Azure", "fr": "Filtrer le trafic d’un sous-réseau", "en": "Filter the traffic of a subnet", "units": [], "tags": ["AZ-104"], "after": "", "steps": 11},
+  {"id": "az-route", "platform": "Azure", "fr": "Faire passer le trafic par un pare-feu", "en": "Send the traffic through a firewall", "units": [], "tags": ["AZ-104"], "after": "", "steps": 8},
+  {"id": "az-load-balancer", "platform": "Azure", "fr": "Partager le trafic entre des machines", "en": "Share the traffic between machines", "units": [], "tags": ["AZ-104"], "after": "", "steps": 11},
+  {"id": "az-dns", "platform": "Azure", "fr": "Créer une zone DNS", "en": "Create a DNS zone", "units": [], "tags": ["AZ-104"], "after": "", "steps": 9},
+  {"id": "az-flow-verify", "platform": "Azure", "fr": "Trouver ce qui bloque une connexion", "en": "Find what blocks a connection", "units": [], "tags": ["AZ-104"], "after": "", "steps": 8},
+  {"id": "az-recovery-vault", "platform": "Azure", "fr": "Créer un coffre de sauvegarde et sa stratégie", "en": "Create a backup vault and its policy", "units": [], "tags": ["AZ-104"], "after": "", "steps": 12},
+  {"id": "az-alert", "platform": "Azure", "fr": "Être prévenu d’un problème", "en": "Be told when something is wrong", "units": [], "tags": ["AZ-104"], "after": "", "steps": 11},
+  {"id": "az-logs", "platform": "Azure", "fr": "Réunir les journaux", "en": "Gather the logs", "units": [], "tags": ["AZ-104"], "after": "", "steps": 7},
+  {"id": "az-arc", "platform": "Azure", "fr": "Gérer un serveur hors d’Azure", "en": "Manage a server that is not in Azure", "units": [], "tags": ["AZ-104"], "after": "", "steps": 3},
+  {"id": "license", "platform": "Microsoft 365", "fr": "Donner une licence Microsoft 365", "en": "Assign a Microsoft 365 license", "units": [], "tags": [], "after": "", "steps": 8},
+  {"id": "admin-user", "platform": "Microsoft 365", "fr": "Ajouter un utilisateur avec sa licence", "en": "Add a user with a license", "units": [], "tags": [], "after": "", "steps": 12},
+  {"id": "admin-group", "platform": "Microsoft 365", "fr": "Créer un groupe Microsoft 365", "en": "Create a Microsoft 365 group", "units": [], "tags": [], "after": "", "steps": 13},
+  {"id": "user-restore", "platform": "Microsoft 365", "fr": "Supprimer puis restaurer un utilisateur", "en": "Delete and restore a user", "units": [], "tags": [], "after": "", "steps": 6},
+  {"id": "m365-domain", "platform": "Microsoft 365", "fr": "Ajouter le domaine de l’entreprise", "en": "Add the domain of the company", "units": [10], "tags": [], "after": "", "steps": 7},
+  {"id": "secure-score", "platform": "Defender", "fr": "Lire le niveau de sécurité dans Defender", "en": "Read the secure score in Defender", "units": [], "tags": [], "after": "", "steps": 9},
+  {"id": "defender-incident", "platform": "Defender", "fr": "Traiter un incident", "en": "Handle an incident", "units": [139, 140], "tags": [], "after": "", "steps": 9},
+  {"id": "defender-onboard", "platform": "Defender", "fr": "Intégrer des appareils à Defender", "en": "Bring devices into Defender", "units": [135, 136], "tags": [], "after": "", "steps": 7},
+  {"id": "defender-preset", "platform": "Defender", "fr": "Activer la protection standard", "en": "Turn on the standard protection", "units": [], "tags": ["Defender"], "after": "", "steps": 4},
+  {"id": "defender-safelinks", "platform": "Defender", "fr": "Vérifier les liens des messages", "en": "Check the links in messages", "units": [], "tags": ["Defender"], "after": "", "steps": 9},
+  {"id": "defender-phishing", "platform": "Defender", "fr": "Lutter contre l’usurpation", "en": "Fight impersonation", "units": [], "tags": ["Defender"], "after": "", "steps": 12},
+  {"id": "defender-block", "platform": "Defender", "fr": "Bloquer un expéditeur pour tous", "en": "Block a sender for everyone", "units": [], "tags": ["Defender"], "after": "", "steps": 6},
+  {"id": "defender-attachments", "platform": "Defender", "fr": "Ouvrir les pièces jointes en lieu sûr", "en": "Open attachments in a safe place", "units": [], "tags": ["Defender"], "after": "", "steps": 9},
+  {"id": "active-directory", "platform": "Active Directory", "fr": "Créer une UO, un utilisateur et un groupe Active Directory", "en": "Create an Active Directory OU, user and group", "units": [], "tags": [], "after": "", "steps": 13},
+  {"id": "group-policy", "platform": "Active Directory", "fr": "Créer une stratégie de groupe (GPO)", "en": "Create a group policy (GPO)", "units": [], "tags": [], "after": "", "steps": 11},
+  {"id": "comanagement-prepare", "platform": "Configuration Manager", "fr": "Cogestion 1 : préparer la jonction hybride", "en": "Co-management 1: prepare the hybrid join", "units": [3], "tags": [], "after": "", "steps": 20},
+  {"id": "comanagement-enable", "platform": "Configuration Manager", "fr": "Cogestion 2 : l’activer pour un pilote", "en": "Co-management 2: turn it on for a pilot", "units": [3], "tags": [], "after": "comanagement-prepare", "steps": 18},
+  {"id": "comanagement-workloads", "platform": "Configuration Manager", "fr": "Cogestion 3 : déplacer les charges de travail", "en": "Co-management 3: move the workloads", "units": [3], "tags": [], "after": "comanagement-enable", "steps": 10},
+  {"id": "sccm-client", "platform": "Configuration Manager", "fr": "Installer le client sur un ordinateur", "en": "Install the client on a computer", "units": [3], "tags": [], "after": "", "steps": 10},
+  {"id": "sccm-application", "platform": "Configuration Manager", "fr": "Créer et déployer une application", "en": "Create and deploy an application", "units": [3, 84], "tags": [], "after": "", "steps": 24},
+  {"id": "sccm-updates", "platform": "Configuration Manager", "fr": "Déployer les mises à jour du mois", "en": "Deploy the updates of the month", "units": [58], "tags": [], "after": "", "steps": 19},
+  {"id": "sccm-adr", "platform": "Configuration Manager", "fr": "Automatiser les mises à jour du mois", "en": "Automate the monthly updates", "units": [58], "tags": [], "after": "", "steps": 11},
+  {"id": "sccm-boundaries", "platform": "Configuration Manager", "fr": "Créer une limite et son groupe", "en": "Create a boundary and its group", "units": [3], "tags": [], "after": "", "steps": 14},
+  {"id": "sccm-task-sequence", "platform": "Configuration Manager", "fr": "Préparer une installation de Windows", "en": "Prepare a Windows installation", "units": [36], "tags": [], "after": "", "steps": 10},
+  {"id": "sccm-script", "platform": "Configuration Manager", "fr": "Créer et approuver un script", "en": "Create and approve a script", "units": [183], "tags": [], "after": "", "steps": 13},
+  {"id": "comanagement-autopilot", "platform": "Configuration Manager", "fr": "Cogestion pour les nouveaux PC", "en": "Co-management for new PCs", "units": [3, 36], "tags": [], "after": "", "steps": 13},
+  {"id": "cloud-pc", "platform": "Windows 365", "fr": "Créer des PC cloud", "en": "Create Cloud PCs", "units": [259, 260, 261], "tags": [], "after": "", "steps": 13},
+  {"id": "cloud-pc-settings", "platform": "Windows 365", "fr": "Laisser la personne restaurer son PC cloud", "en": "Let people restore their Cloud PC", "units": [262], "tags": [], "after": "", "steps": 12},
+  {"id": "pim-eligible", "platform": "PIM", "fr": "Donner un rôle pour quelques heures seulement", "en": "Give a role for a few hours only", "units": [12], "tags": [], "after": "", "steps": 6},
+  {"id": "pim-activate", "platform": "PIM", "fr": "Activer son rôle", "en": "Activate your role", "units": [12], "tags": [], "after": "", "steps": 6},
+  {"id": "pim-approve", "platform": "PIM", "fr": "Approuver une demande", "en": "Approve a request", "units": [12], "tags": [], "after": "", "steps": 3},
+  {"id": "exchange-room", "platform": "Exchange", "fr": "Créer une salle de réunion", "en": "Create a meeting room", "units": [], "tags": ["Exchange"], "after": "", "steps": 8},
+  {"id": "exchange-contact", "platform": "Exchange", "fr": "Ajouter un contact externe", "en": "Add an outside contact", "units": [], "tags": ["Exchange"], "after": "", "steps": 8},
+  {"id": "exchange-rule", "platform": "Exchange", "fr": "Marquer les messages de l’extérieur", "en": "Mark the messages from outside", "units": [], "tags": ["Exchange"], "after": "", "steps": 10},
+  {"id": "exchange-trace", "platform": "Exchange", "fr": "Retrouver un message perdu", "en": "Find a lost message", "units": [], "tags": ["Exchange"], "after": "", "steps": 2},
+  {"id": "exchange-mobile", "platform": "Exchange", "fr": "Protéger la messagerie des téléphones", "en": "Protect mail on phones", "units": [], "tags": ["Exchange"], "after": "", "steps": 6},
+  {"id": "exchange-role", "platform": "Exchange", "fr": "Déléguer les boîtes aux lettres", "en": "Delegate the mailboxes", "units": [], "tags": ["Exchange"], "after": "", "steps": 5},
+  {"id": "exchange-connector", "platform": "Exchange", "fr": "Relier un serveur de messagerie", "en": "Connect a mail server", "units": [], "tags": ["Exchange"], "after": "", "steps": 10},
+  {"id": "purview-label", "platform": "Purview", "fr": "Créer et publier une étiquette", "en": "Create and publish a label", "units": [], "tags": ["Purview"], "after": "", "steps": 20},
+  {"id": "purview-dlp", "platform": "Purview", "fr": "Empêcher un numéro de carte de sortir", "en": "Stop a card number from leaving", "units": [], "tags": ["Purview"], "after": "", "steps": 12},
+  {"id": "purview-retention", "platform": "Purview", "fr": "Garder les données comme la loi le demande", "en": "Keep the data as the law asks", "units": [], "tags": ["Purview"], "after": "", "steps": 9},
+  {"id": "purview-audit", "platform": "Purview", "fr": "Chercher dans l’audit", "en": "Search the audit", "units": [], "tags": ["Purview"], "after": "", "steps": 1},
+  {"id": "teams-create", "platform": "Teams", "fr": "Créer une équipe", "en": "Create a team", "units": [], "tags": ["Teams"], "after": "", "steps": 7},
+  {"id": "teams-channels", "platform": "Teams", "fr": "Encadrer les canaux privés", "en": "Control private channels", "units": [], "tags": ["Teams"], "after": "", "steps": 6},
+  {"id": "teams-template", "platform": "Teams", "fr": "Préparer un modèle d’équipe", "en": "Prepare a team template", "units": [], "tags": ["Teams"], "after": "", "steps": 7},
+  {"id": "teams-guests", "platform": "Teams", "fr": "Régler l’accès invité", "en": "Set the guest access", "units": [], "tags": ["Teams"], "after": "", "steps": 5},
+  {"id": "teams-external", "platform": "Teams", "fr": "Autoriser un seul domaine partenaire", "en": "Allow one partner domain", "units": [], "tags": ["Teams"], "after": "", "steps": 8},
+  {"id": "teams-block-app", "platform": "Teams", "fr": "Bloquer une application", "en": "Block an app", "units": [], "tags": ["Teams"], "after": "", "steps": 7},
+  {"id": "teams-pin-app", "platform": "Teams", "fr": "Épingler une application pour un groupe", "en": "Pin an app for a group", "units": [], "tags": ["Teams"], "after": "teams-create", "steps": 7},
+  {"id": "teams-lobby", "platform": "Teams", "fr": "Protéger les réunions avec la salle d’attente", "en": "Protect meetings with the lobby", "units": [], "tags": ["Teams"], "after": "", "steps": 12},
+  {"id": "teams-assign-policy", "platform": "Teams", "fr": "Donner une stratégie de réunion à une personne", "en": "Give a meeting policy to a person", "units": [], "tags": ["Teams"], "after": "teams-lobby", "steps": 6},
+  {"id": "teams-messaging", "platform": "Teams", "fr": "Les messages d’une classe", "en": "Messages in a class", "units": [], "tags": ["Teams"], "after": "", "steps": 6},
+  {"id": "teams-attendant", "platform": "Teams", "fr": "Répondre au téléphone automatiquement", "en": "Answer the phone automatically", "units": [], "tags": ["Teams"], "after": "", "steps": 10},
+  {"id": "teams-queue", "platform": "Teams", "fr": "Répartir les appels du support", "en": "Share the calls of the help desk", "units": [], "tags": ["Teams"], "after": "teams-attendant", "steps": 7},
+  {"id": "teams-emergency", "platform": "Teams", "fr": "Enregistrer une adresse d’urgence", "en": "Record an emergency address", "units": [], "tags": ["Teams"], "after": "", "steps": 6},
+  {"id": "sharepoint-team-site", "platform": "SharePoint", "fr": "Créer un site d’équipe", "en": "Create a team site", "units": [], "tags": ["SharePoint"], "after": "", "steps": 13},
+  {"id": "sharepoint-communication", "platform": "SharePoint", "fr": "Créer un site de communication", "en": "Create a communication site", "units": [], "tags": ["SharePoint"], "after": "", "steps": 10},
+  {"id": "sharepoint-sharing", "platform": "SharePoint", "fr": "Limiter le partage à l’extérieur", "en": "Limit the sharing outside", "units": [], "tags": ["SharePoint"], "after": "", "steps": 10},
+  {"id": "sharepoint-guest-expiry", "platform": "SharePoint", "fr": "Faire expirer l’accès des invités", "en": "Make guest access expire", "units": [], "tags": ["SharePoint"], "after": "", "steps": 4},
+  {"id": "sharepoint-unmanaged", "platform": "SharePoint", "fr": "Protéger les fichiers sur les appareils personnels", "en": "Protect files on personal devices", "units": [], "tags": ["SharePoint"], "after": "", "steps": 7},
+  {"id": "sharepoint-idle", "platform": "SharePoint", "fr": "Fermer les sessions inactives", "en": "Sign out idle sessions", "units": [], "tags": ["SharePoint"], "after": "", "steps": 4},
+  {"id": "sharepoint-inactive", "platform": "SharePoint", "fr": "Trouver les sites oubliés", "en": "Find forgotten sites", "units": [], "tags": ["SharePoint"], "after": "", "steps": 9},
+  {"id": "sharepoint-onedrive-retention", "platform": "SharePoint", "fr": "Garder les fichiers d’une personne qui part", "en": "Keep the files of a person who leaves", "units": [], "tags": ["SharePoint"], "after": "", "steps": 4},
+  {"id": "sharepoint-term-set", "platform": "SharePoint", "fr": "Créer un vocabulaire commun", "en": "Create shared words", "units": [], "tags": ["SharePoint"], "after": "", "steps": 5},
+  {"id": "sharepoint-migrate", "platform": "SharePoint", "fr": "Déplacer un partage de fichiers", "en": "Move a file share", "units": [], "tags": ["SharePoint"], "after": "sharepoint-team-site", "steps": 11},
+];
+// </cloudbench-exercises>
+// The 18 first exercises keep their own match pattern; every other one is offered by its MD-102
+// unit number. The lab's "ready" list adds any exercise a newer build brings.
+const CLOUDBENCH_FINISHED_KEY = "professoria-cloudbench-finished-v1";
+function cloudbenchLabFromExercise(ex) {
+  return {id: ex.id, labelFr: ex.fr, labelEn: ex.en, pattern: null, platform: ex.platform || "",
+    units: ex.units || [], tags: ex.tags || [], after: ex.after || "", steps: ex.steps || 0};
+}
+for (const ex of CLOUDBENCH_EXERCISES) {
+  const lab = CLOUDBENCH_LABS.find(l => l.id === ex.id);
+  if (lab) Object.assign(lab, {platform: ex.platform, units: ex.units, tags: ex.tags, after: ex.after, steps: ex.steps});
+  else CLOUDBENCH_LABS.push(cloudbenchLabFromExercise(ex));
+}
+function loadCloudbenchFinished() {
+  try { return JSON.parse(localStorage.getItem(CLOUDBENCH_FINISHED_KEY) || "[]").filter(id => typeof id === "string"); }
+  catch { return []; }
+}
+function rememberCloudbenchFinished(id) {
+  if (!id || azureLab.finished.includes(id)) return;
+  azureLab.finished.push(id);
+  try { localStorage.setItem(CLOUDBENCH_FINISHED_KEY, JSON.stringify(azureLab.finished)); } catch {}
+}
+// The MD-102 unit on screen: the full MD-102T00 course (one unit per page) or a single-unit file.
+function currentMd102Unit() {
+  const docName = byId("documents")?.selectedOptions?.[0]?.textContent || "";
+  if (!/\bMD-?102/i.test(docName)) return 0;
+  const single = docName.match(/Unit[eé]s?-0*(\d{1,3})\b/i);
+  if (single) return Number(single[1]);
+  if (/MD-?102T00/i.test(docName)) return Number(byId("learnUnits")?.value || 0) || 0;
+  return 0;
+}
+function cloudbenchLabsForUnit(unit) {
+  return unit ? CLOUDBENCH_LABS.filter(l => (l.units || []).includes(unit)) : [];
+}
+// For a unit with several exercises (co-management has a chain), offer the next one not done yet
+// whose prerequisite is done.
+function pickCloudbenchLabForUnit(unit) {
+  const list = cloudbenchLabsForUnit(unit);
+  if (!list.length) return null;
+  const done = new Set(azureLab.finished);
+  return list.find(l => !done.has(l.id) && (!l.after || done.has(l.after))) || list.find(l => !done.has(l.id)) || list[0];
+}
+// Platforms and exercises in the lab's own order (EXERCISES.md); exercises it does not list go last.
+function cloudbenchPlatforms() {
+  const order = [];
+  for (const lab of [...CLOUDBENCH_EXERCISES, ...CLOUDBENCH_LABS]) if (!order.includes(lab.platform || "")) order.push(lab.platform || "");
+  return order;
+}
+function cloudbenchLabsOf(platform) {
+  const rank = id => { const i = CLOUDBENCH_EXERCISES.findIndex(ex => ex.id === id); return i < 0 ? 1e6 : i; };
+  return CLOUDBENCH_LABS.filter(l => (l.platform || "") === platform).sort((a, b) => rank(a.id) - rank(b.id));
+}
+function renderCloudbenchLabSelect() {
+  const sel = byId("cloudbenchLabSelect");
+  if (!sel) return;
+  const keep = sel.value || "free";
+  sel.replaceChildren();
+  for (const platform of cloudbenchPlatforms()) {
+    const group = document.createElement("optgroup");
+    group.label = platform || "Azure Labo Practice";
+    for (const lab of cloudbenchLabsOf(platform)) {
+      const opt = document.createElement("option");
+      opt.value = lab.id;
+      opt.dataset.en = lab.labelEn;
+      opt.textContent = t(lab.labelFr, lab.labelEn);
+      translate.push([opt, lab.labelFr]);
+      group.appendChild(opt);
+    }
+    sel.appendChild(group);
+  }
+  const free = document.createElement("option");
+  free.value = "free";
+  free.dataset.en = "Free mode (no guide)";
+  free.textContent = t("Mode libre (sans guide)", "Free mode (no guide)");
+  translate.push([free, "Mode libre (sans guide)"]);
+  sel.appendChild(free);
+  sel.value = CLOUDBENCH_LABS.some(l => l.id === keep) ? keep : "free";
+}
+function cloudbenchLabHint(lab) {
+  const units = (lab.units || []).join(", ");
+  const tags = (lab.tags || []).join(", ");
+  const after = lab.after ? CLOUDBENCH_LABS.find(l => l.id === lab.after) : null;
+  const fr = [units ? `MD-102 : leçon${lab.units.length > 1 ? "s" : ""} ${units}` : "", tags, after ? `après « ${after.labelFr} »` : "", lab.steps ? `${lab.steps} étapes` : ""].filter(Boolean).join(" · ");
+  const en = [units ? `MD-102: unit${lab.units.length > 1 ? "s" : ""} ${units}` : "", tags, after ? `after “${after.labelEn}”` : "", lab.steps ? `${lab.steps} steps` : ""].filter(Boolean).join(" · ");
+  return [fr, en];
+}
+// Board list: the cards already in the page stay; every other exercise gets a card, by platform.
+function renderCloudbenchExerciseGroups() {
+  const cards = byId("cloudbenchLabCards");
+  if (!cards) return;
+  let host = byId("cloudbenchMoreLabs");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "cloudbenchMoreLabs";
+    host.className = "cloudbench-more-labs";
+    cards.after(host);
+  }
+  const shown = new Set([...cards.querySelectorAll("[data-launch-cloudbench-lab]")].map(b => b.dataset.launchCloudbenchLab));
+  host.replaceChildren();
+  for (const platform of cloudbenchPlatforms()) {
+    const labs = cloudbenchLabsOf(platform).filter(l => !shown.has(l.id));
+    if (!labs.length) continue;
+    const group = document.createElement("details");
+    group.className = "cloudbench-lab-group";
+    group.open = platform === "Configuration Manager";
+    const summary = document.createElement("summary");
+    summary.textContent = `${platform || "Azure Labo Practice"} (${labs.length})`;
+    group.appendChild(summary);
+    const grid = document.createElement("div");
+    grid.className = "cloudbench-lab-grid";
+    for (const lab of labs) {
+      const card = document.createElement("article");
+      card.className = "study-item cloudbench-lab-card";
+      const title = document.createElement("strong");
+      title.dataset.en = lab.labelEn;
+      title.textContent = t(lab.labelFr, lab.labelEn);
+      translate.push([title, lab.labelFr]);
+      const [hintFr, hintEn] = cloudbenchLabHint(lab);
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.dataset.en = hintEn;
+      hint.textContent = t(hintFr, hintEn);
+      translate.push([hint, hintFr]);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "primary";
+      btn.dataset.launchCloudbenchLab = lab.id;
+      btn.dataset.en = "🚀 Start with the professor";
+      btn.textContent = t("🚀 Commencer avec le professeur", "🚀 Start with the professor");
+      translate.push([btn, "🚀 Commencer avec le professeur"]);
+      btn.addEventListener("click", () => openCloudbenchLab({labId: lab.id, announce: true}));
+      card.append(title, hint, btn);
+      grid.appendChild(card);
+    }
+    group.appendChild(grid);
+    host.appendChild(group);
+  }
+}
+// Exercises a newer lab build announces in "ready" and this page does not know yet.
+function mergeCloudbenchScenariosFromLab(scenarios) {
+  let added = 0;
+  for (const sc of scenarios || []) {
+    const id = String(sc?.id || "");
+    if (!/^[a-z0-9-]+$/.test(id)) continue;
+    const lessons = Array.isArray(sc.lessons) ? sc.lessons.map(String) : [];
+    const known = CLOUDBENCH_LABS.find(l => l.id === id);
+    if (known) {
+      if (!known.steps && Number(sc.steps)) known.steps = Number(sc.steps);
+      continue;
+    }
+    CLOUDBENCH_LABS.push(cloudbenchLabFromExercise({
+      id, fr: String(sc.title?.fr || id), en: String(sc.title?.en || sc.title?.fr || id), platform: String(sc.platform || ""),
+      units: lessons.filter(x => /^\d+$/.test(x)).map(Number), tags: lessons.filter(x => !/^\d+$/.test(x)),
+      after: String(sc.after || ""), steps: Number(sc.steps) || 0
+    }));
+    added++;
+  }
+  if (added) { renderCloudbenchLabSelect(); renderCloudbenchExerciseGroups(); }
+  return added;
+}
 const AZURE_LAB_ORIGIN = window.location.origin;
-const azureLab = {ready: false, pending: null, helloTimer: 0, current: null, lastStep: null, finished: [], suspendedLesson: null};
+const azureLab = {ready: false, pending: null, helloTimer: 0, current: null, lastStep: null, finished: loadCloudbenchFinished(), suspendedLesson: null};
 let cloudbenchLiveState = {view: "home", activeLabId: "", labMode: "guided", conditionalAccessEnabled: false, summary: null};
 let cloudbenchLoadedOnce = false;
 let lastRecommendedCloudLab = null;
@@ -12967,8 +13373,10 @@ function detectMatchingCloudbenchLab(extraTitle = "") {
   const unitName = byId("learnUnits")?.selectedOptions?.[0]?.textContent || "";
   const pageText = (byId("pdfText")?.textContent || "").slice(0, 1400);
   const sample = `${extraTitle} ${unitName} ${docName} ${pageText}`;
+  const byUnit = pickCloudbenchLabForUnit(currentMd102Unit());
+  if (byUnit) return byUnit;
   for (const lab of CLOUDBENCH_LABS) {
-    if (lab.pattern.test(sample)) return lab;
+    if (lab.pattern && lab.pattern.test(sample)) return lab;
   }
   return null;
 }
@@ -13077,7 +13485,15 @@ function azureLabStart(scenario, step = 1) {
     azureLab.pending = {scenario, step};
     return;
   }
-  if (scenario) azureLabPost("start", {scenario, language: lang, step, interfaceLanguage: ui});
+  if (scenario) {
+    const lab = CLOUDBENCH_LABS.find(l => l.id === scenario);
+    const before = lab?.after ? CLOUDBENCH_LABS.find(l => l.id === lab.after) : null;
+    if (step === 1 && before && !azureLab.finished.includes(before.id)) {
+      notice(t(`ℹ️ Cet exercice fait suite à « ${before.labelFr} » : faites-le d’abord dans ce navigateur, sinon certaines étapes manqueront.`,
+        `ℹ️ This exercise follows “${before.labelEn}”: do that one first in this browser, or some steps will be missing.`));
+    }
+    azureLabPost("start", {scenario, language: lang, step, interfaceLanguage: ui});
+  }
   else azureLabPost("stop");
 }
 
@@ -13167,6 +13583,7 @@ window.addEventListener("message", event => {
   const badge = byId("cloudbenchLiveBadge");
   if (msg.type === "ready") {
     azureLab.ready = true;
+    if (Array.isArray(msg.scenarios)) mergeCloudbenchScenariosFromLab(msg.scenarios);
     clearInterval(azureLab.helloTimer);
     const p = azureLab.pending;
     azureLab.pending = null;
@@ -13181,7 +13598,7 @@ window.addEventListener("message", event => {
     return;
   }
   if (msg.type === "completed") {
-    azureLab.finished.push(msg.scenario);
+    rememberCloudbenchFinished(String(msg.scenario || ""));
     azureLab.lastStep = null;
     if (badge) badge.textContent = t("🟢 Exercice terminé", "🟢 Exercise complete");
     azureLabSpeak(t(
@@ -13217,7 +13634,10 @@ byId("readerLabInviteDismissBtn")?.addEventListener("click", () => {
 });
 byId("closeCloudbenchLabBtn")?.addEventListener("click", closeCloudbenchLab);
 
-document.querySelectorAll("[data-launch-cloudbench-lab]").forEach(btn => {
+renderCloudbenchLabSelect();
+renderCloudbenchExerciseGroups();
+
+document.querySelectorAll("#cloudbenchLabCards [data-launch-cloudbench-lab]").forEach(btn => {
   btn.addEventListener("click", () => {
     openCloudbenchLab({labId: btn.dataset.launchCloudbenchLab || "", announce: true});
   });
@@ -13657,7 +14077,7 @@ function showStudyTimeReminder(minutes) {
     toast.id = "studyTimeToast";
     toast.setAttribute("role", "status");
     toast.style.cssText = "position:fixed;right:1.2rem;bottom:1.2rem;z-index:9000;max-width:22rem;padding:.85rem 1rem;border-radius:14px;"
-      + "background:var(--panel,#101826);color:var(--ink,#eef);border:1px solid var(--accent,#3df0bd);box-shadow:0 .6rem 2rem rgba(0,0,0,.45);font-size:.95rem;line-height:1.4";
+      + "background:var(--panel,var(--surface-strong,#101826));color:var(--ink,#eef);border:1px solid var(--accent,#3df0bd);box-shadow:0 .6rem 2rem rgba(0,0,0,.45);font-size:.95rem;line-height:1.4";
     document.body.appendChild(toast);
   }
   toast.textContent = t(`Tu as fait tes ${minutes} minutes du jour. Tu peux t'arrêter ici, ou continuer si tu en as envie.`,

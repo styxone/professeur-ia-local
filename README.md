@@ -2,6 +2,10 @@
 
 **[English](#english) · [Français](#français)**
 
+<p align="center">
+  <img src="docs/screenshots/02-lesson-board.png" alt="A lesson on the interactive whiteboard, with the professor's avatar and the spoken text · Une leçon au tableau interactif, avec l'avatar du professeur et le texte dit" width="900">
+</p>
+
 ---
 
 ## English
@@ -10,15 +14,33 @@
 
 The app runs only on `http://127.0.0.1:8000`. Your courses, profiles and progress stay on your computer.
 
+### What it looks like
+| Home: your course, the study space and the tools | The Azure lab: the professor says where to click |
+| :---: | :---: |
+| ![Home page with a demo course open](docs/screenshots/01-home.png) | ![Azure Labo Practice with a guided exercise](docs/screenshots/03-azure-lab.png) |
+
+<p align="center">
+  <img src="docs/screenshots/04-avatars.png" alt="The video avatars Temi and the Professeur while they explain a lesson" width="560"><br>
+  <em>The video avatars Temi and the Professeur: they talk while the voice speaks and listen when you ask a question.</em>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/05-reading-themes.png" alt="The four reading themes: Sky blue, Cream paper, Sage green and Soft evening" width="900"><br>
+  <em>The four reading themes: Sky blue, Cream paper, Sage green and Soft evening.</em>
+</p>
+
+The pictures show a fictional demo course (« le cycle de l'eau ») and the lab's fictional company (Contoso), run fully offline with Ollama.
+
 ### What it does
 - **Lessons on an interactive whiteboard**, step by step, with diagrams synchronised with the voice and citations of the course pages.
 - **Questions at any time** (keyboard or microphone, transcribed locally with Whisper); the professor answers and resumes the lesson.
 - **Student questionnaire** on first launch: first name, language, subjects, level, goal, time per day, way of learning, tone, avatar, and a male or female voice. The answers adapt *how* the professor teaches, never the facts of the course.
 - **Profiles**: one database per student, with **New profile** and **Delete profile** (confirmation by typing the name; files are moved aside, not erased).
 - **Study tools**: quizzes with corrections, spaced-repetition flashcards, summary, audio, notes, mind map (study plan of the whole course), progress, document view.
-- **Training platforms**: Microsoft Learn, Google, AWS, CompTIA, Udemy, NovaSavo, ServiceNow, and the built-in **Azure Labo Practice** lab.
+- **Training platforms**: Microsoft Learn, Google, AWS, CompTIA, Udemy, NovaSavo, ServiceNow, and the built-in **Azure Labo Practice** lab: a local practice simulator modelled on the Azure, Entra ID, Intune, Microsoft 365, Defender, Exchange, Purview, Teams, SharePoint, Configuration Manager (with co-management) and Active Directory consoles, with fictional data and 157 guided exercises (an independent training tool, not affiliated with Microsoft). The professor offers the exercise that matches the lesson and says aloud where to click.
 - **Voices**: Vivienne, Rémy, Emma and Andrew online (free, no key); Siwis, Pierre and Lessac offline (Piper); optional offline Marc, Claire and Kokoro Siwis.
-- **Avatars** (Nova & Atlas, Aria & Léo, photorealistic, Temi) and six themes.
+- **Avatars**: Temi and the Professeur in video (they talk while the voice speaks, listen during your questions and stay still on pause), Nova & Atlas with live lip-sync, a cartoon, or your own photo or video.
+- **Ten themes**, four of them made for easy reading (Sky blue, Cream paper, Sage green, Soft evening), each with its own calm background.
 
 ### Requirements
 - Windows 10/11 64-bit (tested on Windows 11), macOS 12+ or Linux.
@@ -60,15 +82,33 @@ This is a development version. Automated tests pass on the development PC; full 
 
 L'application fonctionne seulement sur `http://127.0.0.1:8000`. Vos cours, profils et progrès restent sur votre ordinateur.
 
+### À quoi ça ressemble
+| Accueil : votre cours, l'espace d'étude et les outils | Le labo Azure : le professeur dit où cliquer |
+| :---: | :---: |
+| ![Page d'accueil avec un cours de démonstration ouvert](docs/screenshots/01-home.png) | ![Azure Labo Practice avec un exercice guidé](docs/screenshots/03-azure-lab.png) |
+
+<p align="center">
+  <img src="docs/screenshots/04-avatars.png" alt="Les avatars vidéo Temi et le Professeur pendant qu'ils expliquent une leçon" width="560"><br>
+  <em>Les avatars vidéo Temi et le Professeur : ils parlent quand la voix parle et écoutent quand vous posez une question.</em>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/05-reading-themes.png" alt="Les quatre thèmes de lecture : Bleu ciel, Papier crème, Vert sauge et Soirée douce" width="900"><br>
+  <em>Les quatre thèmes de lecture : Bleu ciel, Papier crème, Vert sauge et Soirée douce.</em>
+</p>
+
+Les images montrent un cours de démonstration fictif (« le cycle de l'eau ») et l'entreprise fictive du labo (Contoso), entièrement hors ligne avec Ollama.
+
 ### Ce qu'elle fait
 - **Leçons sur un tableau interactif**, pas à pas, avec des schémas synchronisés avec la voix et les pages du cours citées.
 - **Questions à tout moment** (clavier ou micro, transcrit sur votre ordinateur avec Whisper) ; le professeur répond puis reprend la leçon.
 - **Questionnaire de l'élève** au premier lancement : prénom, langue, sujets, niveau, objectif, temps par jour, façon d'apprendre, ton, avatar, et une voix d'homme ou de femme. Les réponses adaptent *la manière* d'enseigner, jamais les faits du cours.
 - **Profils** : une base de données par élève, avec **Nouveau profil** et **Supprimer le profil** (confirmation en écrivant le nom ; les fichiers sont mis de côté, pas effacés).
 - **Outils d'étude** : quiz corrigés, fiches de révision espacée, résumé, audio, notes, carte mentale (plan d'étude de tout le cours), progression, vue document.
-- **Plateformes de formation** : Microsoft Learn, Google, AWS, CompTIA, Udemy, NovaSavo, ServiceNow, et le laboratoire intégré **Azure Labo Practice**.
+- **Plateformes de formation** : Microsoft Learn, Google, AWS, CompTIA, Udemy, NovaSavo, ServiceNow, et le laboratoire intégré **Azure Labo Practice** : un simulateur local d’entraînement inspiré des consoles Azure, Entra ID, Intune, Microsoft 365, Defender, Exchange, Purview, Teams, SharePoint, Configuration Manager (avec la cogestion) et Active Directory, avec des données fictives et 157 exercices guidés (un outil de formation indépendant, sans lien avec Microsoft). Le professeur propose l'exercice qui va avec la leçon et dit à voix haute où cliquer.
 - **Voix** : Vivienne, Rémy, Emma et Andrew en ligne (gratuites, sans clé) ; Siwis, Pierre et Lessac hors ligne (Piper) ; Marc, Claire et Siwis Kokoro hors ligne en option.
-- **Avatars** (Nova et Atlas, Aria et Léo, photoréalistes, Temi) et six thèmes.
+- **Avatars** : Temi et le Professeur en vidéo (ils parlent quand la voix parle, écoutent pendant vos questions et s'arrêtent en pause), Nova et Atlas avec synchronisation des lèvres, un dessin animé, ou votre propre photo ou vidéo.
+- **Dix thèmes**, dont quatre faits pour une lecture facile (Bleu ciel, Papier crème, Vert sauge, Soirée douce), chacun avec son fond calme.
 
 ### Prérequis
 - Windows 10/11 64 bits (testé sous Windows 11), macOS 12+ ou Linux.

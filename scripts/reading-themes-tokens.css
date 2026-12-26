@@ -1,0 +1,112 @@
+/* Reading themes (owner, 25 Dec 2026: "les couleurs sont trop sombres"). Tokens of each theme. */
+html[data-read="sky"][data-skin] {
+  --void: #dcecf8; --paper: #eaf4fb; --surface: #f1f8fd; --surface-strong: #f6fbfe; --surface-raised: #deedf8;
+  --ink: #14294a; --muted: #2a405e; --accent: #0b5794; --accent-2: #0a6470; --accent-3: #3f51a3; --accent-ink: #ffffff;
+  --rd-tone: #1c5f9c; --rd-well: #e9f3fb; --rd-sheet: #f8fcff; --rd-sheet-2: #eaf4fb;
+}
+html[data-read="cream"][data-skin] {
+  --void: #f1e8d6; --paper: #f8f1e2; --surface: #fbf6ea; --surface-strong: #fdf9ef; --surface-raised: #f1e7d3;
+  --ink: #3a2f28; --muted: #4c3e2f; --accent: #86470f; --accent-2: #75510b; --accent-3: #8a3d2b; --accent-ink: #fffaf0;
+  --rd-tone: #8a5a24; --rd-well: #f7efdf; --rd-sheet: #fdf8ec; --rd-sheet-2: #f6eedd;
+}
+html[data-read="sage"][data-skin] {
+  --void: #dfe9db; --paper: #ecf3e9; --surface: #f3f8f0; --surface-strong: #f8fbf6; --surface-raised: #e1ebdc;
+  --ink: #1f3327; --muted: #304436; --accent: #28623f; --accent-2: #1d6158; --accent-3: #4c5f1c; --accent-ink: #ffffff;
+  --rd-tone: #3c7552; --rd-well: #ebf3e7; --rd-sheet: #f9fcf7; --rd-sheet-2: #edf4ea;
+}
+html:is([data-read="sky"], [data-read="cream"], [data-read="sage"])[data-skin] {
+  color-scheme: light;
+  --rd-t-red: #97201f; --rd-t-amber: #714205; --rd-t-green: #14572f; --rd-t-teal: #0c5557; --rd-t-blue: #154f8f; --rd-t-violet: #52379c; --rd-t-pink: #8c1f5e;
+  --rd-st-red: var(--rd-t-red); --rd-st-amber: var(--rd-t-amber); --rd-st-green: var(--rd-t-green); --rd-st-teal: var(--rd-t-teal); --rd-st-blue: var(--rd-t-blue); --rd-st-violet: var(--rd-t-violet); --rd-st-pink: var(--rd-t-pink);
+  --rd-s-red: #a52a28; --rd-s-amber: #84500a; --rd-s-green: #1d6b3d; --rd-s-teal: #11666a; --rd-s-blue: #1c5ea6; --rd-s-violet: #5d42ab; --rd-s-pink: #982a6a;
+  --rd-on-solid: #ffffff; --rd-sheet-ink: var(--ink); --rd-sheet-muted: var(--muted);
+  --rd-mix: var(--surface); --rd-tint: 9%; --rd-edge: 45%;
+  --rd-shadow: color-mix(in srgb, var(--rd-tone) 16%, transparent); --rd-hi: transparent;
+  --danger-ink: #97201f; --danger-bg: #f8e3df; --danger-line: #d29a94;
+}
+html[data-read="dusk"][data-skin] {
+  color-scheme: dark;
+  --void: #2f2926; --paper: #37302c; --surface: #3b3430; --surface-strong: #403834; --surface-raised: #494039;
+  --ink: #f1e6d5; --muted: #eaddcb; --accent: #ecbb85; --accent-2: #d9c08a; --accent-3: #e3ab93; --accent-ink: #2b1f14;
+  --rd-tone: #d9b48c; --rd-well: #342d29; --rd-sheet: #e6dac5; --rd-sheet-2: #dccfb8;
+  --rd-t-red: #f3b3a4; --rd-t-amber: #efc78c; --rd-t-green: #c3d3a0; --rd-t-teal: #b5d2c0; --rd-t-blue: #cbd0d3; --rd-t-violet: #dcc6d6; --rd-t-pink: #ecbcc3;
+  --rd-st-red: #7a1c17; --rd-st-amber: #5e3704; --rd-st-green: #23472a; --rd-st-teal: #1d4746; --rd-st-blue: #25426a; --rd-st-violet: #48326f; --rd-st-pink: #6d1f49;
+  --rd-s-red: #e9a08f; --rd-s-amber: #e6b777; --rd-s-green: #b5c98d; --rd-s-teal: #a5c7b4; --rd-s-blue: #c3c8cb; --rd-s-violet: #d3bacd; --rd-s-pink: #e3adb6;
+  --rd-on-solid: #2b1f14; --rd-sheet-ink: #2e251e; --rd-sheet-muted: #54463a;
+  --rd-mix: var(--surface); --rd-tint: 11%; --rd-edge: 50%;
+  --rd-shadow: rgba(24, 18, 14, 0.3); --rd-hi: transparent;
+  --danger-ink: #f3b3a4; --danger-bg: #56382f; --danger-line: #a4705f;
+}
+/* Values shared by the four themes, computed from the tokens above. */
+html[data-read][data-skin] {
+  --line: color-mix(in srgb, var(--rd-tone) 30%, var(--surface)); --line-strong: color-mix(in srgb, var(--rd-tone) 62%, var(--surface));
+  --rd-line: var(--line); --rd-sheet-line: color-mix(in srgb, var(--rd-sheet-ink) 24%, var(--rd-sheet));
+  --rd-veil: color-mix(in srgb, var(--rd-tone) 7%, transparent);
+  --accent-glow: color-mix(in srgb, var(--accent) 16%, transparent); --violet-glow: var(--accent-glow); --spot: color-mix(in srgb, var(--accent) 8%, transparent);
+  --aurora-a: color-mix(in srgb, var(--accent) 7%, transparent); --aurora-b: color-mix(in srgb, var(--accent-2) 6%, transparent); --aurora-c: color-mix(in srgb, var(--accent-3) 6%, transparent);
+  --hero-grad: linear-gradient(135deg, var(--surface-strong), var(--paper)); --cta-grad: linear-gradient(135deg, var(--accent), var(--accent));
+  --active-grad: linear-gradient(135deg, color-mix(in srgb, var(--accent) 15%, var(--surface)), color-mix(in srgb, var(--accent) 11%, var(--surface)));
+  --amber: var(--rd-b-amber); --amber-line: var(--rd-l-amber);
+  --panel: var(--surface-strong); --bg: var(--paper);
+  --board-canvas: var(--rd-sheet); --board-island: var(--rd-sheet); --board-ink: var(--rd-sheet-ink); --board-muted: var(--rd-sheet-muted); --board-line: var(--rd-sheet-line);
+  --rd-b-red: color-mix(in srgb, var(--rd-s-red) var(--rd-tint), var(--rd-mix)); --rd-sb-red: color-mix(in srgb, var(--rd-st-red) 9%, var(--rd-sheet)); --rd-l-red: color-mix(in srgb, var(--rd-s-red) var(--rd-edge), var(--rd-mix)); --rd-g-red: color-mix(in srgb, var(--rd-s-red) 18%, transparent);
+  --rd-b-amber: color-mix(in srgb, var(--rd-s-amber) var(--rd-tint), var(--rd-mix)); --rd-sb-amber: color-mix(in srgb, var(--rd-st-amber) 9%, var(--rd-sheet)); --rd-l-amber: color-mix(in srgb, var(--rd-s-amber) var(--rd-edge), var(--rd-mix)); --rd-g-amber: color-mix(in srgb, var(--rd-s-amber) 18%, transparent);
+  --rd-b-green: color-mix(in srgb, var(--rd-s-green) var(--rd-tint), var(--rd-mix)); --rd-sb-green: color-mix(in srgb, var(--rd-st-green) 9%, var(--rd-sheet)); --rd-l-green: color-mix(in srgb, var(--rd-s-green) var(--rd-edge), var(--rd-mix)); --rd-g-green: color-mix(in srgb, var(--rd-s-green) 18%, transparent);
+  --rd-b-teal: color-mix(in srgb, var(--rd-s-teal) var(--rd-tint), var(--rd-mix)); --rd-sb-teal: color-mix(in srgb, var(--rd-st-teal) 9%, var(--rd-sheet)); --rd-l-teal: color-mix(in srgb, var(--rd-s-teal) var(--rd-edge), var(--rd-mix)); --rd-g-teal: color-mix(in srgb, var(--rd-s-teal) 18%, transparent);
+  --rd-b-blue: color-mix(in srgb, var(--rd-s-blue) var(--rd-tint), var(--rd-mix)); --rd-sb-blue: color-mix(in srgb, var(--rd-st-blue) 9%, var(--rd-sheet)); --rd-l-blue: color-mix(in srgb, var(--rd-s-blue) var(--rd-edge), var(--rd-mix)); --rd-g-blue: color-mix(in srgb, var(--rd-s-blue) 18%, transparent);
+  --rd-b-violet: color-mix(in srgb, var(--rd-s-violet) var(--rd-tint), var(--rd-mix)); --rd-sb-violet: color-mix(in srgb, var(--rd-st-violet) 9%, var(--rd-sheet)); --rd-l-violet: color-mix(in srgb, var(--rd-s-violet) var(--rd-edge), var(--rd-mix)); --rd-g-violet: color-mix(in srgb, var(--rd-s-violet) 18%, transparent);
+  --rd-b-pink: color-mix(in srgb, var(--rd-s-pink) var(--rd-tint), var(--rd-mix)); --rd-sb-pink: color-mix(in srgb, var(--rd-st-pink) 9%, var(--rd-sheet)); --rd-l-pink: color-mix(in srgb, var(--rd-s-pink) var(--rd-edge), var(--rd-mix)); --rd-g-pink: color-mix(in srgb, var(--rd-s-pink) 18%, transparent);
+}
+:where(html[data-read] a:any-link) { color: var(--accent); }
+/* === AFTER GENERATED RULES === */
+/* Icons stay as they are in Aurore boreale: same drawing, same colours. On these backgrounds each one sits on a small dark tile. */
+html[data-read] :is(.nav-ico, .brand-mark, .concept-icon, .mindmap-node-icon, .voice-mic) {
+  --accent: #34f5c5; --accent-2: #ff4fd8; --accent-3: #7c8cff; --ink: #f2f5ff; --muted: #a9b3d6; --accent-ink: #08102a;
+}
+html:is([data-read="sky"], [data-read="cream"], [data-read="sage"]) .nav-ico {
+  background: #131b38; border-radius: .16rem; box-shadow: 0 0 0 .2rem #131b38; margin-inline: .2rem;
+}
+/* Lesson board: the sheet takes the colour of the theme; drawings keep their colours. */
+html[data-read] #interactiveBoard svg :is(rect, path, circle, ellipse, polygon):is([fill="#ffffff"], [fill="#fff"]) { fill: var(--rd-sheet); }
+html[data-read] #interactiveBoard svg text:is([fill="#64748b"], [fill="#94a3b8"], [fill="#888888"]) { fill: var(--rd-sheet-muted); }
+/* Calm backgrounds (owner, 25 Dec 2026). Drawn as masks, so they take the colours of the theme in use. */
+.calm-backdrop { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: var(--calm-ink); -webkit-mask: var(--calm) center bottom / cover no-repeat; mask: var(--calm) center bottom / cover no-repeat; }
+.calm-backdrop[hidden] { display: none; }
+html { --calm-ink: color-mix(in srgb, var(--accent) 16%, transparent); }
+html[data-read="sky"] { --calm-ink: #ffffff; }
+html[data-read="cream"] { --calm-ink: rgba(134, 92, 40, .5); }
+html[data-read="sage"] { --calm-ink: rgba(70, 125, 88, .34); }
+html[data-read="dusk"] { --calm-ink: rgba(222, 148, 92, .3); }
+html[data-bg-effect="clouds"] { --calm: url("/assets/backgrounds/clouds.svg"); }
+html[data-bg-effect="paper-grain"] { --calm: url("/assets/backgrounds/paper-grain.svg"); }
+html[data-bg-effect="hills"] { --calm: url("/assets/backgrounds/hills.svg"); }
+html[data-bg-effect="sunset"] { --calm: url("/assets/backgrounds/sunset.svg"); }
+html[data-bg-effect="paper-grain"] .calm-backdrop { -webkit-mask-size: 420px 420px; mask-size: 420px 420px; -webkit-mask-repeat: repeat; mask-repeat: repeat; }
+html[data-read] :is(.icon-btn .nav-ico, .brand-mark, .voice-mic) { color: #f2f5ff; }
+html[data-read] .brand-mark { --cta-grad: linear-gradient(90deg, #34f5c5 0%, #7c8cff 50%, #ff4fd8 100%); }
+/* Main buttons: one plain colour instead of a bright gradient. */
+html[data-read] button.primary:not(:disabled), html[data-read] .cloud-lab-btn { background: var(--accent) !important; color: var(--accent-ink) !important; border-color: var(--accent) !important; }
+html[data-read] button.primary::after { display: none; }
+/* Text that was dimmed by transparency stays readable. */
+html[data-read] :is(.app-author-credit, #voiceState, .mindmap-hidden-note) { opacity: 1 !important; }
+html[data-read] .settings-group.is-inactive { opacity: .84; background: var(--surface); }
+html:is([data-read="sky"], [data-read="cream"], [data-read="sage"]) dialog::backdrop { background: rgba(40, 46, 60, .42); }
+html[data-read] .settings-group.is-inactive { opacity: .88; }
+html[data-read] #brandThemeTag { color: var(--ink); }
+html[data-read] #boardProgressivePlan.board-progressive-plan, html[data-read] #boardProgressivePlan li[data-state="done"] { color: var(--muted); }
+html[data-read] #boardProgressivePlan li[data-state="active"] { color: var(--accent); }
+html[data-read="dusk"] #interactiveBoard svg rect[stroke="#cbd5e1"] { stroke: var(--rd-sheet-line); }
+html[data-read] #studentWelcome .prof { background: radial-gradient(ellipse 90% 45% at 30% 0, var(--rd-b-teal), transparent), radial-gradient(ellipse 80% 50% at 90% 100%, var(--rd-b-violet), transparent), var(--surface-raised); }
+html[data-read] #studentWelcome .go { background: var(--accent); color: var(--accent-ink); }
+html[data-read] #studentWelcome :is(.week .on, .week .on *, .parts > div, .parts > div *) { color: var(--rd-on-solid); }
+html[data-read] #studentWelcome .parts > div:last-child { background: var(--rd-s-amber); }
+/* Quiz: the same surfaces as the rest of the theme. */
+html[data-read] :is(#boardQuizMount, #readerQuizBody, #quizResults, #quizQuestions, #boardQuizNavigation) {
+  --paper: var(--surface-strong); --panel: var(--surface-raised); --text: var(--ink); --edge: var(--line-strong); --good: var(--rd-t-green); --bad: var(--rd-t-red);
+}
+html[data-read="sky"] :is(#boardQuizMount, #readerQuizBody, #quizResults, #quizQuestions, #boardQuizNavigation) { --accent: #0b5794; }
+html[data-read="cream"] :is(#boardQuizMount, #readerQuizBody, #quizResults, #quizQuestions, #boardQuizNavigation) { --accent: #86470f; }
+html[data-read="sage"] :is(#boardQuizMount, #readerQuizBody, #quizResults, #quizQuestions, #boardQuizNavigation) { --accent: #28623f; }
+html[data-read="dusk"] :is(#boardQuizMount, #readerQuizBody, #quizResults, #quizQuestions, #boardQuizNavigation) { --accent: #ecbb85; }
+html[data-read] :is(#boardQuizMount, #readerQuizBody, #quizResults, #quizQuestions, #boardQuizNavigation) :is(button, button span) { background: var(--accent) !important; color: var(--accent-ink) !important; border-color: var(--accent) !important; }
+html[data-read] :is(p.learner, p.ms-learn-status, .turn p.learner) { color: var(--ink); }

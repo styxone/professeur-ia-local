@@ -152,8 +152,8 @@
       badgeEn: "Backdrops & Themes",
       titleFr: "Changer le fond animé (✦), le mode nuit (🌙) et le thème",
       titleEn: "Switch animated backdrop (✦), night mode (🌙) & theme",
-      bodyFr: "Cliquez sur « ✦ » pour faire défiler en 1 clic les fonds animés (Wire Terrain 4, ASCII Rain, Lattice Flight, Particle Drift ou Fond fixe). Utilisez « 🌙 » pour le mode nuit OLED et le sélecteur juste à côté pour le thème complet.",
-      bodyEn: "Click “✦” to cycle animated backdrops in 1 click (Wire Terrain 4, ASCII Rain, Lattice Flight, Particle Drift, or Static). Use “🌙” for OLED night reading and the picker beside it for full themes.",
+      bodyFr: "Cliquez sur « ✦ » pour faire défiler en 1 clic les fonds (Wire Terrain 4, ASCII Rain, Lattice Flight, Particle Drift, Nuages légers, Grain de papier, Collines, Coucher de soleil ou Fond fixe). Utilisez « 🌙 » pour le mode nuit OLED et le sélecteur juste à côté pour le thème complet.",
+      bodyEn: "Click “✦” to cycle backgrounds in 1 click (Wire Terrain 4, ASCII Rain, Lattice Flight, Particle Drift, Light clouds, Paper grain, Green hills, Sunset, or Static). Use “🌙” for OLED night reading and the picker beside it for full themes.",
     },
     {
       id: "language",
