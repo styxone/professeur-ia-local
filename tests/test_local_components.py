@@ -8,8 +8,10 @@ import wave
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 
+from app import evaluation_agent
 from app.main import app
 
 client = TestClient(app, base_url="http://127.0.0.1")
@@ -44,6 +46,20 @@ def study_pdf():
         pdf.showPage()
     pdf.save()
     return buffer.getvalue()
+
+
+def first_answer(row):
+    """A valid first answer for each question type of the evaluation agent."""
+    kind = row.get("type") or "single"
+    if kind == "short":
+        return "Je ne sais pas"
+    if kind == "multi":
+        return [0]
+    if kind == "order":
+        return list(range(len(row["items"])))
+    if kind == "match":
+        return [0] * len(row["left"])
+    return 0
 
 
 def request(method, path, **kwargs):
@@ -86,15 +102,31 @@ def test_real_ollama_activities():
     context = {"document_id": doc, "language": "fr"}
     quiz = request("POST", "/study/quizzes", json={**context, "count": 4}).json()
     assert all("answer" not in row for row in quiz["questions"])
-    correction = request("POST", f"/study/{doc}/quizzes/{quiz['id']}/submit",
-                         json={"answers": [0] * 4}).json()
+    # Agent 5 mixes question types (21 Dec 2026): each one takes its own kind of answer.
+    given = [first_answer(row) for row in quiz["questions"]]
+    correction = request("POST", f"/study/{doc}/quizzes/{quiz['id']}/submit", json={"answers": given}).json()
     print("Corrigé:", correction["details"])
     assert correction["total"] == 4
+    course = " ".join(" ".join(page.extract_text().split()) for page in PdfReader(io.BytesIO(study_pdf())).pages).lower()
     for item in correction["details"]:
-        answer = item["options"][item["answer"]].lower()
-        assert answer in item["explanation"].lower()
+        kind = item.get("type") or "single"
+        assert item["explanation"].strip(), item
+        if kind == "single":
+            answer = item["options"][item["answer"]].lower()
+            assert answer in item["explanation"].lower()
+        else:
+            answer = str(item.get("expected_text") or "").lower()
+            assert answer, item
+            if kind == "order":
+                assert sorted(item["answer"]) == list(range(len(item["items"])))
+            elif kind == "match":
+                assert len(item["answer"]) == len(item["left"])
+            elif kind == "short":
+                assert answer.rstrip(" .") in course, item
         if re.search(r"(combien|durée|période).*rotation", item["question"].lower()):
             assert "24" in answer
+        # The key, given back in the type's own form, is graded right.
+        assert evaluation_agent.grade(item, item["answer"])[0] is True, item
     exam = request("POST", "/study/quizzes", json={**context, "count": 8, "exam": True}).json()
     assert len(exam["questions"]) == 8
     cards = request("POST", "/study/cards", json={**context, "count": 4}).json()

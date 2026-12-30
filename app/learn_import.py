@@ -294,6 +294,20 @@ def import_course(url, language, fetch, save, fetch_json=None):
     return save(course_title, pages, warnings, ("source", source), preserve_layout=True)
 
 
+def token_variants(tok):
+    """'az900' also matches 'az-900' and 'az-900' also matches 'az900' (exam codes said or typed without the dash)."""
+    out = {tok}
+    dashed = re.sub(r"^([a-z]{2,})(\d{2,})", r"\1-\2", tok)
+    out.add(dashed)
+    if "-" in tok:
+        out.add(tok.replace("-", ""))
+    return out
+
+
+def token_in(tok, text):
+    return any(v in text for v in token_variants(tok))
+
+
 def _fold(text):
     normalized = unicodedata.normalize("NFKD", str(text or ""))
     return "".join(ch for ch in normalized if not unicodedata.combining(ch)).casefold()
@@ -518,8 +532,8 @@ def query_catalog(catalog, *, q="", kind="all", product="", role="", level="",
             if level and level not in (item.get("levels") or []):
                 continue
         if tokens:
-            title_hits = sum(1 for tok in tokens if tok in title_fold)
-            if any(tok not in title_fold and tok not in meta_fold for tok in tokens):
+            title_hits = sum(1 for tok in tokens if token_in(tok, title_fold))
+            if any(not token_in(tok, title_fold) and not token_in(tok, meta_fold) for tok in tokens):
                 continue
             rank = (0 if title_hits == len(tokens) else (1 if title_hits else 2), -item["popularity"])
         else:

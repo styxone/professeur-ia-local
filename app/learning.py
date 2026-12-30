@@ -244,6 +244,8 @@ class TutorRequest(StudyRequest):
     prepared_lesson_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     chapter: ChapterRange | None = None
     pages: list[int] = Field(default_factory=list, max_length=15)
+    summary_length: Literal["short", "standard", "detailed"] = "standard"
+    summary_focus: Literal["beginner", "exam"] | None = None
 
 
 class CancelTutorRequest(BaseModel):
@@ -602,6 +604,8 @@ def tutor_text(q, passages, recent, course_outline=None, recovery_passages=None)
         student_question=q.question,
         has_history=bool(recent),
         has_web_access=bool(q.web_fallback),
+        summary_length=q.summary_length,
+        summary_focus=q.summary_focus,
     )
     prompt = prompt_for(q, task, passages, {"historique": recent, "question": q.question}, course_outline=course_outline)
     local_lesson = q.mode == "lesson" and model.remote_provider.get() == "ollama"
@@ -1929,7 +1933,8 @@ def tutor(q: TutorRequest):
             if adaptive["intent"].value == "question" and dossier is not None:
                 # Owner decision 2026-12-22: a learner question is never blocked (see
                 # answer_learner_question); the pending question is then recalled once.
-                direct = answer_learner_question(q.question, passages, recent, q.language)
+                direct = answer_learner_question(
+                    q.question, _question_passages(q.question, doc["chunks"], passages), recent, q.language)
                 adaptive_generation = {"valid": True, "reason": "learner_question", "limited": False,
                                        "answer": direct}
                 budgeted_claims, context_report = [], None
@@ -2025,7 +2030,8 @@ def tutor(q: TutorRequest):
             if (not release_pending and dossier is not None
                     and action.get("name") in {"answer_question_keep_pending", "clarify_keep_question"}):
                 if adaptive["intent"].value == "question":
-                    notice = answer_learner_question(q.question, passages, recent, q.language)
+                    notice = answer_learner_question(
+                    q.question, _question_passages(q.question, doc["chunks"], passages), recent, q.language)
                 else:
                     notice = _ADAPTIVE_TAKE_AGAIN[q.language if q.language in {"fr", "en"} else "fr"]
                 answer = ltransitions.ensure_adaptive_question(notice, prior, evidence_for, action, q.language)
@@ -2123,7 +2129,8 @@ def tutor(q: TutorRequest):
                     "repair_attempts": len(repair_reasons),
                     "repair_reasons": repair_reasons}
             else:
-                answer = answer_learner_question(ldialogue.strip_board_wrapper(q.question), passages,
+                answer = answer_learner_question(ldialogue.strip_board_wrapper(q.question),
+                                                 _question_passages(q.question, doc["chunks"], passages),
                                                  recent, q.language)
                 adaptive_generation = {
                     "valid": False, "reason": checked.get("reason", "invalid"),
@@ -2135,7 +2142,8 @@ def tutor(q: TutorRequest):
             direct_question = True
             adaptive_generation = {"valid": True, "reason": "learner_question", "limited": False}
             direct_report = {}
-            direct = answer_learner_question(ldialogue.strip_board_wrapper(q.question), passages,
+            direct = answer_learner_question(ldialogue.strip_board_wrapper(q.question),
+                                                 _question_passages(q.question, doc["chunks"], passages),
                                              recent, q.language, q.level, report=direct_report)
             budgeted_claims = None
             context_report = {"mode": "learner_question", "limited": False, **direct_report}
@@ -2325,6 +2333,9 @@ def tutor(q: TutorRequest):
         turn["source_mode"] = "ai"
     if q.mode == "summary":
         turn["sections"] = _summary_sections(answer, passages, q.language)
+        turn["summary_length"] = q.summary_length
+        if q.summary_focus:
+            turn["summary_focus"] = q.summary_focus
     if web_sources:
         turn["web_sources"] = web_sources
     if q.conversational:
@@ -3075,6 +3086,53 @@ def quiz_correction(document_id, said, language="fr"):
     return head + " ".join(parts) + tail
 
 
+def _question_passages(question, chunks, passages, limit=2):
+    """The passages of the whole course that match the question, then the current ones.
+
+    A question asked during a page or a chapter was answered from that page alone: asked which
+    planet is closest to the Sun, the local teacher invented an answer that page 2 gives.
+    """
+    current = list(passages or [])
+    known = " ".join(" ".join(str(p.get("text") or "").split()) for p in current)
+    found = [chunk for chunk in core.retrieve(chunks or [], question, limit)
+             if " ".join(str(chunk.get("text") or "").split()) not in known]
+    return found + current
+
+
+_FACT_QUESTION = re.compile(
+    r"^\W*(?:(?:et|mais|and|but|so)\s+)?(?:quel(?:le)?s?|qui|combien|quand|o[ùu]|which|who|what|when|where|how\s+(?:many|much|long))\b",
+    re.I)
+
+
+def _course_sentence_answering(question, passages):
+    """The one course sentence that says everything a factual question asks about, or ""."""
+    from . import documentary_integration as bridge
+    asked = bridge._topic_stems(question)
+    if len(asked) < 2 or not _FACT_QUESTION.search(str(question or "")):
+        return ""
+    found = []
+    for passage in passages or []:
+        for sentence in bridge.SENTENCE.split(str(passage.get("text") or "")):
+            lines = [line.strip() for line in sentence.splitlines() if line.strip()]
+            # A page title has no full stop: it is not the beginning of the sentence below it.
+            while len(lines) > 1 and lines[1][:1].isupper() and asked <= bridge._topic_stems(" ".join(lines[1:])):
+                lines = lines[1:]
+            sentence = " ".join(" ".join(lines).split())
+            if asked <= bridge._topic_stems(sentence) and len(sentence.split()) <= 30 and not sentence.endswith("?"):
+                found.append(sentence)
+    return found[0] if len(set(found)) == 1 else ""
+
+
+def _says_the_same(answer, sentence, question):
+    """True when the answer holds at least one word or number that the sentence adds to the question."""
+    from . import documentary_integration as bridge
+
+    def facts(text):
+        return bridge._topic_stems(text) | set(re.findall(r"\d+", str(text or "")))
+    added = facts(sentence) - facts(question)
+    return not added or bool(added & facts(answer))
+
+
 def answer_learner_question(question, passages, recent, language="fr", level="", report=None):
     """A direct answer to the learner's question, never blocked (see _OUTSIDE_PREFIX)."""
     from . import documentary_integration as bridge
@@ -3107,6 +3165,12 @@ def answer_learner_question(question, passages, recent, language="fr", level="",
             inside.insert(0, sentence) if not inside else None
             continue
         (inside if _sentence_in_course(sentence, evidence_text) else outside).append(sentence)
+    # The small local model sometimes recites the lesson instead of answering. When one course
+    # sentence holds the answer and the reply misses it, the course answers.
+    course_says = _course_sentence_answering(question, passages)
+    if course_says and not _says_the_same(" ".join(inside + outside), course_says, question):
+        inside = [("The course gives the answer: " if language == "en" else "Le cours donne la réponse : ") + course_says]
+        outside = []
     # Owner decision 2026-12-22: "il ne faut pas qu'il y ait de différence entre le modèle
     # local et le online modèle": the local teacher answers outside the course too, labelled.
     allow_outside = not fell_back
@@ -3193,6 +3257,13 @@ def _attach_board_slide(packet, state=None):
         slide.pop("source", None)
         packet["illustration"] = slide
         packet["board_blocks"] = illustration_plan.board_blocks(packet["text"])
+        sentences_rows = illustration_plan.sentence_visuals(packet["text"])
+        try:
+            from . import lesson_images
+            lesson_images.attach(sentences_rows, (state or {}).get("image_scope"))
+        except Exception as exc:  # the board keeps its verified drawing
+            diagnostics.log_event("AGENT3_IMAGES", "Pictures not attached", level="WARNING", error=type(exc).__name__)
+        packet["board_sentences"] = sentences_rows
         if state is not None:
             state["board_text"] = (state.get("board_text", "") + " " + packet["text"]).strip()
             packet["concept_map"] = illustration_plan.concept_map(state["board_text"])
@@ -3298,6 +3369,24 @@ def _segment_parts(item, state, rid, started, chapter_event):
         yield packet
 
 
+def _prepare_lesson_images(q):
+    """Pictures of the chapter being taught first, then of the next one."""
+    from . import lesson_images
+    if not lesson_images.enabled() or q.mode != "lesson":
+        return
+
+    def queue_pages():
+        try:
+            span = min(q.chapter.end - q.chapter.start, 5)
+            lesson_images.prepare(q.document_id, q.chapter.end + 1, q.chapter.end + 1 + span)
+            lesson_images.prepare(q.document_id, q.chapter.start, q.chapter.end, first=True)
+        except Exception as exc:
+            diagnostics.log_event("AGENT3_IMAGES", "Preparation not started", level="WARNING", error=type(exc).__name__)
+
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(queue_pages,), name="agent3-queue", daemon=True).start()
+
+
 def _progressive_tutor_events(q: TutorRequest, *, chapter_event: bool = False):
     """Run the real tutor pipeline in a worker and stream validated documentary segments.
 
@@ -3319,6 +3408,9 @@ def _progressive_tutor_events(q: TutorRequest, *, chapter_event: bool = False):
         state["intro_chapter"] = _is_intro_chapter(q.question, (scope[0].get("text") if scope else ""))
     except Exception:  # noqa: BLE001 - no facts means the checks that need them are skipped
         state["qc_facts"] = None
+    if q.chapter:
+        state["image_scope"] = (q.document_id, q.chapter.start, q.chapter.end)
+        _prepare_lesson_images(q)
     # Lesson start is a live P0 turn: warm the authorized online voice while the
     # first validated segment is prepared (the lesson player speaks clips too).
     _start_voice_prewarm(q.language)
@@ -4287,6 +4379,140 @@ def _quiz_model_override():
     return choice
 
 
+# Owner 27 Dec 2026 (mockups): a quick question during the podcast and "Il manque peut-être"
+# in the notes. Both are built only from the course's own sentences, with no model call, so
+# the answer key and every remark carry a verbatim quote and its page. When the course text
+# supports nothing, they say so instead of inventing (accuracy first).
+_QUICK_KINDS = ("truefalse", "cloze", "case", "match", "multi", "order")
+# A quick question must make sense alone, out of its paragraph: no « cette valeur », no
+# sentence that starts with a pronoun, no heading line such as « Domaine 2 (22 %) — … ».
+_NEEDS_CONTEXT = re.compile(
+    r"(?i)^(?:il|elle|ils|elles|cela|ceci|ce|cet|cette|ces|celui|celle|it|this|these|they|those|that)\b"
+    r"|\b(?:cette|ces|cet|ce|this|these|that)\s+(?:valeur|option|page|étape|section|fonctionnalité|paramètre|"
+    r"méthode|liste|commande|configuration|value|setting|step|feature|method|list|command)s?\b"
+    r"|\b(?:ces|cette|cet|these|those)\s|\b(?:supposons|imaginez|imaginons|suppose|imagine)\b|^[^\w«“\"]"
+    r"|ci-dessus|ci-dessous|\babove\b|\bbelow\b|\bsuivant(?:e|s|es)?\s*:|\s[—–]\s|\(\d+\s?%\)")
+
+
+_META_SENTENCE = re.compile(r"(?i)\b(?:dans ce module|dans cette unité|vous avez appris|vous allez apprendre|"
+                            r"in this module|you learned|you will learn|consultez|see also)\b")
+_NAMED_NUMBER = re.compile(r"\b[A-Z][\w+-]*\s+(\d{1,4})\b")
+
+
+def _standalone(row):
+    sources = [str(text).strip() for text in row.get("source") or [""]]
+    if any(_NEEDS_CONTEXT.search(text) or _META_SENTENCE.search(text) or re.match(r"^[^(]*\)", text)
+           for text in sources):
+        return False
+    # « Windows 365 » turned into « Windows 375 » is not a fair false statement: a number that is
+    # part of a product name is never changed.
+    if any(_NAMED_NUMBER.search(text) for text in sources) and row["type"] in {"truefalse", "multi"}:
+        return False
+    if row["type"] in {"cloze", "case"}:
+        term = row["options"][row["answer"]]
+        if "(" in term or (len(term.split()) < 2 and sum(ch.isupper() for ch in term) < 2):
+            return False  # a heading (« Status utilisateur (…) ») or a plain word (« Disponible »)
+    return True
+
+
+def _scope_chunks(doc, pages=None, chapter=None):
+    if pages:
+        wanted = set(pages)
+        return [chunk for chunk in doc["chunks"] if chunk["page"] in wanted]
+    if chapter:
+        return [chunk for chunk in doc["chunks"] if chapter.start <= chunk["page"] <= chapter.end]
+    return []
+
+
+@router.get("/features")
+def study_features():
+    return {"quick_question": True, "note_gaps": True}
+
+
+@router.post("/quick-question")
+def quick_question(q: ActivityRequest):
+    from . import evaluation_agent
+    doc = core.document_or_404(q.document_id)
+    chunks = _scope_chunks(doc, q.pages, q.chapter) or doc["chunks"]
+    passages = chunks if len(chunks) <= 40 else materials(chunks, limit=12)
+    course_language = evaluation_agent.course_language_of(passages) or q.language
+    rng = random.SystemRandom()
+    pool = evaluation_agent.build(passages, course_language, rng, labels=q.language)
+    rows = [row for kind in _QUICK_KINDS for row in pool.get(kind, []) if _standalone(row)]
+    if not rows:
+        return {"id": None, "questions": [], "reason": "no_grounded_question"}
+    row = rng.choice(rows)
+    item = {"questions": [row], "exam": False, "result": None,
+            "origin": {"model": 0, "extractive": 1, "types": [row["type"]], "quick": True}}
+    return {"id": store.save(q.document_id, "quiz", item), "questions": public_quiz(item), "origin": item["origin"]}
+
+
+class NoteGapRequest(BaseModel):
+    document_id: str
+    language: Literal["fr", "en"] = "fr"
+    note: str = Field(min_length=1, max_length=8000)
+    pages: list[int] = Field(default_factory=list, max_length=30)
+    chapter: ChapterRange | None = None
+
+
+def _note_covers(term, note_folded, note_words):
+    from . import evaluation_agent
+    if " " + evaluation_agent.fold(term["term"]) + " " in note_folded:
+        return True
+    if " " + evaluation_agent.fold(term["expansion"]) + " " in note_folded:
+        return True
+    words = [w for w in evaluation_agent._content(term["expansion"]) if len(w) > 4]
+    if term["acronym"] or len(words) < 3:
+        return False  # GAM and GPM share most words: only the acronym or its whole name counts
+    return sum(w in note_words for w in words) * 3 >= len(words) * 2
+
+
+def _clean_meaning(term):
+    """The acronym's own words only (« Infrastructure as Code », not « PaaS SaaS Infrastructure as Code »)."""
+    if not term["acronym"]:
+        return term["expansion"]
+    words = term["expansion"].split()
+    letters = term["term"].casefold()
+    for start, word in enumerate(words):
+        if word[:1].casefold() == letters[:1]:
+            initials = "".join(w[:1].casefold() for w in words[start:])
+            pos = 0
+            for ch in initials:
+                if pos < len(letters) and ch == letters[pos]:
+                    pos += 1
+            if pos == len(letters) and initials[:1] == letters[:1]:
+                return " ".join(words[start:])
+    # French names rarely match the English letters (« demande de signature de certificat » for
+    # CSR): keep the course's words, minus leading codes picked up from a list (« PaaS SaaS … »).
+    while words and any(ch.isupper() for ch in words[0][1:]):
+        words = words[1:]
+    return " ".join(words) if len(words) >= 2 else ""
+
+
+@router.post("/note-gaps")
+def note_gaps(q: NoteGapRequest):
+    from . import evaluation_agent
+    doc = core.document_or_404(q.document_id)
+    chunks = _scope_chunks(doc, q.pages, q.chapter)
+    if not chunks:
+        return {"status": "need_pages", "missing": [], "checked": 0}
+    passages = chunks if len(chunks) <= 40 else materials(chunks, limit=12)
+    sentences = evaluation_agent._sentences(passages)
+    terms = evaluation_agent._acronyms(sentences)
+    terms += evaluation_agent._definitions(passages, {evaluation_agent.fold(t["term"]) for t in terms})
+    if not terms:
+        return {"status": "no_terms", "missing": [], "checked": 0,
+                "pages": sorted({c["page"] for c in chunks})}
+    note_folded = " " + evaluation_agent.fold(q.note) + " "
+    note_words = set(note_folded.split())
+    missing = [t for t in terms if not _note_covers(t, note_folded, note_words)]
+    missing.sort(key=lambda t: t["page"])
+    return {"status": "ok", "checked": len(terms), "pages": sorted({c["page"] for c in chunks}),
+            "missing": [{"term": t["term"], "meaning": _clean_meaning(t), "page": t["page"], "quote": t["sentence"]}
+                        for t in missing[:3]],
+            "more": max(0, len(missing) - 3)}
+
+
 @router.post("/quizzes")
 def create_quiz(q: ActivityRequest):
     item = course_preparation.measure({}, "evaluation", lambda: _prepare_quiz_item(q))
@@ -4548,3 +4774,52 @@ def dashboard(document_id: str):
                           "coverage_pct": coverage_pct}
     return values
 
+
+class IllustrationRequest(BaseModel):
+    document_id: str
+    start: int | None = Field(default=None, ge=1)
+    end: int | None = Field(default=None, ge=1)
+
+
+class IllustrationMatchRequest(BaseModel):
+    document_id: str
+    start: int = Field(ge=1)
+    end: int = Field(ge=1)
+    sentences: list[str] = Field(max_length=60)
+
+
+@router.get("/illustrations/status")
+def illustrations_status(document_id: str = ""):
+    from . import lesson_images
+    if document_id:
+        core.document_or_404(document_id)
+    return lesson_images.status(document_id)
+
+
+@router.post("/illustrations/prepare")
+def prepare_illustrations(req: IllustrationRequest):
+    """Prepare the pictures of a course, or of some of its pages, in the background."""
+    from . import lesson_images
+    pages = [int(c.get("page") or 1) for c in core.document_or_404(req.document_id).get("chunks") or []]
+    if not pages:
+        raise HTTPException(422, "Ce cours n'a pas de texte à illustrer.")
+    added = lesson_images.prepare(req.document_id, req.start or min(pages), req.end or max(pages))
+    return {"added": added, **lesson_images.status(req.document_id)}
+
+
+@router.post("/illustrations/stop")
+def stop_illustrations(req: IllustrationRequest):
+    from . import lesson_images
+    core.document_or_404(req.document_id)
+    removed = lesson_images.cancel(req.document_id)
+    return {"removed": removed, **lesson_images.status(req.document_id)}
+
+
+@router.post("/illustrations/match")
+def match_illustrations(req: IllustrationMatchRequest):
+    """Pictures finished since the lesson segment was sent."""
+    from . import lesson_images
+    core.document_or_404(req.document_id)
+    found = (lesson_images.match(req.document_id, req.start, req.end, req.sentences)
+             if lesson_images.enabled() else [None] * len(req.sentences))
+    return {"images": found}

@@ -375,6 +375,29 @@ def segment_guidance(plan: dict, language_code: str, index: int, total: int, *,
     return sequence_guidance(plan, language_code, steps=steps)
 
 
+# Owner 27 Dec 2026 (mockup "Fil de l'essentiel"): the learner picks the length (1 min / 5 min /
+# detailed) and the level (beginner / exam) of the summary.
+def summary_task(is_en: bool, length: str = "standard", focus: str | None = None) -> str:
+    sections = {"short": ("2 to 3", "2 à 3"), "detailed": ("5 to 7", "5 à 7")}.get(length, ("3 to 5", "3 à 5"))
+    size_en = {"short": "Each section is one or two short sentences: the whole summary reads in about one minute (under 150 words). ",
+               "detailed": "Each section is a full paragraph with the mechanism, a concrete example and the key terms (about 600 to 900 words in all). "}.get(length, "")
+    size_fr = {"short": "Chaque section tient en une ou deux phrases courtes : le résumé se lit en une minute environ (moins de 150 mots). ",
+               "detailed": "Chaque section est un vrai paragraphe avec le mécanisme, un exemple concret et les termes clés (600 à 900 mots en tout). "}.get(length, "")
+    focus_en = {"beginner": "Write for a beginner: plain words, define every technical term the first time, one everyday comparison when it helps. ",
+                "exam": "Write for exam revision: the facts, definitions, differences and limits an exam asks about, and the classic traps to avoid. "}.get(focus or "", "")
+    focus_fr = {"beginner": "Écris pour un débutant : mots simples, définis chaque terme technique la première fois, une comparaison de la vie courante quand elle aide. ",
+                "exam": "Écris pour réviser l’examen : les faits, définitions, différences et limites qu’un examen demande, et les pièges classiques à éviter. "}.get(focus or "", "")
+    if is_en:
+        return (f"Create a structured summary in {sections[0]} titled sections (`## Section title` followed by a clear paragraph). "
+                + size_en + focus_en +
+                "Each section captures one essential idea and cites [Page N]. Remove repetition. "
+                "Write the content directly, like course notes: never 'According to the material' or any comment on how you summarise.")
+    return (f"Fais un résumé structuré en {sections[1]} sections titrées (format `## Titre de section` suivi d’un paragraphe clair). "
+            + size_fr + focus_fr +
+            "Chaque section synthétise une idée essentielle en citant [Page N]. Supprime les répétitions. "
+            "Écris directement le contenu, comme une fiche de cours : jamais « D’après le support » ni aucun commentaire sur ta façon de résumer.")
+
+
 def build_tutor_task(
     mode: str,
     language_code: str,
@@ -387,10 +410,14 @@ def build_tutor_task(
     has_history: bool = False,
     has_web_access: bool = False,
     exercise_tail: bool = True,
+    summary_length: str = "standard",
+    summary_focus: str | None = None,
 ) -> str:
     """Build mode-specific pedagogical instructions grounded in Rosenshine, IES, EEF, Mayer & PRIMM."""
     is_en = language_code == "en"
 
+    if mode == "summary" and (summary_length != "standard" or summary_focus):
+        return summary_task(is_en, summary_length, summary_focus)
     if mode == "summary":
         return (
             "Create a structured summary in 3 to 5 titled sections (`## Section title` followed by a clear paragraph). "

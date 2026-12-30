@@ -32,15 +32,17 @@ The app runs only on `http://127.0.0.1:8000`. Your courses, profiles and progres
 The pictures show a fictional demo course (« le cycle de l'eau ») and the lab's fictional company (Contoso), run fully offline with Ollama.
 
 ### What it does
-- **Lessons on an interactive whiteboard**, step by step, with diagrams synchronised with the voice and citations of the course pages.
+- **Lessons on an interactive whiteboard**, step by step, with diagrams synchronised with the voice and citations of the course pages. The board draws each spoken sentence with the words of the course; two notions the course abbreviates are drawn side by side.
 - **Questions at any time** (keyboard or microphone, transcribed locally with Whisper); the professor answers and resumes the lesson.
 - **Student questionnaire** on first launch: first name, language, subjects, level, goal, time per day, way of learning, tone, avatar, and a male or female voice. The answers adapt *how* the professor teaches, never the facts of the course.
 - **Profiles**: one database per student, with **New profile** and **Delete profile** (confirmation by typing the name; files are moved aside, not erased).
-- **Study tools**: quizzes with corrections, spaced-repetition flashcards, summary, audio, notes, mind map (study plan of the whole course), progress, document view.
+- **Study tools**: quizzes with corrections, spaced-repetition flashcards, summary (three lengths), two-voice podcast you can question, autosaved notes with a check for gaps, mind map (study plan of the whole course), progress, document view.
+- **Course search**: one search over all the course sites, including links to free Alison and Cursa courses (opened on their own site).
 - **Training platforms**: Microsoft Learn, Google, AWS, CompTIA, Udemy, NovaSavo, ServiceNow, and the built-in **Azure Labo Practice** lab: a local practice simulator modelled on the Azure, Entra ID, Intune, Microsoft 365, Defender, Exchange, Purview, Teams, SharePoint, Configuration Manager (with co-management) and Active Directory consoles, with fictional data and 157 guided exercises (an independent training tool, not affiliated with Microsoft). The professor offers the exercise that matches the lesson and says aloud where to click.
 - **Voices**: Vivienne, Rémy, Emma and Andrew online (free, no key); Siwis, Pierre and Lessac offline (Piper); optional offline Marc, Claire and Kokoro Siwis.
 - **Avatars**: Temi and the Professeur in video (they talk while the voice speaks, listen during your questions and stay still on pause), Nova & Atlas with live lip-sync, a cartoon, or your own photo or video.
-- **Ten themes**, four of them made for easy reading (Sky blue, Cream paper, Sage green, Soft evening), each with its own calm background.
+- **Eleven themes**, including Futuristic neon and four made for easy reading (Sky blue, Cream paper, Sage green, Soft evening).
+- **Touch-screen display**: larger buttons and text on tablet-sized touch screens, upright or flat. The app itself still answers only on the computer it runs on.
 
 ### Requirements
 - Windows 10/11 64-bit (tested on Windows 11), macOS 12+ or Linux.
@@ -100,15 +102,17 @@ L'application fonctionne seulement sur `http://127.0.0.1:8000`. Vos cours, profi
 Les images montrent un cours de démonstration fictif (« le cycle de l'eau ») et l'entreprise fictive du labo (Contoso), entièrement hors ligne avec Ollama.
 
 ### Ce qu'elle fait
-- **Leçons sur un tableau interactif**, pas à pas, avec des schémas synchronisés avec la voix et les pages du cours citées.
+- **Leçons sur un tableau interactif**, pas à pas, avec des schémas synchronisés avec la voix et les pages du cours citées. Le tableau dessine chaque phrase dite avec les mots du cours ; deux notions abrégées par le cours sont dessinées côte à côte.
 - **Questions à tout moment** (clavier ou micro, transcrit sur votre ordinateur avec Whisper) ; le professeur répond puis reprend la leçon.
 - **Questionnaire de l'élève** au premier lancement : prénom, langue, sujets, niveau, objectif, temps par jour, façon d'apprendre, ton, avatar, et une voix d'homme ou de femme. Les réponses adaptent *la manière* d'enseigner, jamais les faits du cours.
 - **Profils** : une base de données par élève, avec **Nouveau profil** et **Supprimer le profil** (confirmation en écrivant le nom ; les fichiers sont mis de côté, pas effacés).
-- **Outils d'étude** : quiz corrigés, fiches de révision espacée, résumé, audio, notes, carte mentale (plan d'étude de tout le cours), progression, vue document.
+- **Outils d'étude** : quiz corrigés, fiches de révision espacée, résumé (trois longueurs), podcast à deux voix à qui poser des questions, notes enregistrées toutes seules avec recherche des oublis, carte mentale (plan d'étude de tout le cours), progression, vue document.
+- **Recherche de cours** : une seule recherche dans tous les sites de cours, avec des liens vers des cours gratuits d'Alison et de Cursa (ouverts sur leur propre site).
 - **Plateformes de formation** : Microsoft Learn, Google, AWS, CompTIA, Udemy, NovaSavo, ServiceNow, et le laboratoire intégré **Azure Labo Practice** : un simulateur local d’entraînement inspiré des consoles Azure, Entra ID, Intune, Microsoft 365, Defender, Exchange, Purview, Teams, SharePoint, Configuration Manager (avec la cogestion) et Active Directory, avec des données fictives et 157 exercices guidés (un outil de formation indépendant, sans lien avec Microsoft). Le professeur propose l'exercice qui va avec la leçon et dit à voix haute où cliquer.
 - **Voix** : Vivienne, Rémy, Emma et Andrew en ligne (gratuites, sans clé) ; Siwis, Pierre et Lessac hors ligne (Piper) ; Marc, Claire et Siwis Kokoro hors ligne en option.
 - **Avatars** : Temi et le Professeur en vidéo (ils parlent quand la voix parle, écoutent pendant vos questions et s'arrêtent en pause), Nova et Atlas avec synchronisation des lèvres, un dessin animé, ou votre propre photo ou vidéo.
-- **Dix thèmes**, dont quatre faits pour une lecture facile (Bleu ciel, Papier crème, Vert sauge, Soirée douce), chacun avec son fond calme.
+- **Onze thèmes**, dont Néon futuriste et quatre faits pour une lecture facile (Bleu ciel, Papier crème, Vert sauge, Soirée douce).
+- **Affichage tactile** : boutons et textes plus grands sur les écrans tactiles de la taille d'une tablette, debout ou à plat. L'application répond toujours seulement sur l'ordinateur où elle tourne.
 
 ### Prérequis
 - Windows 10/11 64 bits (testé sous Windows 11), macOS 12+ ou Linux.

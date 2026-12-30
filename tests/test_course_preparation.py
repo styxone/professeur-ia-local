@@ -833,6 +833,11 @@ def test_classroom_opens_before_preparation_is_ready_and_can_cancel():
                 screenshot = os.getenv("PROFESSEUR_CLASSROOM_SCREENSHOT")
                 if screenshot:
                     page.screenshot(path=screenshot)
+                # Cancel while the preparation request is really waiting for its answer.
+                deadline = time.monotonic() + 30
+                while not pending and time.monotonic() < deadline:
+                    page.wait_for_timeout(50)
+                assert pending
                 page.locator("#cancelCoursePreparation").click()
                 page.wait_for_function("() => document.fullscreenElement === null")
                 expect(page.locator("#interactiveBoard")).to_be_hidden()

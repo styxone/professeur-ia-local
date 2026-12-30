@@ -1,9 +1,19 @@
 """Per-condition verification orchestration (deterministic guards + batched model)."""
 from __future__ import annotations
 
+import re
+
 from . import condition_model_verifier
 from . import documentary_conditions as C
 from . import language_quality
+
+_DIGITS = re.compile(r"\d+")
+# "Un mois" may state "30 jours": a quantity in words is left to the model's judgement.
+_QUANTITY_IN_WORDS = re.compile(
+    r"\b(?:un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|douze|quinze|vingt|trente|cent|mille|an?|one|two|three|"
+    r"four|five|seven|eight|nine|ten|twelve|thirty|hundred|thousand)[\s-]+(?:\w+[\s-]+)?"
+    r"(?:ans?|ann[ée]es?|mois|semaines?|jours?|heures?|minutes?|secondes?|years?|months?|weeks?|days?|hours?|seconds?|"
+    r"pour\s?cent|percent)\b", re.I)
 
 
 def _condition_source_language(condition, target_language):
@@ -19,6 +29,14 @@ def _condition_source_language(condition, target_language):
 
 def _is_cross_language(condition, target_language):
     return _condition_source_language(condition, target_language) != target_language
+
+
+def _missing_numbers(condition, claims):
+    """Digits of the condition that none of the supporting claims states."""
+    stated = " ".join(str(claim.get("text") or "") for claim in claims)
+    if _QUANTITY_IN_WORDS.search(stated):
+        return set()
+    return set(_DIGITS.findall(str(condition.get("text") or ""))) - set(_DIGITS.findall(stated))
 
 
 def _result(condition_id, status, reason, claim_ids=None):
@@ -43,8 +61,11 @@ def verify_conditions(conditions, claims, revision, *, language="fr", name=None,
             continue
         ordered_ids.append(cid)
         cond_by_id[cid] = condition
+    # A question asked to the learner states nothing: the 3B verifier accepted "Qu'est-ce qui se
+    # passe lorsque la Terre effectue une révolution ?" as teaching the 24-hour rotation.
     valid_claims = [claim for claim in (claims or [])
-                    if isinstance(claim, dict) and claim.get("id") and str(claim.get("text") or "").strip()]
+                    if isinstance(claim, dict) and claim.get("id") and str(claim.get("text") or "").strip()
+                    and not str(claim["text"]).rstrip(" »\"'”").endswith("?")]
     claim_by_id = {claim["id"]: claim for claim in valid_claims}
     results, pending = {}, {}
     classifications, covered_elsewhere, cross_language = {}, {}, {}
@@ -146,6 +167,9 @@ def verify_conditions(conditions, claims, revision, *, language="fr", name=None,
                     elif not evaluable or hard_failure:
                         status, claim_ids = C.UNVERIFIED, []
                         reason = "model_approval_rejected:" + (hard_failure or "no_support")
+                    elif _missing_numbers(condition, [claim_by_id[claim_id] for claim_id in claim_ids]):
+                        status, claim_ids = C.OMITTED, []
+                        reason = "model_approval_rejected:number_not_stated"
                     else:
                         reason = "model_" + reason
             elif status == C.CONTRADICTED and not claim_ids:

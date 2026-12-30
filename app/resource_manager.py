@@ -18,6 +18,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum, IntEnum
 from typing import Any
@@ -473,9 +475,34 @@ INTERACTIVE_GRACE_S = float(os.getenv("PROFESSEUR_INTERACTIVE_GRACE_S", "4") or 
 INTERACTIVE_HOLD_MAX_S = float(os.getenv("PROFESSEUR_INTERACTIVE_HOLD_MAX_S", "90") or 90)
 
 
-def interactive_started() -> None:
+_INTERACTIVE_HOOKS: list = []
+
+
+def register_interactive_hook(hook) -> None:
+    """hook() is called when a learner turn is about to use the local model, so other users
+    of the graphics card (Agent 3's pictures) can give the memory back."""
+    if hook not in _INTERACTIVE_HOOKS:
+        _INTERACTIVE_HOOKS.append(hook)
+
+
+_TEXT_HOOKS: list = []
+
+
+def register_text_hook(hook) -> None:
+    """hook() is called before background work loads a text model, so that the memory left on
+    the graphics card is measured without Agent 3's picture model."""
+    if hook not in _TEXT_HOOKS:
+        _TEXT_HOOKS.append(hook)
+
+
+def interactive_started(local_model: bool = False) -> None:
     with _INTERACTIVE_LOCK:
         _INTERACTIVE_ACTIVE[0] += 1
+    for hook in list(_INTERACTIVE_HOOKS) if local_model else ():
+        try:
+            hook()
+        except Exception:
+            pass
 
 
 def interactive_finished() -> None:
@@ -801,6 +828,7 @@ class ResourceManager:
         self._cancel_count = 0
         self._backpressure_count = 0
         self._last_gpu_model = ""
+        self._last_gpu_text = float("-inf")
         self._last_residency_model = ""
         self._last_residency_until = 0.0
 
@@ -1186,8 +1214,18 @@ class ResourceManager:
         installed_models: list[str] | None = None,
         hw: HardwareSnapshot | None = None,
     ) -> ResourceLease:
-        allocation = self.plan_allocation(request, installed_models=installed_models, hw=hw)
         lane = self._cpu_lane if request.workload_type in CPU_ONLY_WORKLOADS else self._gpu_lane
+        if lane is self._gpu_lane:
+            self._last_gpu_text = time.monotonic()
+            # Before the plan: the model is chosen from the memory that is free. A learner stops
+            # the picture being drawn; background work lets it finish.
+            learner = request.priority == Priority.P0_INTERACTIVE
+            for hook in list(_INTERACTIVE_HOOKS if learner else _TEXT_HOOKS):
+                try:
+                    hook()
+                except Exception:
+                    pass
+        allocation = self.plan_allocation(request, installed_models=installed_models, hw=hw)
         try:
             wait_ms, cancel_ev = lane.acquire(request)
         except BackpressureError:
@@ -1231,6 +1269,27 @@ class ResourceManager:
                     self.unload_model(prev)
 
         return ResourceLease(self, lane, allocation, wait_ms)
+
+    def gpu_text_recent(self, seconds: float = 4.0) -> bool:
+        """True while a text model works on the graphics card, waits for it or just used it."""
+        lane = self._gpu_lane.stats()
+        if lane["active_count"] or lane["queued_total"]:
+            self._last_gpu_text = time.monotonic()
+        return time.monotonic() - self._last_gpu_text < seconds
+
+    @contextmanager
+    def picture_turn(self, timeout_s: float = 300.0):
+        """The graphics card for one picture: never at the same time as a text model.
+
+        Sharing it made both 5 to 40 times slower (43 s per drawing step)."""
+        request = ResourceRequest(task_id=f"picture-{uuid.uuid4().hex}", agent_role="illustration",
+                                  priority=Priority.P2_BACKGROUND, preemptible=True, timeout_s=timeout_s,
+                                  workload_type=WorkloadType.ILLUSTRATION_DIFFUSION)
+        self._gpu_lane.acquire(request)
+        try:
+            yield
+        finally:
+            self._gpu_lane.release(request.task_id)
 
     def cancel(self, task_id: str) -> bool:
         hit = self._gpu_lane.cancel(task_id) or self._cpu_lane.cancel(task_id)

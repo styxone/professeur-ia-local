@@ -608,11 +608,11 @@ function readingOptions() {
   const chosen = applied("readingEngine") || (state.settings.kokoro_tts ? "kokoro" : "local");
   if (chosen === "kokoro" && state.settings.kokoro_tts) {
     const defK = byId("language")?.value === "en" ? "af_heart" : "ff_siwis";
-    return {engine: "kokoro", sendRemote: false, remoteVoice: applied("kokoroVoice") || defK};
+    return {engine: "kokoro", sendRemote: false, localOnly: false, remoteVoice: applied("kokoroVoice") || defK};
   }
   if (chosen === "edge" && state.settings.edge_tts) {
     const langPrefix = byId("language")?.value === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural";
-    return {engine: "edge", sendRemote: false, remoteVoice: applied("edgeVoice") || langPrefix};
+    return {engine: "edge", sendRemote: false, localOnly: false, remoteVoice: applied("edgeVoice") || langPrefix};
   }
   if (chosen === "gemini" && onlineMode && state.settings.gemini_read_aloud) {
     const allowed = applied("rememberGeminiReading") === "yes"
@@ -3325,6 +3325,13 @@ async function navigateReaderPage(targetPage, {forceTeach = false} = {}) {
 }
 
 byId("toggleReader").addEventListener("click", () => {
+  // Owner 27 Dec 2026: from the wide studios (Fiches, Résumé, Audio, Notes), « Vue document »
+  // brings back the main view: the teacher with the document beside it.
+  if (document.querySelector("main")?.classList.contains("studio-layout")) {
+    showPanel("tutor");
+    if (preview) readerLayout(true);
+    return;
+  }
   if (preview) readerLayout(byId("reader").hidden);
 });
 byId("pagePrev").addEventListener("click", () => void navigateReaderPage(Number(byId("pageNumber").value) - 1));
@@ -3506,6 +3513,9 @@ function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
     toolbar.append(expand);
   }
   const branchDetails = [];
+  // Owner (27 Dec): the old left/right tree under the drawing was squeezed and hard to read.
+  // The drawing above already shows the map, so below it each step is a readable card, in order.
+  const stepCards = node("ul", undefined, "mindmap-branches mindmap-step-cards");
   const symbols = [
     [/stockage|storage|blob|disque|disk/, "storage"],
     [/permission|identit|security|sécurit|rôle|role/, "security"],
@@ -3525,7 +3535,7 @@ function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
       const badge = node("span", t("Étape ", "Step ") + item.step, "mindmap-step-badge");
       heading.append(badge);
     }
-    heading.append(icon, node("span", item.label));
+    heading.append(icon, node("span", item.label, "mindmap-node-label"));
     detail.append(heading, node("p", item.detail));
     if ((item.children || []).length) {
       const list = node("ul", undefined, "mindmap-notions");
@@ -3549,7 +3559,7 @@ function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
     }
     detail.append(sourceButtons([item.page || visual.page]));
     branch.append(detail);
-    (index % 2 === 0 ? left : right).append(branch);
+    stepCards.append(branch);
     branchDetails.push(detail);
   });
   const toggleAll = button(t("Tout déplier", "Expand all"), () => {
@@ -3591,7 +3601,11 @@ function renderMindmap(visual, expanded = false, {onDelete = null} = {}) {
     visualCanvas.classList.add("mindmap-canvas-preview");
     visualCanvas.addEventListener("click", () => toolbar.querySelector(".mindmap-maximize")?.click());
   }
-  tree.append(left, root, right);
+  tree.classList.add("mindmap-tree--cards");
+  tree.append(
+    node("h4", t("Détail de chaque étape : clique sur une étape pour l’ouvrir", "Each step in detail: click a step to open it"), "mindmap-steps-title"),
+    stepCards,
+  );
   let drag;
   viewport.addEventListener("pointerdown", event => {
     if (event.pointerType !== "mouse" || event.button !== 0 || event.target.closest("details,button")) return;
@@ -3700,6 +3714,26 @@ function showStudyAids(sessions) {
       stopSpeaking();
       audioStatus.textContent = "";
     }));
+    const plainSummary = () => {
+      const secs = Array.isArray(turn.sections) && turn.sections.length > 1 ? turn.sections : [];
+      return secs.length ? secs.map(sec => "## " + sec.title + "\n" + sec.content).join("\n\n") : String(turn.answer || "");
+    };
+    tools.append(
+      button(t("📝 Ajouter à mes notes", "📝 Add to my notes"), () => run(async () => {
+        const title = t("Résumé · ", "Summary · ") + new Date().toLocaleDateString(byId("language").value === "en" ? "en-CA" : "fr-CA");
+        await api("/study/notes", {data: {document_id: requireDoc(), id: null, title, content: plainSummary()}});
+        await loadDashboard();
+        notice(t("Résumé ajouté à vos notes.", "Summary added to your notes."));
+      })),
+      button(t("📋 Copier", "📋 Copy"), () => run(async () => {
+        await navigator.clipboard.writeText(plainSummary());
+        notice(t("Résumé copié.", "Summary copied."));
+      })),
+    );
+    const words = String(turn.answer || "").split(/\s+/).filter(Boolean).length;
+    article.classList.add("summary-article");
+    article.prepend(node("p", t(`📖 Lecture d’environ ${Math.max(1, Math.round(words / 200))} min · ${words} mots`,
+      `📖 About ${Math.max(1, Math.round(words / 200))} min read · ${words} words`), "summary-meta"));
 
     const sections = Array.isArray(turn.sections) && turn.sections.length > 1 ? turn.sections : [];
     const viewSwitch = node("div", undefined, "segmented-switch");
@@ -3806,6 +3840,7 @@ async function generateStudyAid(mode) {
   try {
     const payload = {...context(), mode, question, illustration};
     if (scope.pages.length) payload.pages = scope.pages;
+    if (mode === "summary") Object.assign(payload, summaryChoice());
     const result = await api("/study/tutor", {data: payload, sendRemote: remote()});
     activeSummaryIndex = 0;
     await loadDashboard();
@@ -6505,10 +6540,17 @@ function showCards(cards) {
   view.replaceChildren();
   const due = dueList[0];
   if (!due) {
-    view.append(node("p", t("Aucune fiche à réviser maintenant.", "No flashcards due right now.")));
+    const empty = node("div", undefined, "flashcard-empty");
+    empty.append(node("span", "🎉", "flashcard-empty-icon"),
+      node("strong", t("Aucune fiche à réviser maintenant.", "No flashcards due right now.")),
+      node("p", total
+        ? t("Revenez plus tard : vos fiches reviendront au bon moment.", "Come back later: your cards will return at the right time.")
+        : t("Créez vos premières fiches avec « Créer des fiches » ou depuis vos notes.", "Create your first cards with “Generate flashcards” or from your notes.")));
+    view.append(empty);
     return;
   }
-  const entry = node("article", undefined, "study-item");
+  const entry = node("article", undefined, "study-item flashcard-review");
+  entry.append(node("p", t(`Fiche à revoir · ${dueList.length} restante(s)`, `Card to review · ${dueList.length} left`), "flashcard-counter"));
   const answer = node("div");
   answer.hidden = true;
   const baseDays = Math.max(1, Number(due.interval) || 1);
@@ -6524,26 +6566,86 @@ function showCards(cards) {
       await api("/study/" + requireDoc() + "/cards/" + due.id + "/review", {data: {rating}});
       await loadDashboard();
     }));
-    b.className = "sm2-rating-btn";
+    b.className = "sm2-rating-btn sm2-" + rating;
     b.append(node("span", label), node("small", hint));
     actions.append(b);
   });
-  answer.append(node("p", due.answer), sourceButtons([due.page]), actions);
-  const reveal = button(t("Afficher la réponse", "Reveal answer"), () => {
+  answer.className = "flashcard-answer";
+  answer.append(node("p", due.answer), sourceButtons([due.page]), node("p", t("Comment ça s’est passé ?", "How did it go?"), "flashcard-rate-label"), actions);
+  const reveal = button(t("Afficher la réponse (Espace)", "Reveal answer (Space)"), () => {
     answer.hidden = false;
     reveal.hidden = true;
+    entry.classList.add("is-revealed");
     entry.querySelectorAll(".mask-box").forEach(m => m.classList.add("is-revealed"));
     actions.firstElementChild.focus();
   });
   if (due.deck && (due.deck.includes("SM-2") || due.deck.includes("Faiblesse") || due.deck.includes("Weakness"))) {
     entry.append(node("span", `📅 ${due.deck}`, "sm2-deck-badge"));
   }
-  entry.append(node("h2", due.question));
+  entry.append(node("h2", due.question, "flashcard-question"));
   if (due.figure_index !== undefined && due.figure_index !== null && due.masks?.length) {
     entry.append(renderMaskReviewStage(due));
   }
   entry.append(reveal, answer);
   view.append(entry);
+}
+
+// Owner (27 Dec): the podcast was "pas waouh". It is now a real player: two hosts with their own
+// voices, the talk shown as a conversation, the current line lit up, pause/resume, skip and speed.
+const podcastVoiceCatalog = {};
+async function podcastVoices(language) {
+  const lang = String(language || "fr").startsWith("en") ? "en" : "fr";
+  if (!podcastVoiceCatalog[lang]) {
+    podcastVoiceCatalog[lang] = api(`/voices/catalog?language=${lang}`).then(cat => cat.voices || []).catch(() => []);
+  }
+  const voices = await podcastVoiceCatalog[lang];
+  const engine = applied("readingEngine") || (state.settings?.kokoro_tts ? "kokoro" : "local");
+  const current = engine === "edge"
+    ? (applied("edgeVoice") || (lang === "en" ? "en-US-EmmaMultilingualNeural" : "fr-FR-VivienneMultilingualNeural"))
+    : engine === "kokoro" ? (applied("kokoroVoice") || (lang === "en" ? "af_heart" : "ff_siwis"))
+    : selectedVoice(lang);
+  const mine = voices.find(v => v.id === current);
+  const sameEngine = voices.filter(v => v.available !== false && v.engine === (engine === "local" ? "local" : engine));
+  const gender = mine?.gender || (sameEngine.find(v => v.gender)?.gender) || "female";
+  const other = sameEngine.find(v => v.gender && v.gender !== gender && v.id !== current);
+  const byGender = {[gender]: ""};
+  if (other) byGender[other.gender] = other.id;
+  return {first: "", second: other?.id || "", byGender};
+}
+const PODCAST_HOST_GENDER = {"léa": "female", "lea": "female", "emma": "female", "hugo": "male", "leo": "male", "léo": "male"};
+
+function podcastLines(script) {
+  const lines = [];
+  const speakers = [];
+  const speakerRe = /^\s*(?:[-*•]\s*)?(?:\*\*)?([A-ZÀ-Ý][\p{L} .'’-]{0,22}?)(?:\*\*)?\s*[:：]\s*(.+)$/u;
+  for (const raw of String(script || "").split(/\r?\n/)) {
+    const clean = raw.replace(/\((?:pause|rires?|musique|silence)[^)]*\)|\[(?:pause|rires?|musique|silence)[^\]]*\]/gi, "").trim();
+    if (!clean) continue;
+    const m = clean.match(speakerRe);
+    if (m && !/^(?:https?|note|remarque|exemple|astuce|page|étape|step)$/i.test(m[1].trim())) {
+      const name = m[1].trim();
+      if (!speakers.includes(name)) speakers.push(name);
+      lines.push({speaker: name, index: speakers.indexOf(name), text: m[2].trim()});
+    } else if (lines.length) {
+      lines[lines.length - 1].text += " " + clean;
+    } else {
+      lines.push({speaker: "", index: 0, text: clean});
+    }
+  }
+  if (speakers.length < 2) {
+    // Not a two-host script (older podcasts, audio lessons): read it paragraph by paragraph.
+    const text = lines.map(l => l.text).join(" ");
+    const sentences = text.match(/[^.!?…]+[.!?…]+["»”)]*|[^.!?…]+$/g) || [text];
+    const chunks = [];
+    let buf = "";
+    for (const sentence of sentences) {
+      if ((buf + " " + sentence).length > 320 && buf) { chunks.push(buf.trim()); buf = ""; }
+      buf += " " + sentence;
+    }
+    if (buf.trim()) chunks.push(buf.trim());
+    return {lines: chunks.map(text => ({speaker: "", index: 0, text})), speakers: []};
+  }
+  return {lines, speakers};
 }
 
 function showPodcasts(podcasts) {
@@ -6552,33 +6654,195 @@ function showPodcasts(podcasts) {
     medium: t("Moyen · ~7 min", "Medium · ~7 min"),
     long: t("Long · ~12 min", "Long · ~12 min"),
   };
-  byId("podcasts").replaceChildren(...podcasts.map(podcast => {
-    const article = node("article", undefined, "study-item");
-    const details = node("details");
-    details.append(node("summary", t("Lire le script", "Show script")), node("p", podcast.script, "script"),
-      node("small", sourceLabel(podcast.sources)));
-    const playButton = button(t("Écouter", "Play"), () => play({text: podcast.script, language: podcast.language, continuous: true, rate: 0.92}));
-    const downloadButton = button(t("Télécharger le WAV", "Download WAV"), () => run(async () => {
+  const box = byId("podcasts");
+  if (!podcasts.length) {
+    const empty = node("div", undefined, "podcast-empty");
+    empty.append(node("span", "🎧", "podcast-empty-icon"),
+      node("p", t("Vos podcasts apparaîtront ici. Choisissez une durée puis « Créer un podcast ».",
+        "Your podcasts will appear here. Pick a length, then “Create a podcast”.")));
+    box.replaceChildren(empty);
+    return;
+  }
+  box.replaceChildren(...podcasts.map(podcast => {
+    const isLesson = podcast.format === "lesson";
+    const {lines, speakers} = podcastLines(podcast.script);
+    const card = node("article", undefined, "podcast-card" + (isLesson ? " is-lesson" : ""));
+    const cover = node("div", undefined, "podcast-cover");
+    const eq = node("div", undefined, "podcast-eq");
+    eq.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 14; i++) eq.append(node("span"));
+    const coverText = node("div", undefined, "podcast-cover-text");
+    const words = String(podcast.script || "").split(/\s+/).filter(Boolean).length;
+    const minutes = Math.max(1, Math.round(words / 150));
+    coverText.append(
+      node("span", isLesson ? t("🎧 Cours audio", "🎧 Audio lesson") : t("🎙️ Podcast", "🎙️ Podcast"), "podcast-kicker"),
+      node("h3", podcast.chapter_titles?.length ? podcast.chapter_titles.join(" · ") : t("Tout le cours", "The whole course")),
+    );
+    const chips = node("div", undefined, "podcast-chips");
+    if (podcast.duration && durLabels[podcast.duration]) chips.append(node("span", durLabels[podcast.duration]));
+    chips.append(node("span", t(`≈ ${minutes} min d’écoute`, `≈ ${minutes} min listen`)));
+    chips.append(node("span", speakers.length >= 2 ? t(`${lines.length} répliques`, `${lines.length} lines`) : t(`${lines.length} parties`, `${lines.length} parts`)));
+    coverText.append(chips);
+    cover.append(eq, coverText);
+    if (speakers.length >= 2) {
+      const hosts = node("div", undefined, "podcast-hosts");
+      speakers.slice(0, 2).forEach((name, i) => {
+        const host = node("span", undefined, "podcast-host host-" + i);
+        host.append(node("span", name.slice(0, 1).toUpperCase(), "podcast-avatar"), node("span", name));
+        hosts.append(host);
+      });
+      cover.append(hosts);
+    }
+
+    const stage = node("div", undefined, "podcast-stage");
+    const hostName = i => speakers[i] || (i ? t("Voix 2", "Voice 2") : t("Professeur", "Teacher"));
+    const stageHost = i => {
+      const host = node("div", undefined, "stage-host stage-host-" + i);
+      host.append(node("span", hostName(i).slice(0, 1).toUpperCase(), "stage-avatar"), node("strong", hostName(i)), node("small", "", "stage-state"));
+      return host;
+    };
+    const orb = node("div", undefined, "stage-orb");
+    const bars = side => {
+      const wave = node("div", undefined, "stage-wave stage-wave-" + side);
+      for (let i = 0; i < 7; i++) wave.append(node("i"));
+      return wave;
+    };
+    stage.append(stageHost(0), bars("l"), orb, bars("r"));
+    if (speakers.length >= 2) stage.append(stageHost(1));
+    const caption = node("p", "", "podcast-caption");
+    caption.setAttribute("aria-live", "off");
+    const progress = node("div", undefined, "podcast-progress");
+    const fill = node("span");
+    progress.append(fill);
+    const progressLabel = node("small", "", "podcast-progress-label");
+    const status = node("p", "", "podcast-status");
+    status.setAttribute("role", "status");
+    const mount = node("div", undefined, "podcast-audio-mount");
+    mount.hidden = true;
+
+    const transcript = node("div", undefined, "podcast-transcript");
+    const bubbles = lines.map((line, i) => {
+      const bubble = node("button", undefined, "podcast-line host-" + (line.index % 2));
+      bubble.type = "button";
+      bubble.title = t("Écouter à partir d’ici", "Listen from here");
+      if (line.speaker) bubble.append(node("strong", line.speaker));
+      bubble.append(node("span", line.text));
+      bubble.addEventListener("click", () => void runFrom(i));
+      transcript.append(bubble);
+      return bubble;
+    });
+
+    let index = 0;
+    let runId = 0;
+    let playing = false;
+    let rate = 0.95;
+    const playBtn = button("", () => { if (playing) pause(); else void runFrom(index); });
+    playBtn.className = "podcast-play";
+    const prevBtn = button("⏮", () => void runFrom(Math.max(0, index - 1)));
+    const nextBtn = button("⏭", () => void runFrom(Math.min(lines.length - 1, index + 1)));
+    prevBtn.className = nextBtn.className = "podcast-skip";
+    prevBtn.title = t("Réplique précédente", "Previous line");
+    nextBtn.title = t("Réplique suivante", "Next line");
+    const speed = node("div", undefined, "podcast-speed");
+    [[0.85, "0.85×"], [0.95, "1×"], [1.15, "1.2×"]].forEach(([value, label]) => {
+      const chip = button(label, () => {
+        rate = value;
+        speed.querySelectorAll("button").forEach(b => b.classList.toggle("is-active", b === chip));
+        if (playing) void runFrom(index);
+      });
+      if (value === rate) chip.classList.add("is-active");
+      speed.append(chip);
+    });
+
+    function render() {
+      card.classList.toggle("is-playing", playing);
+      playBtn.textContent = playing ? t("⏸ Pause", "⏸ Pause") : (index > 0 ? t("▶ Reprendre", "▶ Resume") : t("▶ Écouter", "▶ Listen"));
+      fill.style.width = (lines.length ? Math.round(100 * (index + (playing ? 0.5 : 0)) / lines.length) : 0) + "%";
+      progressLabel.textContent = t(`${Math.min(index + 1, lines.length)} / ${lines.length}`, `${Math.min(index + 1, lines.length)} / ${lines.length}`);
+      const speaking = lines[index] ? lines[index].index % 2 : 0;
+      card.dataset.speaker = String(speaking);
+      stage.querySelectorAll(".stage-host").forEach((host, i) => {
+        host.classList.toggle("is-speaking", playing && i === speaking);
+        host.querySelector(".stage-state").textContent = playing && i === speaking ? t("● parle", "● speaking") : t("écoute", "listening");
+      });
+      caption.textContent = lines[index]?.text || "";
+      bubbles.forEach((b, i) => {
+        b.classList.toggle("is-current", i === index && (playing || index > 0));
+        b.classList.toggle("is-done", i < index);
+      });
+    }
+    function pause() {
+      runId++;
+      playing = false;
+      stopSpeaking();
+      render();
+    }
+    async function runFrom(start) {
+      const token = ++runId;
+      playing = true;
+      index = start;
+      render();
+      const voices = speakers.length >= 2 ? await podcastVoices(podcast.language) : {first: "", second: ""};
+      for (let i = start; i < lines.length; i++) {
+        if (token !== runId) return;
+        index = i;
+        render();
+        bubbles[i]?.scrollIntoView({block: "nearest", behavior: "smooth"});
+        const hostGender = PODCAST_HOST_GENDER[String(lines[i].speaker || "").toLowerCase()];
+        const voice = hostGender && voices.byGender && hostGender in voices.byGender
+          ? voices.byGender[hostGender]
+          : (lines[i].index % 2 === 1 ? voices.second : voices.first);
+        const ok = await play({text: lines[i].text, language: podcast.language, voice: voice || undefined,
+          rate, continuous: true, quiet: i !== start, mount, audioStatus: status});
+        if (token !== runId) return;
+        if (!ok) { playing = false; render(); return; }
+      }
+      playing = false;
+      index = 0;
+      render();
+      status.textContent = t("✓ Écoute terminée. Une question éclair pour vérifier ?", "✓ Finished. A quick question to check?");
+      flashBtn.classList.add("is-suggested");
+    }
+
+    const downloadButton = button(t("⬇ WAV", "⬇ WAV"), () => run(async () => {
       const {engine, sendRemote, localOnly} = readingOptions();
       const blob = await api("/speech", {data: {text: podcast.script, language: podcast.language,
         voice: selectedVoice(podcast.language), engine, local_only: Boolean(localOnly), rate: 0.92},
         sendRemote, output: "blob"});
       download(blob, podcast.format + ".wav");
     }));
-    const deleteButton = button(t("Supprimer", "Delete"), () => run(async () => {
+    downloadButton.title = t("Télécharger l’audio (une seule voix)", "Download the audio (one voice)");
+    const deleteButton = button("🗑", () => run(async () => {
       if (!confirm(t("Supprimer ce podcast ?", "Delete this podcast?"))) return;
       await api("/documents/" + requireDoc() + "/podcasts/" + encodeURIComponent(podcast.id), {method: "DELETE"});
       await loadDashboard();
     }));
-    const controls = node("div", undefined, "actions");
-    controls.append(playButton, downloadButton, deleteButton);
-    const meta = [];
-    if (podcast.duration && durLabels[podcast.duration]) meta.push(durLabels[podcast.duration]);
-    if (podcast.chapter_titles?.length) meta.push(podcast.chapter_titles.join(" · "));
-    article.append(node("h2", podcast.format === "lesson" ? t("Cours audio", "Audio lesson") : "Podcast"));
-    if (meta.length) article.append(node("p", meta.join(" — ")));
-    article.append(controls, details);
-    return article;
+    deleteButton.className = "danger podcast-delete";
+    deleteButton.title = t("Supprimer ce podcast", "Delete this podcast");
+    const controls = node("div", undefined, "podcast-controls");
+    controls.append(prevBtn, playBtn, nextBtn, speed, downloadButton, deleteButton);
+    const progressRow = node("div", undefined, "podcast-progress-row");
+    progressRow.append(progress, progressLabel);
+    const extras = node("div", undefined, "podcast-extras");
+    const askBtn = button(t("✋ Poser une question à ", "✋ Ask ") + (speakers.length >= 2 ? speakers.slice(0, 2).join(t(" et ", " and ")) : t("la professeure", "the teacher")), () => {
+      if (playing) pause();
+      podcastAsk(podcast, card, speakers);
+    });
+    const flashBtn = button(t("⚡ Question éclair", "⚡ Quick question"), () => {
+      if (playing) pause();
+      void podcastFlash(podcast, card);
+    });
+    askBtn.className = "podcast-ask-btn";
+    flashBtn.className = "podcast-flash-btn";
+    flashBtn.hidden = !studyFeatures.quick_question;
+    extras.append(askBtn, flashBtn);
+    const qa = node("div", undefined, "podcast-qa");
+    qa.hidden = true;
+    const flash = node("div", undefined, "podcast-flash");
+    flash.hidden = true;
+    card.append(cover, stage, caption, progressRow, controls, extras, qa, flash, status, mount, transcript, node("small", sourceLabel(podcast.sources), "podcast-sources"));
+    render();
+    return card;
   }));
 }
 
@@ -7876,8 +8140,9 @@ function spokenText(text) {
     .replace(/^\s{0,3}#{1,6}[ \t]+/gm, "")
     .replace(/^([ \t]*)\*[ \t]+/gm, "$1")
     .replace(/\*{1,3}([^*\n]+?)\*{1,3}/g, "$1")
-    .replace(/\[\s*(?:page|p\.)\s*\d+(?:\s*[-–,]\s*\d+)*\s*\]/gi, "")
-    .replace(/\[\s*web\s*:[^\]]+\]/gi, "")
+    // With the space before it: "central [Page 2]." left a lone "." counted as a spoken word.
+    .replace(/\s*\[\s*(?:page|p\.)\s*\d+(?:\s*[-–,]\s*\d+)*\s*\]/gi, "")
+    .replace(/\s*\[\s*web\s*:[^\]]+\]/gi, "")
     .replace(/`/g, "")
     .replace(/\s{2,}/g, " ")
     .trim();
@@ -7974,7 +8239,7 @@ async function play(entry, onClip = null) {
   if (!clips.length) return;
   const allClips = [...clips];
   let clipIndex = 0;
-  const voice = remoteVoice !== undefined ? remoteVoice : selectedVoice(entry.language);
+  const voice = entry.voice || (remoteVoice !== undefined ? remoteVoice : selectedVoice(entry.language));
   const rate = entry.rate ?? (entry.continuous ? 1 : 0.9);
   const fetchClip = text => fetchSpeechBlob({text, language: entry.language, voice, rate, engine,
     sendRemote, localOnly, signal: controller.signal}).then(
@@ -7982,9 +8247,9 @@ async function play(entry, onClip = null) {
         ({blob, wordTimes, wordTimesExact, speechEngine, speechVoice, fallback, fallbackReason, text}),
       error => ({error})
     );
-  const startedAudioBar = !processingBar.isActive();
+  const startedAudioBar = !entry.quiet && !processingBar.isActive();
   if (startedAudioBar) processingBar.start(t("🎙️ Préparation de la voix du professeur…", "🎙️ Preparing professor voice…"), "audio", 4);
-  else processingBar.stage(t("🎙️ Génération de la voix du professeur…", "🎙️ Generating professor voice…"), 74, "audio", 4);
+  else if (!entry.quiet) processingBar.stage(t("🎙️ Génération de la voix du professeur…", "🎙️ Generating professor voice…"), 74, "audio", 4);
   let pending = fetchClip(clips.shift());
   try {
     while (!controller.signal.aborted && pending) {
@@ -7996,10 +8261,10 @@ async function play(entry, onClip = null) {
       if (controller.signal.aborted) break;
       const currentIndex = clipIndex++;
       const currentMeta = clipMetas[currentIndex] || null;
-      if (currentIndex === 0) {
+      if (currentIndex === 0 && !entry.quiet) {
         processingBar.done(t("🎙️ Lecture prête", "🎙️ Audio ready"));
       }
-      if (currentIndex === 0 || fallback) {
+      if ((currentIndex === 0 && !entry.quiet) || fallback) {
         showVoiceNotification({
           engine: speechEngine || engine,
           voice: speechVoice || voice,
@@ -8698,7 +8963,7 @@ function progressiveStepLabel(text, order) {
   return wordSafeLabel(first, 40);
 }
 
-function createProgressiveBoardPlayer({language, title, requestId}) {
+function createProgressiveBoardPlayer({language, title, requestId, documentId = "", chapter = null}) {
   stopSpeaking();
   const controller = new AbortController();
   state.speech = controller;
@@ -8820,10 +9085,39 @@ function createProgressiveBoardPlayer({language, title, requestId}) {
     }
     if (!isCurrent()) return false;
     started = true;
-    queue.push({...raw, text, key, receivedAt: raw?.receivedAt || performance.now()});
+    let boardSentences = null;
+    if (Array.isArray(raw.board_sentences) && raw.board_sentences.length) {
+      const mapped = raw.board_sentences.map(row => ({...row, text: spokenText(row.text)}))
+        .filter(row => row.text);
+      const rows = mapped.map(row => row.text).join(" ") === text
+        ? mapped
+        : Array.from(new Intl.Segmenter(language, {granularity: "sentence"}).segment(text),
+          row => ({text: row.segment.trim()})).filter(row => row.text);
+      let offset = 0;
+      boardSentences = rows.map(row => {
+        const count = row.text.split(/\s+/).length;
+        const entry = {...row, first_word: offset, word_count: count};
+        offset += count;
+        return entry;
+      });
+    }
+    queue.push({...raw, text, key, board_sentences: boardSentences, receivedAt: raw?.receivedAt || performance.now()});
     metrics.queueMaxObserved = Math.max(metrics.queueMaxObserved, queue.length);
     notify();
     return true;
+  }
+
+  // A picture may be finished after its segment was sent: ask again when the segment is
+  // spoken. The voice never waits for the answer.
+  async function refreshPictures(item) {
+    const waiting = (item.board_sentences || []).filter(row => !row.image_url);
+    if (!waiting.length || !documentId || !chapter || state.settings?.lesson_images !== true) return;
+    try {
+      const {images} = await api("/study/illustrations/match", {signal: controller.signal, data: {
+        document_id: documentId, start: chapter.start, end: chapter.end, sentences: waiting.map(row => row.text)}});
+      waiting.forEach((row, i) => { if (images?.[i]) Object.assign(row, images[i]); });
+      if (isCurrent()) board?.refreshSentencePicture?.();
+    } catch { /* the verified drawing stays on the board */ }
   }
 
   function finish() { finished = true; notify(); releaseSpace(); }
@@ -8893,7 +9187,7 @@ function createProgressiveBoardPlayer({language, title, requestId}) {
     board?.endExternalNarration?.();
   }
 
-  async function playSegment(item, blob, {speechEngine, speechVoice, fallback}) {
+  async function playSegment(item, blob, {speechEngine, speechVoice, fallback, marks}) {
     if (audioUrl) URL.revokeObjectURL(audioUrl);
     audioUrl = URL.createObjectURL(blob);
     mount.append(player);
@@ -8910,13 +9204,35 @@ function createProgressiveBoardPlayer({language, title, requestId}) {
       segCtl.signal.addEventListener("abort", () => resolve(controller.signal.aborted ? "aborted" : "suspended"), {once: true});
       controller.signal.addEventListener("abort", () => resolve("aborted"), {once: true});
     });
+    let boardStep = -1;
+    let clock = 0;
+    let wordTimes = item.boardWordTimes || marks || null;
+    const wordCount = item.text.trim().split(/\s+/).length;
+    const updateBoardSentence = () => {
+      if (segCtl.signal.aborted || !isCurrent() || suspended) return;
+      if (!player.paused && boardStep >= 0) {
+        const time = player.currentTime;
+        const ratio = player.duration > 0 ? time / player.duration : 0;
+        const word = wordTimes?.length === wordCount
+          ? Math.max(0, wordTimes.findLastIndex(mark => mark.start <= time))
+          : Math.max(0, Math.min(wordCount - 1, Math.floor(ratio * wordCount)));
+        board?.setSentencePlayback?.(boardStep, word);
+      }
+      clock = requestAnimationFrame(updateBoardSentence);
+    };
+    segCtl.signal.addEventListener("abort", () => cancelAnimationFrame(clock), {once: true});
     const onPlaying = () => {
       if (!isCurrent() || suspended) return;
       markBoardNarrating();
       const actionStart = performance.now();
       const order = Number.isInteger(item.order) ? item.order : segmentIndex;
       if (announced.has(item.key)) {
-        // Resumed segment: the board step already exists; only restore its caption.
+        // Restore the existing step and its clock after an interruption.
+        if (Number.isInteger(item.boardStep)) {
+          boardStep = item.boardStep;
+          clock = requestAnimationFrame(updateBoardSentence);
+          player.addEventListener("ended", () => cancelAnimationFrame(clock), {once: true, signal: segCtl.signal});
+        }
         const caption = byId("boardNarrationCaption");
         if (caption) caption.textContent = item.text;
         board?.markProgressivePlan?.(order, "active");
@@ -8930,9 +9246,22 @@ function createProgressiveBoardPlayer({language, title, requestId}) {
       let appended = false;
       try {
         const stepIndex = item.illustration && board?.appendIllustratedStep
-          ? board.appendIllustratedStep({text: item.text, illustration: item.illustration, blocks: item.board_blocks, conceptMap: item.concept_map, accent: "#2563eb"})
+          ? board.appendIllustratedStep({text: item.text, illustration: item.illustration, blocks: item.board_blocks, sentences: item.board_sentences, conceptMap: item.concept_map, accent: "#2563eb"})
           : board?.appendNarrationStep?.({text: item.text, label, detail: item.text, accent: "#2563eb"});
         appended = Number.isInteger(stepIndex) && stepIndex >= 0;
+        if (appended && item.board_sentences?.length) {
+          boardStep = stepIndex;
+          item.boardStep = stepIndex;
+          void refreshPictures(item);
+          if (wordTimes?.length !== wordCount) analyzeSpeechTiming(blob, item.text).then(timing => {
+            if (!segCtl.signal.aborted && timing) {
+              wordTimes = buildAudioWordTimings(item.text.trim().split(/\s+/), timing);
+              item.boardWordTimes = wordTimes;
+            }
+          });
+          clock = requestAnimationFrame(updateBoardSentence);
+          player.addEventListener("ended", () => cancelAnimationFrame(clock), {once: true, signal: segCtl.signal});
+        }
       } catch (error) {
         clientLog("PROGRESSIVE_BOARD", String(error?.message || error).slice(0, 120), "warn");
       }
@@ -9041,7 +9370,7 @@ function createProgressiveBoardPlayer({language, title, requestId}) {
           if (suspended) await waitForResume();
           if (!isCurrent()) break;
           if (current?.heard) { outcome = "done"; break; }
-          outcome = await playSegment(item, blob, {speechEngine, speechVoice, fallback});
+          outcome = await playSegment(item, blob, {speechEngine, speechVoice, fallback, marks: result.wordTimes});
         }
         // A check question the learner has actually heard (see lessonPendingHeard).
         if (/\?\s*$/.test(String(item.text || ""))) metrics.askedQuestion = true;
@@ -9431,7 +9760,11 @@ function openYouTubeInApp(rawUrl, title = "") {
   const src = parsed.embedUrl.includes("autoplay=")
     ? parsed.embedUrl
     : parsed.embedUrl + (parsed.embedUrl.includes("?") ? "&" : "?") + "autoplay=1&rel=0";
-  iframe.src = src;
+  // enablejsapi lets our own Pause button and the size buttons talk to the YouTube player
+  iframe.src = /enablejsapi=/.test(src) ? src : src + "&enablejsapi=1&origin=" + encodeURIComponent(location.origin);
+  youTubePlayback.playing = true;
+  youTubePlayback.time = Number(new URL(src).searchParams.get("start")) || 0;
+  syncYouTubePauseButton();
   if (titleEl) titleEl.textContent = "▶ " + (title || t("Vidéo YouTube sur Professeur IA", "YouTube video in Professeur IA"));
   if (extLink) extLink.href = parsed.watchUrl;
   dock.hidden = false;
@@ -9440,7 +9773,80 @@ function openYouTubeInApp(rawUrl, title = "") {
   return true;
 }
 
+const youTubePlayback = {playing: false, time: 0};
+const YOUTUBE_ORIGINS = ["https://www.youtube-nocookie.com", "https://www.youtube.com"];
+
+function youTubeCommand(func) {
+  const iframe = byId("readerYoutubeIframe");
+  if (!iframe?.contentWindow || !/^https:\/\/www\.youtube(-nocookie)?\.com\//.test(iframe.src)) return;
+  const target = new URL(iframe.src).origin;
+  iframe.contentWindow.postMessage(JSON.stringify({event: "command", func, args: []}), target);
+}
+
+function syncYouTubePauseButton() {
+  const btn = byId("readerYoutubePauseBtn");
+  if (btn) btn.textContent = youTubePlayback.playing ? t("⏸ Pause", "⏸ Pause") : t("▶ Lecture", "▶ Play");
+}
+
+byId("readerYoutubePauseBtn")?.addEventListener("click", () => {
+  youTubeCommand(youTubePlayback.playing ? "pauseVideo" : "playVideo");
+  youTubePlayback.playing = !youTubePlayback.playing;
+  syncYouTubePauseButton();
+});
+
+// Keep the button right when the video is paused or played from YouTube's own controls.
+byId("readerYoutubeIframe")?.addEventListener("load", () => {
+  const iframe = byId("readerYoutubeIframe");
+  if (!/^https:\/\/www\.youtube(-nocookie)?\.com\//.test(iframe?.src || "")) return;
+  iframe.contentWindow?.postMessage(JSON.stringify({event: "listening", id: "readerYoutube"}), new URL(iframe.src).origin);
+});
+window.addEventListener("message", event => {
+  if (!YOUTUBE_ORIGINS.includes(event.origin) || event.source !== byId("readerYoutubeIframe")?.contentWindow) return;
+  let data;
+  try { data = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch { return; }
+  if (typeof data?.info?.currentTime === "number") youTubePlayback.time = data.info.currentTime;
+  const playerState = data?.info?.playerState ?? (data?.event === "onStateChange" ? data.info : undefined);
+  if (typeof playerState !== "number") return;
+  if (playerState === 1) youTubePlayback.playing = true;
+  else if (playerState === 2 || playerState === 0) youTubePlayback.playing = false;
+  else return;
+  syncYouTubePauseButton();
+});
+
+function setYouTubeEnlarged(on) {
+  const dock = byId("readerYoutubeDock");
+  const btn = byId("readerYoutubeEnlargeBtn");
+  if (!dock) return;
+  dock.classList.toggle("is-enlarged", Boolean(on));
+  document.body.classList.toggle("youtube-enlarged", Boolean(on));
+  if (btn) {
+    btn.setAttribute("aria-pressed", String(Boolean(on)));
+    btn.textContent = on ? t("⤡ Réduire", "⤡ Shrink") : t("⤢ Agrandir", "⤢ Enlarge");
+  }
+}
+
+async function youTubeFullscreen() {
+  const box = document.querySelector("#readerYoutubeDock .reader-youtube-frame-box");
+  if (!box) return;
+  try {
+    if (document.fullscreenElement === box) await document.exitFullscreen();
+    else await box.requestFullscreen();
+  } catch {
+    setYouTubeEnlarged(true);
+    notice(t("Le plein écran est refusé par le navigateur : la vidéo est agrandie sur la page.", "The browser refused full screen: the video is enlarged on the page instead."));
+  }
+}
+
+byId("readerYoutubeEnlargeBtn")?.addEventListener("click", () => setYouTubeEnlarged(!byId("readerYoutubeDock")?.classList.contains("is-enlarged")));
+byId("readerYoutubeFullscreenBtn")?.addEventListener("click", () => void youTubeFullscreen());
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && byId("readerYoutubeDock")?.classList.contains("is-enlarged")) setYouTubeEnlarged(false);
+});
+
 function closeYouTubeInApp() {
+  setYouTubeEnlarged(false);
+  youTubePlayback.playing = false;
+  if (document.fullscreenElement?.closest?.("#readerYoutubeDock")) void document.exitFullscreen().catch(() => {});
   const dock = byId("readerYoutubeDock");
   const iframe = byId("readerYoutubeIframe");
   if (iframe) iframe.src = "";
@@ -9878,6 +10284,38 @@ async function prepareRemainingChapters(guide, documentId, language, isCurrent, 
 }
 
 
+// Pictures of the whole course: drawn on this computer, in the background, and kept.
+let courseImages = null;
+async function refreshCourseImages(result = null) {
+  const host = byId("readerImagesBtn");
+  if (!host) return;
+  host.hidden = state.settings?.lesson_images !== true || !state.doc;
+  if (host.hidden || document.hidden || (!result && !host.offsetParent)) return;
+  const documentId = state.doc;
+  try {
+    const status = result || await api(`/study/illustrations/status?document_id=${encodeURIComponent(documentId)}`);
+    if (state.doc !== documentId) return;
+    courseImages = status;
+  } catch { return; }
+  const busy = courseImages.working || courseImages.waiting_pages > 0;
+  const {images, pages_done: done, pages_total: total} = courseImages;
+  host.disabled = !courseImages.installed;
+  host.setAttribute("aria-pressed", String(busy));
+  byId("readerImagesLabel").textContent = busy
+    ? t(`Images : ${done} / ${total} pages · arrêter`, `Pictures: ${done} / ${total} pages · stop`)
+    : done >= total && total ? t(`Images prêtes (${images})`, `Pictures ready (${images})`)
+      : images ? t(`Images : ${done} / ${total} pages · continuer`, `Pictures: ${done} / ${total} pages · continue`)
+        : t("Préparer les images", "Prepare pictures");
+}
+
+async function toggleCourseImages() {
+  if (!state.doc) return;
+  const busy = courseImages && (courseImages.working || courseImages.waiting_pages > 0);
+  const result = await api(`/study/illustrations/${busy ? "stop" : "prepare"}`,
+    {data: {document_id: state.doc}, sendRemote: remote()});
+  await refreshCourseImages(result);
+}
+
 async function streamChapterProgressive(payload, {onSequence, onComplete, onPlan, onQuizReady, signal} = {}) {
   const requestId = payload?.request_id || newTutorRequestId();
   const response = await fetch("/study/tutor/stream-chapter", {
@@ -9954,7 +10392,7 @@ async function teachChapterProgressive({guide, chapter, title, lang, preparedLes
   const owner = {seq: myLessonSeq};
   const isCurrent = () => owner.seq === activeLessonSeq && guide === guidedLesson
     && (owner.seq !== myLessonSeq || callerIsCurrent());
-  const player = createProgressiveBoardPlayer({language: lang, title, requestId});
+  const player = createProgressiveBoardPlayer({language: lang, title, requestId, documentId: state.doc, chapter});
   let resolveQuiz;
   const quizReady = new Promise(resolve => { resolveQuiz = resolve; });
   const lesson = {owner, player, requestId, guide, chapter, title, lang, quizReady,
@@ -10035,6 +10473,7 @@ async function teachChapterProgressive({guide, chapter, title, lang, preparedLes
     if (finalEvt.turn) turn = finalEvt.turn;
     if (!turn) return {handled: false};
     if (!segmentCount && String(turn.answer || "").trim()) {
+      setBoardPreparation("");  // a very short page arrives without segments: the board must open too
       await player.push({text: turn.answer, order: 0, segment_id: "final-answer", revision: "final"});
       if (firstValidatedAt == null) firstValidatedAt = performance.now();
     }
@@ -10616,9 +11055,11 @@ bind("newProfile", async () => {
   const name = prompt(t("Nom du profil", "Profile name"))?.trim().slice(0, 50);
   if (!name) return;
   const key = freshProfile();
+  window.markNewProfileTheme?.(key);
   profiles.push({key, name});
   localStorage.setItem("studyProfiles", JSON.stringify(profiles));
   optionList(byId("profile"), profiles.map(p => [p.key, p.name]), key);
+  window.applyProfileTheme?.();
   await changeProfile();
 });
 // Owner 24 Dec 2026: a profile can be deleted. The main profile cannot. The student must type the
@@ -12488,6 +12929,8 @@ byId("settingsDialog")?.addEventListener("click", event => {
     focusBtn.title = focusLabel;
   };
 
+  // Tablets (tablet.css): the library is a drawer over the page, closed until it is asked for.
+  const tablet = window.matchMedia("(pointer: coarse) and (min-width: 600px)");
   const applySidebar = collapsed => {
     if (!mainEl || !sidebarBtn) return;
     mainEl.classList.toggle("sidebar-collapsed", collapsed);
@@ -12496,6 +12939,19 @@ byId("settingsDialog")?.addEventListener("click", event => {
     syncFocusBtn();
   };
   sidebarBtn?.addEventListener("click", () => applySidebar(!mainEl.classList.contains("sidebar-collapsed")));
+
+  if (tablet.matches) {
+    applySidebar(true);
+    // Lets the tablet's browser offer "install as an application"; a computer is not offered it.
+    for (const [rel, file] of [["manifest", "manifest.webmanifest"], ["apple-touch-icon", "icone-180.png"]]) {
+      document.head.append(Object.assign(document.createElement("link"), {rel, href: "/assets/app-tablette/" + file}));
+    }
+  }
+  const drawerOpen = () => tablet.matches && !mainEl.classList.contains("sidebar-collapsed");
+  document.addEventListener("click", event => {
+    if (drawerOpen() && !event.target.closest("main > aside, #toggleSidebar, dialog")) applySidebar(true);
+  });
+  byId("documents")?.addEventListener("change", () => { if (drawerOpen()) applySidebar(true); });
 
   const applyRightPanel = collapsed => {
     if (!mainEl || !rightBtn) return;
@@ -12518,7 +12974,7 @@ byId("settingsDialog")?.addEventListener("click", event => {
   focusBtn?.addEventListener("click", () => {
     const focused = mainEl.classList.contains("sidebar-collapsed") && mainEl.classList.contains("right-collapsed");
     if (!focused && preview && byId("reader").hidden) readerLayout(true);
-    applySidebar(!focused);
+    applySidebar(tablet.matches || !focused);
     applyRightPanel(!focused);
   });
 
@@ -12553,6 +13009,8 @@ byId("settingsDialog")?.addEventListener("click", event => {
   });
   byId("hideReaderQuiz")?.addEventListener("click", () => showReaderQuiz(null));
   byId("readerStartLesson")?.addEventListener("click", () => byId("lesson")?.click());
+  byId("readerImagesBtn")?.addEventListener("click", () => void run(toggleCourseImages));
+  setInterval(() => void refreshCourseImages(), 5000);
   byId("readerContinueBtn")?.addEventListener("click", () => {
     showReaderQuiz(null);
     void run(continueFromCenterScreen, t("🧠 Poursuite du cours en cours…", "🧠 Continuing course…"));
@@ -12632,9 +13090,10 @@ byId("settingsDialog")?.addEventListener("click", event => {
   const themeSelect = byId("themeSelect");
   const nightBtn = byId("quickNightToggle");
   const brandTag = byId("brandThemeTag");
-  const validThemes = new Set(["originkit", "aurora", "emerald", "night", "midnight", "paper", "sky", "cream", "sage", "dusk"]);
+  const validThemes = new Set(["originkit", "aurora", "emerald", "night", "midnight", "paper", "sky", "cream", "sage", "dusk", "neon"]);
   // Reading themes (owner, 25 Dec 2026): the Aurore layout with the colours of reading-themes.css.
-  const readingThemes = new Set(["sky", "cream", "sage", "dusk"]);
+  // "neon" (owner, 27 Dec 2026: "futuriste et beau") uses the same layout with its own glass and glow.
+  const readingThemes = new Set(["sky", "cream", "sage", "dusk", "neon"]);
   const themeTagNames = {
     originkit: "ORIGINKIT ACADEMY",
     aurora: "AURORE BORÉALE",
@@ -12646,7 +13105,12 @@ byId("settingsDialog")?.addEventListener("click", event => {
     cream: "PAPIER CRÈME",
     sage: "VERT SAUGE",
     dusk: "SOIRÉE DOUCE",
+    neon: "NÉON FUTURISTE",
   };
+  // Owner 27 Dec 2026: Néon futuriste is the theme of every new user and every new profile;
+  // a profile keeps the theme it already uses (saved per profile from now on).
+  const firstVisit = localStorage.getItem("studyTheme") === null;
+  const themeKeyOf = key => "studyThemeOf:" + (key || "");
   if (localStorage.getItem("studyThemeMigrated") !== "originkit-v1") {
     localStorage.setItem("studyThemeMigrated", "originkit-v1");
     localStorage.setItem("studyTheme", "originkit");
@@ -12662,13 +13126,14 @@ byId("settingsDialog")?.addEventListener("click", event => {
     if (reading) document.documentElement.dataset.read = next;
     else delete document.documentElement.dataset.read;
     localStorage.setItem("studyTheme", next);
+    if (byId("profile")?.options.length) localStorage.setItem(themeKeyOf(byId("profile").value), next);
     if (next !== "night") {
       lastNonNightTheme = next;
       localStorage.setItem("studyPrevTheme", next);
     }
     if (themeSelect) themeSelect.value = next;
     if (brandTag) brandTag.textContent = themeTagNames[next] || "ORIGINKIT ACADEMY";
-    window.OriginKitParticleDrift?.setTheme(next === "aurora" ? "originkit" : next);
+    window.OriginKitParticleDrift?.setTheme(next === "aurora" || next === "neon" ? "originkit" : next);
     syncBgSelect?.();
     if (nightBtn) {
       const isNight = next === "night";
@@ -12684,7 +13149,12 @@ byId("settingsDialog")?.addEventListener("click", event => {
     localStorage.setItem("studySkinMigrated", "aurora-v1");
     localStorage.setItem("studyTheme", "aurora");
   }
-  applyTheme(localStorage.getItem("studyTheme") || "aurora");
+  if (firstVisit) localStorage.setItem("studyTheme", "neon");
+  window.applyProfileTheme = (fallback = localStorage.getItem("studyTheme") || "neon") =>
+    applyTheme(localStorage.getItem(themeKeyOf(byId("profile")?.value)) || fallback);
+  window.markNewProfileTheme = key => localStorage.setItem(themeKeyOf(key), "neon");
+  window.applyProfileTheme();
+  byId("profile")?.addEventListener("change", () => window.applyProfileTheme());
   themeSelect?.addEventListener("change", () => applyTheme(themeSelect.value));
   nightBtn?.addEventListener("click", () => {
     const isNight = document.documentElement.dataset.theme === "night";
@@ -13991,6 +14461,7 @@ byId("curatedVoicePreviewBtn")?.addEventListener("click", async () => {
 
 byId("language").value = localStorage.getItem("studyLanguage") === "en" ? "en" : "fr";
 optionList(byId("profile"), profiles.map(p => [p.key, p.name]), localStorage.getItem("studyActive"));
+window.applyProfileTheme?.();
 refreshLanguage();
 run(async () => {
   const loadingSettings = api("/settings").then(settings => {state.settings = settings; refreshSettings();});
@@ -14147,13 +14618,28 @@ syncDeleteProfileButton();
     mount.style.setProperty("top", top + "px", "important");
     mount.style.setProperty("right", "auto", "important");
     mount.style.setProperty("bottom", "auto", "important");
+    // The slide keeps its words clear of the professor: it is drawn again after a move.
+    if (Math.abs(box.left - left) > 2 || Math.abs(box.top - top) > 2) boardPanel.dispatchEvent(new CustomEvent("board-teacher-moved"));
     return {left, top};
+  };
+  // Owner recording 29 Dec: a place chosen on the empty board later hid the picture and the
+  // end of the sentence. That place is kept, except while it covers something to read.
+  const covers = (left, top) => {
+    const own = mount.getBoundingClientRect();
+    return ["boardNarrationFigure", "boardSpokenTranscript", "boardProgressivePlan", "boardUnderstanding"].some(id => {
+      const box = byId(id)?.getBoundingClientRect();
+      return box && box.width > 0 && box.height > 0 && left < box.right && left + own.width > box.left
+        && top < box.bottom && top + own.height > box.top;
+    });
   };
   const restore = () => {
     if (!floating()) { ["left", "top", "right", "bottom"].forEach(name => mount.style.removeProperty(name)); return; }
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(KEY) || "null"); } catch {}
-    if (saved) { place(saved.x * window.innerWidth, saved.y * window.innerHeight); return; }
+    if (saved) {
+      const put = place(saved.x * window.innerWidth, saved.y * window.innerHeight);
+      if (!covers(put.left, put.top)) return;
+    }
     // Agent 4: by default the professor sits in the board's bottom-right corner (slides fill
     // from the top, so it is the emptiest place), not over the step strip, subtitle or player.
     const board = byId("boardSvg")?.getBoundingClientRect();
@@ -14185,5 +14671,1025 @@ syncDeleteProfileButton();
   new MutationObserver(restore).observe(boardPanel, {attributes: true, attributeFilter: ["class"]});
   new MutationObserver(restore).observe(mount, {childList: true});
   // the board gets its size after the lesson opens: place the professor again then
-  if (window.ResizeObserver && byId("boardSvg")) new ResizeObserver(() => { if (!drag) restore(); }).observe(byId("boardSvg"));
+  // (and when the picture or the spoken sentence appears, moves the rows or changes size)
+  if (window.ResizeObserver && byId("boardSvg")) {
+    const watch = new ResizeObserver(() => { if (!drag) restore(); });
+    const follow = () => ["boardSvg", "boardNarrationFigure", "boardSpokenTranscript"].forEach(id => {
+      if (byId(id)) watch.observe(byId(id));
+    });
+    follow();
+    const rows = byId("boardNarrationCaption")?.parentNode;
+    if (rows) new MutationObserver(() => { follow(); if (!drag) restore(); }).observe(rows, {childList: true});
+  }
 })();
+
+/* ───────────── GENERAL COURSE SEARCH (all sites at once) & LINK-ONLY SITES (Alison, Cursa) ─────────────
+   The search in each platform panel stays as it is; this one looks in every source together.
+   Alison and Cursa are link-only: their terms forbid copying their courses, so a course opens on
+   the site itself and is never imported. */
+const COURSE_SEARCH_PLATFORMS = [
+  ["library", "Mes cours", "My courses"],
+  ["microsoft", "Microsoft", "Microsoft"],
+  ["google", "Google", "Google"],
+  ["aws", "AWS", "AWS"],
+  ["comptia", "CompTIA", "CompTIA"],
+  ["open", "Python · MDN · K8s · Git", "Python · MDN · K8s · Git"],
+  ["novasavo", "NovaSavo", "NovaSavo"],
+  ["alison", "Alison", "Alison"],
+  ["cursa", "Cursa", "Cursa"],
+];
+const courseSearch = {query: "", filter: "all", data: null, seq: 0};
+
+function courseSearchLabel(key) {
+  const row = COURSE_SEARCH_PLATFORMS.find(([k]) => k === key);
+  return row ? t(row[1], row[2]) : key;
+}
+
+function openGlobalSearchDialog() {
+  const dialog = byId("globalSearchDialog");
+  if (dialog && !dialog.open) dialog.showModal();
+}
+
+function courseSearchCard(item, platform) {
+  const card = node("article", undefined, "ms-card global-search-card");
+  card.dataset.platform = platform;
+  const badges = node("div", undefined, "ms-card-badges");
+  badges.append(node("span", courseSearchLabel(platform), "ms-badge global-search-source"));
+  if (platform === "alison" || platform === "cursa") {
+    badges.append(node("span", t("Sur le site", "On the site"), "ms-badge"));
+    if (item.language) badges.append(node("span", item.language === "fr" ? "FR" : "EN", "ms-badge"));
+    if (item.duration) badges.append(node("span", item.duration, "ms-badge"));
+  } else if (platform !== "library") {
+    badges.append(node("span", t("Gratuit", "Free"), "ms-badge ms-badge-free"));
+    const duration = typeof item.duration === "number" ? formatLearnDuration(item.duration) : "";
+    if (duration) badges.append(node("span", duration, "ms-badge"));
+    if (item.levels?.[0]) badges.append(node("span", item.levels[0], "ms-badge"));
+  }
+  card.append(badges, node("h3", item.title || ""));
+  if (item.summary) card.append(node("p", item.summary, "ms-card-summary"));
+  const actions = node("div", undefined, "ms-card-actions");
+  const external = (label, href) => {
+    const a = node("a", label, "ms-card-link");
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return a;
+  };
+  if (platform === "alison" || platform === "cursa") {
+    const open = external(t("Ouvrir sur ", "Open on ") + courseSearchLabel(platform) + " ↗", item.url);
+    open.classList.add("primary-link");
+    actions.append(open);
+  } else if (platform === "library" || item.imported_id) {
+    const openBtn = button(t("✓ Ouvrir dans Professeur IA", "✓ Open in Professeur IA"), () => {
+      byId("globalSearchDialog")?.close();
+      void openImportedLearnCourse(item.imported_id, item.title);
+    });
+    openBtn.classList.add("ms-open-imported");
+    actions.append(openBtn);
+  } else if (platform === "novasavo") {
+    const importBtn = button(t("Importer et étudier", "Import & study"), () => {
+      byId("globalSearchDialog")?.close();
+      void importNovaSavoCourse(item.url, importBtn);
+    });
+    importBtn.classList.add("primary");
+    actions.append(importBtn, external(t("Ouvrir sur NovaSavo ↗", "Open on NovaSavo ↗"), item.url));
+  } else {
+    const importBtn = button(t("Importer et étudier", "Import & study"), () => {
+      byId("globalSearchDialog")?.close();
+      void handleCourseAction(item, importBtn);
+    });
+    importBtn.classList.add("primary");
+    actions.append(importBtn, external((item.provider_name || courseSearchLabel(platform)) + " ↗", item.official_url || item.url));
+  }
+  card.append(actions);
+  return card;
+}
+
+function renderCourseSearch() {
+  const data = courseSearch.data;
+  const filters = byId("globalSearchFilters");
+  const results = byId("globalSearchResults");
+  const status = byId("globalSearchStatus");
+  if (!data || !filters || !results) return;
+  const groups = data.groups || [];
+  const shown = groups.filter(g => courseSearch.filter === "all" || g.platform === courseSearch.filter);
+  const chip = (key, label, count) => {
+    const c = button(label + " (" + count + ")", () => { courseSearch.filter = key; renderCourseSearch(); });
+    c.className = "ms-chip" + (courseSearch.filter === key ? " is-active" : "");
+    c.dataset.searchFilter = key;
+    c.disabled = key !== "all" && !count;
+    return c;
+  };
+  filters.replaceChildren(
+    chip("all", t("Tout", "All"), data.total || 0),
+    ...groups.map(g => chip(g.platform, courseSearchLabel(g.platform), g.total || 0))
+  );
+  const failed = Object.keys(data.errors || {}).map(courseSearchLabel);
+  status.textContent = (data.total
+    ? t(data.total + " cours trouvés pour « " + data.query + " »", data.total + " courses found for “" + data.query + "”")
+    : t("Aucun cours trouvé pour « " + data.query + " ».", "No course found for “" + data.query + "”."))
+    + (failed.length ? t(" · Indisponible pour l’instant : ", " · Not reachable right now: ") + failed.join(", ") : "");
+  results.replaceChildren(...shown.filter(g => g.items?.length || g.search_url).map(g => {
+    const section = node("section", undefined, "global-search-group");
+    section.dataset.platform = g.platform;
+    const head = node("div", undefined, "global-search-group-head");
+    head.append(node("h3", courseSearchLabel(g.platform) + " · " + g.total));
+    const preview = courseSearch.filter === "all" && (g.items?.length || 0) > 6;
+    const items = preview ? g.items.slice(0, 6) : (g.items || []);
+    if (g.total > items.length) head.append(node("span", t("les " + items.length + " premiers", "first " + items.length), "global-search-more"));
+    if (preview) {
+      const all = button(t("Voir plus de ", "More from ") + courseSearchLabel(g.platform), () => { courseSearch.filter = g.platform; renderCourseSearch(); });
+      all.classList.add("global-search-see-all");
+      head.append(all);
+    }
+    if (g.note) head.append(node("span", g.note, "global-search-note"));
+    if (g.search_url) {
+      const more = node("a", t("Chercher aussi sur ", "Search on ") + courseSearchLabel(g.platform) + " ↗", "ms-card-link");
+      more.href = g.search_url;
+      more.target = "_blank";
+      more.rel = "noopener noreferrer";
+      head.append(more);
+    }
+    const grid = node("div", undefined, "ms-learn-grid global-search-grid");
+    grid.append(...items.map(item => courseSearchCard(item, g.platform)));
+    section.append(head, grid);
+    return section;
+  }));
+}
+
+async function runCourseSearch(query, {filter = "all"} = {}) {
+  const q = String(query || "").trim();
+  if (!q) return;
+  courseSearch.query = q;
+  courseSearch.filter = filter;
+  const seq = ++courseSearch.seq;
+  openGlobalSearchDialog();
+  byId("globalSearchDialogQuery").value = q;
+  byId("globalCourseQuery").value = q;
+  byId("globalSearchStatus").textContent = t("Recherche sur tous les sites…", "Searching every site…");
+  byId("globalSearchResults").replaceChildren();
+  byId("globalSearchFilters").replaceChildren();
+  try {
+    const data = await api("/learn/search-all?" + new URLSearchParams({q, language: byId("language").value}).toString());
+    if (seq !== courseSearch.seq) return;
+    courseSearch.data = data;
+    renderCourseSearch();
+  } catch (error) {
+    if (seq === courseSearch.seq) byId("globalSearchStatus").textContent = error.message;
+  }
+}
+
+async function openCourseSite(site) {
+  const seq = ++courseSearch.seq;
+  openGlobalSearchDialog();
+  byId("globalSearchDialogQuery").value = "";
+  byId("globalSearchStatus").textContent = t("Chargement…", "Loading…");
+  byId("globalSearchResults").replaceChildren();
+  byId("globalSearchFilters").replaceChildren();
+  try {
+    const data = await api("/learn/sites?" + new URLSearchParams({site, language: byId("language").value}).toString());
+    if (seq !== courseSearch.seq) return;
+    courseSearch.data = {query: "", total: data.total, errors: {}, groups: [{platform: site, total: data.total, items: data.items, note: data.note}]};
+    courseSearch.filter = site;
+    renderCourseSearch();
+    byId("globalSearchStatus").textContent = t(data.total + " cours gratuits sur ", data.total + " free courses on ") + data.name
+      + t(". Tapez un sujet pour chercher partout.", ". Type a topic to search every site.");
+    const home = node("a", t("Ouvrir le site ", "Open the ") + data.name + t(" ↗", " site ↗"), "ms-card-link");
+    home.href = data.home;
+    home.target = "_blank";
+    home.rel = "noopener noreferrer";
+    byId("globalSearchStatus").append(" ", home);
+  } catch (error) {
+    if (seq === courseSearch.seq) byId("globalSearchStatus").textContent = error.message;
+  }
+}
+
+byId("globalCourseSearch")?.addEventListener("submit", event => {
+  event.preventDefault();
+  void runCourseSearch(byId("globalCourseQuery").value);
+});
+byId("globalSearchDialogForm")?.addEventListener("submit", event => {
+  event.preventDefault();
+  void runCourseSearch(byId("globalSearchDialogQuery").value);
+});
+byId("closeGlobalSearch")?.addEventListener("click", () => byId("globalSearchDialog")?.close());
+document.querySelectorAll("[data-course-site]").forEach(btn => {
+  btn.addEventListener("click", () => void openCourseSite(btn.dataset.courseSite));
+});
+(() => {
+  const input = byId("globalCourseQuery");
+  if (!input) return;
+  const setPlaceholder = () => {
+    input.placeholder = t("Chercher un cours partout (ex. SQL)", "Search a course everywhere (e.g. SQL)");
+    const dialogInput = byId("globalSearchDialogQuery");
+    if (dialogInput) dialogInput.placeholder = t("Un sujet : SQL, Azure, Python, réseaux…", "A topic: SQL, Azure, Python, networking…");
+  };
+  setPlaceholder();
+  byId("language")?.addEventListener("change", () => {
+    setPlaceholder();
+    if (byId("globalSearchDialog")?.open && courseSearch.data) renderCourseSearch();
+  });
+})();
+
+// ---------------------------------------------------------------------------
+// Notes (owner 27 Dec): autosave while typing, word count, clickable markers,
+// and a "📝 Noter" button in the lesson and on videos.
+// ---------------------------------------------------------------------------
+const noteAutosave = {timer: 0, pending: null, saving: null, session: 0};
+
+function noteClock() {
+  return new Date().toLocaleTimeString(byId("language")?.value === "en" ? "en-CA" : "fr-CA", {hour: "2-digit", minute: "2-digit"});
+}
+
+function rememberSavedNote(saved, sameSession) {
+  const notes = state.data?.notes;
+  if (notes) {
+    const found = notes.find(n => n.id === saved.id);
+    if (found) Object.assign(found, {title: saved.title, content: saved.content, updated: saved.updated});
+    else notes.push({id: saved.id, title: saved.title, content: saved.content, updated: saved.updated});
+  }
+  const selector = byId("noteSelector");
+  if (selector) {
+    let option = [...selector.options].find(o => o.value === saved.id);
+    if (!option) {
+      option = new Option(saved.title, saved.id);
+      selector.append(option);
+    }
+    option.textContent = saved.title;
+  }
+  if (sameSession) {
+    state.noteId = saved.id;
+    if (selector) selector.value = saved.id;
+    if (byId("deleteNoteBtn")) byId("deleteNoteBtn").hidden = false;
+  }
+}
+
+async function flushNoteAutosave() {
+  clearTimeout(noteAutosave.timer);
+  const job = noteAutosave.pending;
+  noteAutosave.pending = null;
+  if (noteAutosave.saving) await noteAutosave.saving.catch(() => {});
+  if (!job || !job.docId) return;
+  const statusEl = byId("noteStatus");
+  noteAutosave.saving = api("/study/notes", {
+    data: {document_id: job.docId, id: job.id || null, title: job.title, content: job.content},
+  }).then(saved => {
+    if (job.docId === state.doc) rememberSavedNote(saved, job.session === noteAutosave.session);
+    if (statusEl && job.docId === state.doc) statusEl.textContent = t("✓ Enregistré automatiquement à ", "✓ Autosaved at ") + noteClock();
+    return saved;
+  }).catch(error => {
+    if (statusEl) statusEl.textContent = t("⚠ Pas encore enregistré : ", "⚠ Not saved yet: ") + (error?.message || "");
+    noteAutosave.pending = noteAutosave.pending || job;
+    throw error;
+  });
+  try { await noteAutosave.saving; } catch {} finally { noteAutosave.saving = null; }
+}
+
+function scheduleNoteAutosave() {
+  const title = byId("noteTitle")?.value.trim() || "";
+  const content = byId("noteContent")?.value || "";
+  if (!state.doc || (!state.noteId && !title && !content.trim())) return;
+  noteAutosave.pending = {docId: state.doc, session: noteAutosave.session, id: state.noteId || "", title: title || t("Note sans titre", "Untitled note"), content};
+  if (byId("noteStatus")) byId("noteStatus").textContent = t("… enregistrement", "… saving");
+  clearTimeout(noteAutosave.timer);
+  noteAutosave.timer = setTimeout(() => void flushNoteAutosave(), 1200);
+}
+
+function updateNoteExtras() {
+  const content = byId("noteContent")?.value || "";
+  const words = content.split(/\s+/).filter(Boolean).length;
+  if (byId("noteWordCount")) byId("noteWordCount").textContent = words ? t(`${words} mot(s)`, `${words} word(s)`) : "";
+  const box = byId("noteBookmarks");
+  if (!box) return;
+  const marks = [];
+  for (const line of content.split(/\r?\n/)) {
+    const video = line.match(/🎬\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*·\s*(.*?)\s*—\s*(https?:\/\/\S+)/u);
+    if (video) { marks.push({kind: "video", label: "🎬 " + video[1] + " · " + video[2].slice(0, 40), url: video[3]}); continue; }
+    const page = line.match(/📍\s*(?:Page|p\.)\s*(\d+)/iu);
+    if (page) marks.push({kind: "page", label: t("📍 Page ", "📍 Page ") + page[1], page: Number(page[1])});
+  }
+  box.hidden = !marks.length;
+  box.replaceChildren();
+  if (!marks.length) return;
+  box.append(node("span", t("Repères :", "Markers:"), "note-bookmarks-label"));
+  for (const mark of marks.slice(0, 40)) {
+    box.append(button(mark.label, () => {
+      if (mark.kind === "page") void navigateReaderPage(mark.page);
+      else openYouTubeInApp(mark.url, mark.label.replace(/^🎬\s*[\d:]+\s*·\s*/, ""));
+    }));
+  }
+}
+
+byId("noteTitle")?.addEventListener("input", scheduleNoteAutosave);
+byId("noteContent")?.addEventListener("input", () => { scheduleNoteAutosave(); updateNoteExtras(); });
+// Switching note, starting a new one or leaving: save what was typed first (values were captured at typing time).
+byId("noteSelector")?.addEventListener("change", () => { noteAutosave.session++; void flushNoteAutosave(); updateNoteExtras(); });
+byId("newNoteBtn")?.addEventListener("click", () => { noteAutosave.session++; void flushNoteAutosave(); updateNoteExtras(); });
+window.addEventListener("beforeunload", () => { if (noteAutosave.pending) void flushNoteAutosave(); });
+byId("noteContent")?.addEventListener("keydown", event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    scheduleNoteAutosave();
+    void flushNoteAutosave();
+  }
+});
+const showNotesBase = showNotes;
+showNotes = function (...args) {  // eslint-disable-line no-func-assign
+  showNotesBase(...args);
+  updateNoteExtras();
+};
+
+function formatVideoTime(seconds) {
+  const s = Math.max(0, Math.floor(seconds || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(sec).padStart(2, "0");
+}
+
+let quickNoteContext = null;
+function openQuickNote(kind) {
+  if (!state.doc) {
+    notice(t("Ouvrez d’abord un cours.", "Open a course first."));
+    return;
+  }
+  if (kind === "video" && activeInlineYouTube) {
+    const secs = Math.floor(youTubePlayback.time || 0);
+    const base = parseYouTubeUrl(activeInlineYouTube.url)?.watchUrl || activeInlineYouTube.url;
+    const url = base + (base.includes("?") ? "&" : "?") + "t=" + secs + "s";
+    const title = String(activeInlineYouTube.title || "YouTube").replace(/\s+/g, " ").slice(0, 80);
+    quickNoteContext = {line: `🎬 ${formatVideoTime(secs)} · ${title} — ${url}`,
+      where: t(`Vidéo « ${title} » à ${formatVideoTime(secs)}`, `Video “${title}” at ${formatVideoTime(secs)}`)};
+    if (youTubePlayback.playing) byId("readerYoutubePauseBtn")?.click();
+  } else {
+    const page = selectedPage();
+    quickNoteContext = {line: `📍 Page ${page}`, where: t(`Page ${page} du cours`, `Page ${page} of the course`)};
+  }
+  byId("quickNoteWhere").textContent = quickNoteContext.where;
+  byId("quickNoteText").value = "";
+  byId("quickNoteDialog").showModal();
+  byId("quickNoteText").focus();
+}
+
+byId("quickNoteBtn")?.addEventListener("click", () => openQuickNote("page"));
+byId("readerYoutubeNoteBtn")?.addEventListener("click", () => openQuickNote("video"));
+byId("quickNoteText")?.addEventListener("keydown", event => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) byId("quickNoteSave")?.click();
+});
+byId("quickNoteDialog")?.addEventListener("close", () => {
+  const dialog = byId("quickNoteDialog");
+  if (dialog.returnValue !== "save" || !quickNoteContext) return;
+  const text = byId("quickNoteText").value.replace(/\s+/g, " ").trim();
+  const entry = quickNoteContext.line + (text ? " — " + text : "");
+  quickNoteContext = null;
+  void run(async () => {
+    await flushNoteAutosave();
+    const noteTitle = t("📝 Mes notes de lecture", "📝 My reading notes");
+    const existing = (state.data?.notes || []).find(n => /Mes notes de lecture|My reading notes/.test(String(n.title || "")));
+    const content = existing?.content ? String(existing.content).trimEnd() + "\n" + entry : entry;
+    await api("/study/notes", {data: {document_id: requireDoc(), id: existing?.id || null, title: existing?.title || noteTitle, content}});
+    await loadDashboard();
+    notice(t("📝 Noté dans « Mes notes de lecture ».", "📝 Saved in “My reading notes”."));
+  });
+});
+
+// Flashcards: Space shows the answer, 1–4 rate it, while the Fiches panel is open.
+document.addEventListener("keydown", event => {
+  const panel = byId("cards");
+  if (!panel || panel.hidden || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.target.closest?.("input, textarea, select, [contenteditable='true'], dialog")) return;
+  const card = byId("cardView")?.querySelector(".flashcard-review");
+  if (!card) return;
+  if (event.key === " " || event.key === "Enter") {
+    const reveal = [...card.querySelectorAll(":scope > button")].find(b => !b.hidden);
+    if (reveal) { event.preventDefault(); reveal.click(); }
+  } else if (/^[1-4]$/.test(event.key) && card.classList.contains("is-revealed")) {
+    const buttons = card.querySelectorAll(".sm2-rating-btn");
+    buttons[Number(event.key) - 1]?.click();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Study studios (owner, 27 Dec 2026: the four mockups "Fiches, Résumé, Audio, Notes").
+// Each tool gets a wide three-column stage; the existing controls are moved, never removed,
+// so every function keeps working. Colours come from the theme (Néon futuriste glows).
+// ---------------------------------------------------------------------------
+const STUDIO_PANELS = new Set(["cards", "summaryPane", "audio", "notesPane"]);
+const studio = {podcast: 0, noteQuery: ""};
+
+function studioGrid(panelId, {left = true, kicker, title, accent}) {
+  const panel = byId(panelId);
+  if (!panel || panel.querySelector(":scope > .studio-grid")) return null;
+  panel.classList.add("studio-panel");
+  const hero = panel.querySelector(":scope > .feature-hero");
+  const head = node("header", undefined, "studio-head");
+  const h = node("h2", undefined, "studio-title");
+  h.append(document.createTextNode(title + " "), node("span", accent, "studio-accent"));
+  head.append(h, node("span", "", "studio-tag"));
+  if (kicker) head.append(node("p", kicker, "studio-kicker"));
+  const grid = node("div", undefined, "studio-grid" + (left ? "" : " studio-grid--two"));
+  const cols = {left: left ? node("div", undefined, "studio-col studio-left") : null,
+    main: node("div", undefined, "studio-col studio-main"), right: node("div", undefined, "studio-col studio-right")};
+  if (cols.left) grid.append(cols.left);
+  grid.append(cols.main, cols.right);
+  if (hero) hero.hidden = true;
+  panel.prepend(head);
+  head.after(grid);
+  return cols;
+}
+const studioMove = (target, ...ids) => ids.forEach(id => {
+  const el = typeof id === "string" ? (/[.#\s]/.test(id) ? document.querySelector(id) : byId(id)) : id;
+  if (el) target.append(el);
+});
+function studioBox(className, title) {
+  const box = node("section", undefined, "studio-box " + className);
+  if (title) box.append(node("h3", title, "studio-box-title"));
+  return box;
+}
+function studioCourseTag() {
+  const name = byId("documents")?.selectedOptions?.[0]?.textContent || "";
+  document.querySelectorAll(".studio-tag").forEach(tag => {
+    tag.textContent = name ? name.slice(0, 60) : "";
+    tag.hidden = !name;
+  });
+}
+
+function buildStudios() {
+  // Fiches · Mode Focus
+  const c = studioGrid("cards", {title: t("Fiches", "Flashcards"), accent: t("Mode Focus", "Focus mode"),
+    kicker: t("Une carte à la fois : réponds dans ta tête, retourne, puis dis comment ça s’est passé.", "One card at a time: answer in your head, flip it, then rate how it went.")});
+  if (c) {
+    const mastery = studioBox("cards-mastery", t("Maîtrise par chapitre", "Mastery by chapter"));
+    mastery.append(node("div", "", "mastery-list"), node("p", t("Clique sur un chapitre pour créer ses fiches.", "Click a chapter to make its cards."), "studio-hint"));
+    c.left.append(mastery);
+    studioMove(c.main, "cardView", "manualCardForm", "allCardsList");
+    const session = studioBox("cards-session", t("Session du jour", "Today’s session"));
+    session.append(node("div", "", "session-ring"), node("div", "", "session-stats"), node("div", "", "session-weak"));
+    c.right.append(session);
+    const tools = studioBox("cards-tools", t("Créer et gérer", "Create and manage"));
+    studioMove(tools, ".cards-coverage-card", "#cards .scope-picker-row", ".cards-cta-stack", ".cards-quick-links", "cardsDeckSummary", "pdfFiguresBox");
+    c.right.append(tools);
+  }
+  // Résumé · Fil de l'essentiel
+  const r = studioGrid("summaryPane", {left: false, title: t("Résumé", "Summary"), accent: t("Fil de l’essentiel", "The essential thread"),
+    kicker: t("L’idée principale d’abord, puis les points clés avec leurs pages, puis le fil du chapitre.", "The main idea first, then key points with their pages, then the chapter’s thread.")});
+  if (r) {
+    studioMove(r.main, "summaryProgress", "summaryResults");
+    const check = studioBox("summary-check", t("Ai-je bien compris ?", "Did I get it?"));
+    check.append(node("div", "", "summary-check-list"));
+    const map = studioBox("summary-map", t("Les notions liées", "Related ideas"));
+    map.append(node("div", "", "summary-map-stage"));
+    const make = studioBox("summary-make", t("Créer un résumé", "Make a summary"));
+    studioMove(make, "#summaryPane .summary-head-bar", "#summaryPane .scope-picker-row");
+    const go = studioBox("summary-go");
+    go.append(node("div", "", "summary-go-actions"));
+    r.right.append(check, map, go, make);
+  }
+  // Audio · Studio podcast
+  const a = studioGrid("audio", {left: false, title: "Audio", accent: t("Studio podcast", "Podcast studio"),
+    kicker: t("On voit qui parle, les phrases s’affichent en grand, et un clic sur une réplique repart de là.", "See who is talking, the sentence shows large, and a click on a line plays from there.")});
+  if (a) {
+    studioMove(a.main, "podcasts", "stopPodcast");
+    const episodes = studioBox("podcast-episodes", t("Mes épisodes", "My episodes"));
+    episodes.append(node("div", "", "episode-list"));
+    const make = studioBox("podcast-make", t("Nouvel épisode", "New episode"));
+    studioMove(make, "#audio .podcast-builder");
+    a.right.append(episodes, make);
+  }
+  // Notes · Cahier intelligent
+  const n = studioGrid("notesPane", {title: t("Notes", "Notes"), accent: t("Cahier intelligent", "Smart notebook"),
+    kicker: t("Tes notes restent liées au cours : pages, moments de vidéo, et tes définitions deviennent des fiches.", "Your notes stay tied to the course: pages, video moments, and your definitions become cards.")});
+  if (n) {
+    const list = studioBox("notes-list");
+    const search = node("input", undefined, "notes-search");
+    search.type = "search";
+    search.placeholder = t("🔎 Chercher dans mes notes…", "🔎 Search my notes…");
+    search.addEventListener("input", () => { studio.noteQuery = search.value.trim().toLowerCase(); renderNotesList(); });
+    list.append(search, node("div", "", "notes-items"));
+    n.left.append(list);
+    const editor = studioBox("notes-editor");
+    studioMove(editor, "noteTitle", ".notes-topbar", "noteContent", "#notesPane .notes-footer");
+    n.main.append(editor);
+    const marks = studioBox("notes-marks", t("🧭 Repères de cette note", "🧭 This note’s markers"));
+    studioMove(marks, "noteBookmarks");
+    marks.append(node("p", t("Ajoute « 📍 Page 12 » ou utilise « 📝 Noter » pendant la leçon ou une vidéo.", "Add “📍 Page 12” or use “📝 Note” during the lesson or a video."), "studio-hint notes-marks-empty"));
+    const help = studioBox("notes-help", t("✨ Le professeur t’aide", "✨ The teacher helps"));
+    help.append(node("div", "", "notes-help-cards"));
+    studioMove(help, "#notesPane .notes-callout");
+    const more = studioBox("notes-more", t("Partir d’un modèle", "Start from a template"));
+    studioMove(more, "#notesPane .note-templates", "#notesPane .notes-scope-row");
+    n.right.append(marks, help, more);
+  }
+}
+
+function cardsInChapter(cards, chapter) {
+  return cards.filter(card => Number(card.page) >= chapter.start && Number(card.page) <= chapter.end);
+}
+const cardKnown = card => (card.reviews || 0) > 0 && (Number(card.interval) || 0) >= 3;
+
+function renderCardsStudio(cards) {
+  const panel = byId("cards");
+  if (!panel?.classList.contains("studio-panel")) return;
+  const now = new Date();
+  const due = cards.filter(card => new Date(card.due) <= now);
+  const list = panel.querySelector(".mastery-list");
+  const chapters = quizChapters || [];
+  const rows = chapters.map((chapter, index) => {
+    const own = cardsInChapter(cards, chapter);
+    return {chapter, index, total: own.length, pct: own.length ? Math.round(100 * own.filter(cardKnown).length / own.length) : 0};
+  });
+  list?.replaceChildren(...(rows.length ? rows.map(row => {
+    const item = button("", () => {
+      const box = byId("cardsScopeList");
+      box?.querySelectorAll("input[type=checkbox]").forEach((input, i) => { input.checked = i === row.index; input.dispatchEvent(new Event("change", {bubbles: true})); });
+      byId("cardsScopePicker")?.setAttribute("open", "");
+      byId("cardsScopePicker")?.scrollIntoView({block: "nearest"});
+    });
+    item.className = "mastery-row";
+    const top = node("span", undefined, "mastery-top");
+    top.append(node("span", (row.index + 1) + " · " + (row.chapter.title || t("Chapitre", "Chapter")), "mastery-name"),
+      node("strong", row.total ? row.pct + " %" : "—"));
+    const bar = node("span", undefined, "mastery-bar");
+    const fill = node("i");
+    fill.style.width = Math.max(row.total ? 3 : 0, row.pct) + "%";
+    bar.append(fill);
+    item.append(top, bar, node("small", row.total ? t(`${row.total} fiche(s)`, `${row.total} card(s)`) : t("pas encore de fiche", "no card yet")));
+    item.title = t("Préparer les fiches de ce chapitre", "Prepare this chapter’s cards");
+    return item;
+  }) : [node("p", t("Les chapitres du cours apparaîtront ici.", "The course chapters will appear here."), "studio-hint")]));
+
+  const ring = panel.querySelector(".session-ring");
+  if (ring) {
+    const done = cards.length ? Math.round(100 * (cards.length - due.length) / cards.length) : 0;
+    ring.style.setProperty("--pct", done + "%");
+    ring.replaceChildren(node("strong", String(due.length)), node("span", t("à revoir maintenant", "due now")));
+  }
+  const reviewed = cards.filter(card => (card.reviews || 0) > 0);
+  const future = cards.map(card => new Date(card.due)).filter(d => d > now).sort((x, y) => x - y)[0];
+  const fmt = d => d.toLocaleString(byId("language")?.value === "en" ? "en-CA" : "fr-CA", {weekday: "short", hour: "2-digit", minute: "2-digit"});
+  const stats = panel.querySelector(".session-stats");
+  if (stats) {
+    const line = (label, value) => { const row = node("div", undefined, "session-stat"); row.append(node("span", label), node("strong", value)); return row; };
+    stats.replaceChildren(line(t("Fiches au total", "Cards in total"), String(cards.length)),
+      line(t("Déjà révisées", "Already reviewed"), cards.length ? Math.round(100 * reviewed.length / cards.length) + " %" : "—"),
+      line(t("Bien retenues", "Well known"), String(cards.filter(cardKnown).length)),
+      line(t("Prochaine révision", "Next review"), due.length ? t("maintenant", "now") : (future ? fmt(future) : "—")));
+  }
+  const weak = panel.querySelector(".session-weak");
+  if (weak) {
+    const low = rows.filter(row => row.total).sort((x, y) => x.pct - y.pct).slice(0, 3);
+    weak.replaceChildren();
+    if (low.length) {
+      weak.append(node("p", t("À retravailler :", "To work on:"), "studio-hint"));
+      const chips = node("div", undefined, "weak-chips");
+      low.forEach(row => chips.append(node("span", row.chapter.title || t("Chapitre ", "Chapter ") + (row.index + 1), "weak-chip")));
+      weak.append(chips);
+    }
+  }
+  const review = panel.querySelector(".flashcard-review");
+  if (review && !review.querySelector(".flashcard-chip")) {
+    const card = due[0];
+    const chapterIndex = card ? chapters.findIndex(ch => Number(card.page) >= ch.start && Number(card.page) <= ch.end) : -1;
+    review.prepend(node("p", t(`Fiche ${cards.length - due.length + 1} sur ${cards.length}`, `Card ${cards.length - due.length + 1} of ${cards.length}`) +
+      (chapterIndex >= 0 ? t(" · Chapitre ", " · Chapter ") + (chapterIndex + 1) : "") + (card?.page ? " · p. " + card.page : ""), "flashcard-chip"));
+    const stack = node("div", undefined, "flashcard-stack");
+    stack.setAttribute("aria-hidden", "true");
+    review.before(stack);
+  }
+}
+
+function firstSentence(text) {
+  const clean = String(text || "").replace(/\[(?:page|p\.)\s*\d+\]/gi, "").replace(/\s+/g, " ").trim();
+  const match = clean.match(/^.{20,320}?[.!?](?=\s|$)/);
+  return match ? match[0] : clean.slice(0, 260);
+}
+
+function renderSummaryStudio(sessions) {
+  const panel = byId("summaryPane");
+  if (!panel?.classList.contains("studio-panel")) return;
+  const turns = (sessions || []).flatMap(session => session.turns).reverse().filter(turn => turn.mode === "summary");
+  const turn = turns[Math.min(activeSummaryIndex, turns.length - 1)];
+  const article = byId("summaryResults")?.querySelector(".summary-article");
+  const sections = Array.isArray(turn?.sections) ? turn.sections.filter(sec => sec?.title) : [];
+  if (article && turn && !article.querySelector(".summary-idea")) {
+    const idea = node("div", undefined, "summary-idea");
+    idea.append(node("span", t("L’idée en une phrase", "The idea in one sentence"), "studio-kick"), node("p", firstSentence(sections[0]?.content || turn.answer)));
+    const keys = node("div", undefined, "summary-keys");
+    const icons = ["🚀", "🧩", "🔁", "🎯", "🛡️", "📌"];
+    sections.slice(0, 3).forEach((sec, i) => {
+      const key = node("div", undefined, "summary-key key-" + i);
+      key.append(node("span", icons[i], "summary-key-icon"), node("strong", sec.title), node("p", firstSentence(sec.content)));
+      if (sec.pages?.length) key.append(sourceButtons(sec.pages.slice(0, 2)));
+      keys.append(key);
+    });
+    const meta = article.querySelector(".summary-meta");
+    (meta || article.firstChild)?.after?.(idea);
+    idea.after(keys);
+    if (sections.length) {
+      const flow = node("span", t("Le fil du chapitre", "The chapter’s thread"), "studio-kick summary-flow-kick");
+      keys.after(flow);
+      article.querySelector(".summary-accordion")?.classList.add("summary-flow");
+    }
+  }
+  const checkList = panel.querySelector(".summary-check-list");
+  if (checkList) {
+    checkList.replaceChildren();
+    if (sections.length) {
+      sections.slice(0, 3).forEach(sec => {
+        const item = node("label", undefined, "summary-check-item");
+        const box = node("input");
+        box.type = "checkbox";
+        item.append(box, node("span", t(`Je sais expliquer : ${sec.title}`, `I can explain: ${sec.title}`)));
+        checkList.append(item);
+      });
+      const quiz = button(t("❓ Vérifier avec un quiz de 3 questions", "❓ Check with a 3-question quiz"), () => showPanel("quiz"));
+      quiz.className = "studio-wide-btn";
+      checkList.append(quiz);
+    } else {
+      checkList.append(node("p", t("Crée un résumé : tu pourras ensuite vérifier chaque point.", "Make a summary: you can then check each point."), "studio-hint"));
+    }
+  }
+  const map = panel.querySelector(".summary-map-stage");
+  if (map) {
+    map.replaceChildren();
+    const center = node("span", (turn?.chapter_titles?.[0] || byId("documents")?.selectedOptions?.[0]?.textContent || t("Le cours", "The course")).split(/[—(:]/)[0].trim().slice(0, 30), "map-core");
+    map.append(center);
+    sections.slice(0, 6).forEach((sec, i) => {
+      const chip = node("span", sec.title.slice(0, 28), "map-node map-node-" + i);
+      map.append(chip);
+    });
+    map.closest(".studio-box").hidden = !sections.length;
+  }
+  const go = panel.querySelector(".summary-go-actions");
+  if (go) {
+    go.replaceChildren();
+    const tools = article?.querySelector(".summary-audio");
+    if (tools) {
+      tools.querySelectorAll("button").forEach(b => go.append(b));
+      const cardsBtn = button(t("🗂️ En faire des fiches", "🗂️ Make cards from it"), () => { showPanel("cards"); byId("cardsScopePicker")?.setAttribute("open", ""); });
+      go.append(cardsBtn);
+      const status = article.querySelector(".summary-audio-status");
+      const mount = article.querySelector(".summary-player");
+      if (status) go.append(status);
+      if (mount) go.append(mount);
+    }
+    go.closest(".studio-box").hidden = !go.children.length;
+  }
+}
+
+function renderPodcastStudio(podcasts) {
+  const panel = byId("audio");
+  if (!panel?.classList.contains("studio-panel")) return;
+  const cards = [...byId("podcasts").querySelectorAll(":scope > .podcast-card")];
+  studio.podcast = Math.min(studio.podcast, Math.max(0, cards.length - 1));
+  cards.forEach((card, i) => { card.hidden = i !== studio.podcast; });
+  const list = panel.querySelector(".episode-list");
+  if (!list) return;
+  const gradients = ["ep-g0", "ep-g1", "ep-g2", "ep-g3"];
+  list.replaceChildren(...(podcasts.length ? podcasts.map((podcast, i) => {
+    const words = String(podcast.script || "").split(/\s+/).filter(Boolean).length;
+    const item = button("", () => {
+      if (i === studio.podcast) return;
+      stopSpeaking();
+      cards[studio.podcast]?.querySelector(".podcast-play")?.textContent.includes("⏸") && cards[studio.podcast].querySelector(".podcast-play").click();
+      studio.podcast = i;
+      renderPodcastStudio(podcasts);
+    });
+    item.className = "episode" + (i === studio.podcast ? " is-active" : "");
+    const info = node("span", undefined, "episode-info");
+    info.append(node("strong", podcast.chapter_titles?.length ? podcast.chapter_titles.join(" · ").slice(0, 60) : t("Tout le cours", "The whole course")),
+      node("small", (podcast.format === "lesson" ? t("Cours audio", "Audio lesson") : t("Podcast", "Podcast")) + " · " + t(`${Math.max(1, Math.round(words / 150))} min`, `${Math.max(1, Math.round(words / 150))} min`)));
+    item.append(node("span", "", "episode-cover " + gradients[i % 4]), info);
+    return item;
+  }) : [node("p", t("Tes épisodes apparaîtront ici.", "Your episodes will appear here."), "studio-hint")]));
+}
+
+function renderNotesList() {
+  const box = document.querySelector("#notesPane .notes-items");
+  if (!box) return;
+  const notes = [...(state.data?.notes || [])].sort((x, y) => String(y.updated || "").localeCompare(String(x.updated || "")));
+  const q = studio.noteQuery;
+  const shown = q ? notes.filter(n => (n.title + " " + n.content).toLowerCase().includes(q)) : notes;
+  const dots = ["dot-0", "dot-1", "dot-2", "dot-3", "dot-4"];
+  box.replaceChildren(...shown.map((note, i) => {
+    const item = button("", () => {
+      const selector = byId("noteSelector");
+      selector.value = note.id;
+      selector.dispatchEvent(new Event("change"));
+      renderNotesList();
+      renderNotesHelp();
+    });
+    item.className = "note-item" + (note.id === state.noteId ? " is-active" : "");
+    const marks = (String(note.content || "").match(/📍|🎬/gu) || []).length;
+    const words = String(note.content || "").split(/\s+/).filter(Boolean).length;
+    item.append(node("strong", note.title || t("Note sans titre", "Untitled note")),
+      node("small", t(`${words} mot(s)`, `${words} word(s)`) + (marks ? t(` · ${marks} repère(s)`, ` · ${marks} marker(s)`) : ""), dots[i % 5]));
+    return item;
+  }), ...(shown.length ? [] : [node("p", q ? t("Aucune note ne correspond.", "No note matches.") : t("Pas encore de note : écris à droite, elle s’enregistre toute seule.", "No note yet: write on the right, it saves itself."), "studio-hint")]));
+  const add = button(t("+ Nouvelle note", "+ New note"), () => { byId("newNoteBtn")?.click(); renderNotesList(); renderNotesHelp(); });
+  add.className = "studio-wide-btn note-add";
+  box.prepend(add);
+}
+
+function renderNotesHelp() {
+  const box = document.querySelector("#notesPane .notes-help-cards");
+  if (!box) return;
+  const content = byId("noteContent")?.value || "";
+  const pairs = content.split(/\r?\n/).filter(line => /^\s*(?:[-*]\s*)?[^:\n]{2,80}\s:\s*\S/.test(line) || /^\s*Q\s*:/i.test(line)).length;
+  box.replaceChildren();
+  const tip = node("div", undefined, "help-card " + (pairs ? "is-ready" : ""));
+  tip.append(node("p", pairs
+    ? t(`${pairs} fiche(s) prête(s) à partir de tes définitions.`, `${pairs} card(s) ready from your definitions.`)
+    : t("Écris « Terme : définition » : chaque ligne deviendra une fiche.", "Write “Term: definition”: each line becomes a card.")));
+  box.append(tip);
+  const marks = document.querySelector("#notesPane .notes-marks-empty");
+  if (marks) marks.hidden = !byId("noteBookmarks")?.hidden;
+}
+
+const showCardsStudioBase = showCards;
+showCards = function (cards) {  // eslint-disable-line no-func-assign
+  showCardsStudioBase(cards);
+  renderCardsStudio(cards || []);
+};
+const showStudyAidsStudioBase = showStudyAids;
+showStudyAids = function (sessions) {  // eslint-disable-line no-func-assign
+  showStudyAidsStudioBase(sessions);
+  renderSummaryStudio(sessions);
+};
+const showPodcastsStudioBase = showPodcasts;
+showPodcasts = function (podcasts) {  // eslint-disable-line no-func-assign
+  showPodcastsStudioBase(podcasts);
+  renderPodcastStudio(podcasts || []);
+};
+const showNotesStudioBase = showNotes;
+showNotes = function (...args) {  // eslint-disable-line no-func-assign
+  showNotesStudioBase(...args);
+  renderNotesList();
+  renderNotesHelp();
+};
+const showPanelStudioBase = showPanel;
+showPanel = function (name) {  // eslint-disable-line no-func-assign
+  showPanelStudioBase(name);
+  document.querySelector("main")?.classList.toggle("studio-layout", STUDIO_PANELS.has(name));
+  if (STUDIO_PANELS.has(name)) {
+    studioCourseTag();
+    if (name === "cards") renderCardsStudio(state.data?.cards || []);
+  }
+};
+const renderQuizChaptersStudioBase = renderQuizChapters;
+renderQuizChapters = function (...args) {  // eslint-disable-line no-func-assign
+  renderQuizChaptersStudioBase(...args);
+  renderCardsStudio(state.data?.cards || []);
+};
+byId("noteContent")?.addEventListener("input", () => renderNotesHelp());
+byId("noteTitle")?.addEventListener("change", () => setTimeout(renderNotesList, 1500));
+buildStudios();
+
+// ---------------------------------------------------------------------------
+// Owner 27 Dec 2026 (mockups accepted): summary length/level, questions to the podcast hosts,
+// a quick question during the podcast, and "Il manque peut-être" in the notes.
+// All of them run only when the learner presses the button.
+// ---------------------------------------------------------------------------
+function summaryChoice() {
+  const length = localStorage.getItem("summaryLength") || "standard";
+  const focus = localStorage.getItem("summaryFocus") || "";
+  return {summary_length: ["short", "standard", "detailed"].includes(length) ? length : "standard",
+    ...(focus === "beginner" || focus === "exam" ? {summary_focus: focus} : {})};
+}
+
+function buildSummaryChoice() {
+  const head = document.querySelector("#summaryPane .studio-head");
+  if (!head || head.querySelector(".summary-choice")) return;
+  const wrap = node("div", undefined, "summary-choice");
+  const group = (key, options, label, fallback = options[0][0]) => {
+    const box = node("div", undefined, "seg-group");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", label);
+    const sync = () => box.querySelectorAll("button").forEach(b => {
+      const on = (localStorage.getItem(key) ?? fallback) === b.dataset.value;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    options.forEach(([value, text, title]) => {
+      const b = button(text, () => { localStorage.setItem(key, value); sync(); });
+      b.dataset.value = value;
+      b.title = title;
+      box.append(b);
+    });
+    sync();
+    return box;
+  };
+  wrap.append(
+    group("summaryLength", [["short", t("1 min", "1 min"), t("Résumé très court, lu en une minute", "Very short, read in one minute")],
+      ["standard", t("5 min", "5 min"), t("Résumé normal", "Normal summary")],
+      ["detailed", t("Détaillé", "Detailed"), t("Résumé détaillé avec exemples", "Detailed with examples")]], t("Longueur du résumé", "Summary length"), "standard"),
+    group("summaryFocus", [["", t("Normal", "Normal"), t("Niveau choisi dans tes réglages", "Level from your settings")],
+      ["beginner", t("Débutant", "Beginner"), t("Mots simples, chaque terme expliqué", "Plain words, every term explained")],
+      ["exam", t("Examen", "Exam"), t("Ce que l’examen demande et les pièges", "What the exam asks, and the traps")]], t("Niveau du résumé", "Summary level")),
+  );
+  const go = button(t("✨ Résumer", "✨ Summarize"), () => byId("generateSummary")?.click());
+  go.className = "primary summary-choice-go";
+  wrap.append(go);
+  head.append(wrap);
+}
+
+var studyFeatures = {quick_question: false, note_gaps: false};
+fetch("/study/features").then(r => (r.ok ? r.json() : {})).catch(() => ({})).then(found => {
+  Object.assign(studyFeatures, found || {});
+  document.querySelectorAll(".podcast-flash-btn").forEach(b => { b.hidden = !studyFeatures.quick_question; });
+  const gap = document.querySelector("#notesPane .note-gap");
+  if (gap) gap.hidden = !studyFeatures.note_gaps;
+});
+const podcastSessions = {};
+function podcastHostVoice(voices, name, fallbackIndex) {
+  const gender = PODCAST_HOST_GENDER[String(name || "").toLowerCase()];
+  if (gender && voices?.byGender && gender in voices.byGender) return voices.byGender[gender];
+  return fallbackIndex ? voices?.second : voices?.first;
+}
+
+function podcastAsk(podcast, card, speakers) {
+  const box = card.querySelector(".podcast-qa");
+  if (!box) return;
+  box.hidden = false;
+  if (!box.querySelector("form")) {
+    const form = node("form", undefined, "podcast-qa-form");
+    const input = node("input");
+    input.type = "text";
+    input.maxLength = 600;
+    input.placeholder = t("Ta question sur ce passage…", "Your question about this part…");
+    const send = node("button", t("Envoyer", "Send"));
+    send.type = "submit";
+    send.className = "primary";
+    const mic = button("🎙️", event => dictate(event.currentTarget, text => { input.value = text; form.requestSubmit(); }));
+    mic.title = t("Dicter ta question", "Dictate your question");
+    const close = button("✕", () => { box.hidden = true; });
+    close.title = t("Fermer", "Close");
+    form.append(input, mic, send, close);
+    const thread = node("div", undefined, "podcast-qa-thread");
+    box.append(form, thread);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const question = input.value.trim();
+      if (!question) return;
+      if (state.busy) { notice(t("Un autre traitement est en cours, réessaie dans un instant.", "Something else is running, try again in a moment.")); return; }
+
+      input.value = "";
+      const host = speakers[0] || t("Professeure", "Teacher");
+      const mine = node("div", undefined, "qa-bubble is-me");
+      mine.append(node("strong", t("Toi", "You")), node("span", question));
+      const reply = node("div", undefined, "qa-bubble is-host");
+      reply.append(node("strong", host), node("span", t("… je réfléchis", "… thinking"), "qa-wait"));
+      thread.append(mine, reply);
+      reply.scrollIntoView({block: "nearest", behavior: "smooth"});
+      send.disabled = true;
+      run(async () => {
+        try {
+          const topic = podcast.chapter_titles?.length ? podcast.chapter_titles.join(", ") : t("tout le cours", "the whole course");
+          const result = await api("/study/tutor", {data: {...context(), mode: "question", source_mode: "source", conversational: true,
+            question: t(`(Question posée pendant le podcast sur « ${topic} ».) `, `(Asked during the podcast about “${topic}”.) `) + question,
+            pages: (podcast.sources || []).slice(0, 15), session: podcastSessions[podcast.id] || null,
+            request_id: newTutorRequestId()}, sendRemote: remote()});
+          podcastSessions[podcast.id] = result.session || podcastSessions[podcast.id];
+          const text = String(result.answer || "").trim();
+          const body = node("span");
+          appendCitedText(body, text);
+          reply.replaceChildren(node("strong", host), body);
+          const voices = await podcastVoices(podcast.language);
+          await play({text: text.replace(/\[(?:page|p\.)\s*\d+\]/gi, ""), language: podcast.language,
+            voice: podcastHostVoice(voices, host, 0) || undefined, continuous: true, quiet: true,
+            mount: card.querySelector(".podcast-audio-mount"), audioStatus: card.querySelector(".podcast-status")});
+        } catch (error) {
+          reply.replaceChildren(node("strong", host), node("span", t("Je n’ai pas pu répondre : ", "I could not answer: ") + (error?.message || "")));
+          throw error;
+        } finally {
+          send.disabled = false;
+        }
+      });
+    });
+  }
+  box.querySelector("input")?.focus();
+}
+
+async function podcastFlash(podcast, card) {
+  const box = card.querySelector(".podcast-flash");
+  if (!box) return;
+  if (state.busy) { notice(t("Un autre traitement est en cours, réessaie dans un instant.", "Something else is running, try again in a moment.")); return; }
+
+  box.hidden = false;
+  box.replaceChildren(node("span", t("⚡ Question éclair", "⚡ Quick question"), "studio-kick"), node("p", t("Je prépare une question sur ce que tu viens d’écouter…", "Preparing a question on what you just heard…"), "studio-hint"));
+  card.querySelector(".podcast-flash-btn")?.classList.remove("is-suggested");
+  await run(async () => {
+    try {
+      const quiz = await api("/study/quick-question", {data: {...context(), count: 1, ...(podcast.sources?.length ? {pages: podcast.sources.slice(0, 15)} : {})}});
+      const row = quiz.questions?.[0];
+      if (!row) {
+        box.replaceChildren(node("span", t("⚡ Question éclair", "⚡ Quick question"), "studio-kick"),
+          node("p", t("Pas de question sûre ici : ces pages du cours n’ont pas assez de phrases précises pour une question vérifiable. Je préfère ne rien inventer.",
+            "No safe question here: these course pages do not have enough precise sentences for a checkable question. I would rather not invent one."), "studio-hint"));
+        return;
+      }
+      const entry = buildQuizQuestionCard(row, 0, "flash-" + quiz.id);
+      const check = button(t("Vérifier", "Check"), () => run(async () => {
+        const value = entry.quizValue?.();
+        if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) {
+          notice(t("Choisis une réponse d’abord.", "Pick an answer first."));
+          return;
+        }
+        check.disabled = true;
+        const result = await api("/study/" + requireDoc() + "/quizzes/" + quiz.id + "/submit", {data: {answers: [value]}});
+        const detail = result.details?.[0] || {};
+        const verdict = node("div", undefined, "flash-verdict " + (detail.correct ? "is-ok" : "is-ko"));
+        verdict.append(node("strong", detail.correct ? t("✅ Bonne réponse !", "✅ Correct!") : t("❌ Pas tout à fait.", "❌ Not quite.")));
+        if (!detail.correct && detail.expected_text) verdict.append(node("p", t("La bonne réponse : ", "The right answer: ") + detail.expected_text));
+        if (detail.explanation) verdict.append(node("p", detail.explanation, "flash-quote"));
+        if (detail.page) verdict.append(sourceButtons([detail.page]));
+        const again = button(t("⚡ Une autre", "⚡ Another one"), () => void podcastFlash(podcast, card));
+        verdict.append(again);
+        box.append(verdict);
+      }));
+      check.className = "primary";
+      box.replaceChildren(node("span", t("⚡ Question éclair", "⚡ Quick question"), "studio-kick"), entry, check);
+    } catch (error) {
+      box.replaceChildren(node("p", t("La question n’a pas pu être préparée : ", "The question could not be prepared: ") + (error?.message || ""), "studio-hint"));
+      throw error;
+    }
+  });
+}
+
+function notePages(content) {
+  const pages = [...String(content || "").matchAll(/📍\s*(?:Page|p\.)\s*(\d+)/giu)].map(m => Number(m[1]));
+  const scope = typeof selectedScopeInfo === "function" ? selectedScopeInfo("notesScopeList") : {pages: []};
+  return [...new Set([...pages, ...(scope.pages || [])])].filter(n => n > 0).slice(0, 15);
+}
+
+function buildNoteGapTool() {
+  const help = document.querySelector("#notesPane .notes-help");
+  if (!help || help.querySelector(".note-gap")) return;
+  const gap = node("div", undefined, "help-card note-gap");
+  gap.hidden = true;
+  gap.append(node("p", t("Je compare ta note aux notions que le cours définit sur ses pages, avec la phrase exacte du cours.", "I compare your note with the notions the course defines on its pages, quoting the course."), "studio-hint"));
+  const result = node("div", undefined, "note-gap-result");
+  const ask = button(t("🔍 Il manque peut-être… (vérifier)", "🔍 Something missing? (check)"), () => {
+    const content = byId("noteContent")?.value.trim() || "";
+    if (state.busy) { notice(t("Un autre traitement est en cours, réessaie dans un instant.", "Something else is running, try again in a moment.")); return; }
+    if (content.split(/\s+/).length < 8) {
+      notice(t("Écris d’abord quelques lignes dans ta note.", "Write a few lines in your note first."));
+      return;
+    }
+    const pages = notePages(content);
+    if (!pages.length) {
+      result.replaceChildren(node("p", t("Dis-moi d’abord à quelles pages ta note se rapporte : ajoute un repère 📍 Page N ou coche un chapitre plus bas.",
+        "First tell me which pages your note is about: add a 📍 Page N marker or tick a chapter below."), "studio-hint"));
+      return;
+    }
+    ask.disabled = true;
+    result.replaceChildren(node("p", t("… je compare ta note au cours", "… comparing your note with the course"), "studio-hint"));
+    run(async () => {
+      try {
+        const reply = await api("/study/note-gaps", {data: {document_id: requireDoc(), language: byId("language").value,
+          note: ((byId("noteTitle")?.value || "") + "\n" + content).slice(0, 8000), pages}});
+        const body = node("div", undefined, "note-gap-answer");
+        const where = t("pages ", "pages ") + (reply.pages || pages).join(", ");
+        if (reply.status === "no_terms") {
+          body.append(node("p", t(`Je ne trouve pas de notion définie clairement sur les ${where} pour comparer. Je préfère ne rien inventer.`,
+            `I find no clearly defined notion on ${where} to compare with. I would rather not invent anything.`), "studio-hint"));
+        } else if (!reply.missing?.length) {
+          body.append(node("strong", t("✅ Rien ne manque", "✅ Nothing missing")),
+            node("p", t(`Ta note parle des ${reply.checked} notions que le cours définit sur les ${where}.`,
+              `Your note covers the ${reply.checked} notions the course defines on ${where}.`)));
+        } else {
+          body.append(node("strong", t("Il manque peut-être :", "Maybe missing:")));
+          const list = node("ul", undefined, "note-gap-list");
+          reply.missing.forEach(item => {
+            const li = node("li");
+            li.append(node("b", item.term));
+            if (item.meaning) li.append(node("span", " — " + item.meaning));
+            li.append(node("q", item.quote, "note-gap-quote"), sourceButtons([item.page]));
+            list.append(li);
+          });
+          body.append(list);
+          if (reply.more) body.append(node("p", t(`Et ${reply.more} autre(s) notion(s) de ces pages.`, `And ${reply.more} more notion(s) on these pages.`), "studio-hint"));
+          const add = button(t("➕ Ajouter à ma note", "➕ Add to my note"), () => {
+            const area = byId("noteContent");
+            area.value = area.value.trim() + "\n\n## " + t("À compléter", "To complete") + "\n"
+              + reply.missing.map(item => `- ${item.term} : ${item.meaning || item.quote} (📍 Page ${item.page})`).join("\n");
+            area.dispatchEvent(new Event("input"));
+            add.disabled = true;
+          });
+          body.append(add);
+        }
+        result.replaceChildren(body);
+      } catch (error) {
+        result.replaceChildren(node("p", t("La vérification n’a pas pu se faire : ", "The check could not run: ") + (error?.message || ""), "studio-hint"));
+        throw error;
+      } finally {
+        ask.disabled = false;
+      }
+    });
+  });
+  ask.className = "studio-wide-btn note-gap-btn";
+  gap.append(ask, result);
+  help.querySelector(".notes-help-cards")?.after(gap);
+  byId("noteSelector")?.addEventListener("change", () => result.replaceChildren());
+}
+
+buildSummaryChoice();
+buildNoteGapTool();

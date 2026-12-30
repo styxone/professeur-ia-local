@@ -99,6 +99,16 @@
     network: "M9 2h6v6H9ZM2 16h6v6H2Zm14 0h6v6h-6ZM12 8v5m-7 3v-3h14v3",
     server: "M2 3h20v7H2Zm0 11h20v7H2Zm4-7h1m-1 11h1",
     terminal: "M3 4h18v16H3Zm4 4 4 4-4 4m7 0h4",
+    globe: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20ZM2 12h20M12 2c-6 6-6 14 0 20 6-6 6-14 0-20Z",
+    sun: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19",
+    table: "M3 4h18v16H3ZM3 9h18M3 14.5h18M9 4v16M15 4v16",
+    chip: "M7 7h10v10H7ZM10 2v5m4-5v5m-4 10v5m4-5v5M2 10h5m-5 4h5m10-4h5m-5 4h5",
+    key: "M8 11a4.5 4.5 0 1 0 0 9 4.5 4.5 0 1 0 0-9ZM11.2 12.3 21 3m-4 4 3 3m-6 0 2 2",
+    document: "M6 2h8l5 5v15H6ZM14 2v5h5M9 12h7m-7 4h7",
+    settings: "M4 6h10m4 0h2M4 12h2m4 0h10M4 18h8m4 0h4M16 4v4M8 10v4M14 16v4",
+    clock: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20ZM12 6v6l4 3",
+    chart: "M4 3v18h17M8 17v-5m4 5V8m4 9v-3m4 3V6",
+    idea: "M9 18h6m-5 3h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3Z",
   });
 
   function lessonPictogram(text, hint) {
@@ -137,7 +147,7 @@
       h: Number(values.h) || 0,
       d: String(values.d || ""),
       points: Array.isArray(values.points) ? values.points : [],
-      label: cleanText(values.label, 360),
+      label: cleanText(values.label, type === "slide-text" ? 900 : 360),
       design: cleanText(values.design, 30), index: Math.max(0,Number(values.index)||0),
       detail: cleanText(values.detail, 200),
       body: cleanText(values.body, 400), note: cleanText(values.note, 300),
@@ -151,7 +161,7 @@
 
   function normalizeScene(raw) {
     if (!raw || raw.version !== 1 || !Array.isArray(raw.elements) || !Array.isArray(raw.steps)) return null;
-    const allowed = new Set(["node", "cycle-node", "arrow", "freehand", "rectangle", "ellipse", "text", "axis", "bar", "line-path", "line-point", "slide-card", "slide-text"]);
+    const allowed = new Set(["node", "cycle-node", "arrow", "freehand", "rectangle", "ellipse", "text", "axis", "bar", "line-path", "line-point", "slide-card", "slide-text", "concept-drawing"]);
     const elements = raw.elements.slice(0, 400).filter(item => item && allowed.has(item.type)).map(item => ({
       ...makeElement(item.type, item, clamp(Number(item.step) || 0, 0, 400)),
       id: cleanText(item.id, 40) || uid(item.type),
@@ -417,6 +427,39 @@
     if(detail) fitLabel(group,detail,left+width/2,top+(height+titleHeight)/2,width,height-titleHeight,19,highlight?"#fff":"#364963",450);
   }
 
+  // What is managed, seen at a glance: the whole phone, or only some applications inside it.
+  function drawConceptPicture(group, el) {
+    const {x, y, w, h, color, design} = el;
+    const shape = (tag, values) => group.append(svgNode(tag, values));
+    if (design !== "device" && design !== "apps") {
+      const r = Math.min(w, h) / 2;
+      shape("circle", {cx: x + w / 2, cy: y + h / 2, r, fill: color, opacity: .13});
+      if (el.pictogram) shape("path", {d: boardPictograms[el.pictogram], "data-pictogram": el.pictogram, fill: "none", stroke: color,
+        "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round",
+        transform: `translate(${x + w / 2 - r * .6} ${y + h / 2 - r * .6}) scale(${r * 1.2 / 24})`});
+      return;
+    }
+    const whole = design === "device", grey = "#94a3b8";
+    const ph = h - 24, pw = ph * .56, px = x + (w - pw) / 2, py = y + 12;
+    if (whole) shape("rect", {x: px - 11, y: y + 1, width: pw + 22, height: h - 2, rx: 24, fill: color, opacity: .14});
+    if (whole) shape("rect", {x: px - 11, y: y + 1, width: pw + 22, height: h - 2, rx: 24, fill: "none", stroke: color,
+      "stroke-width": 3, "stroke-dasharray": "9 7"});
+    shape("rect", {x: px, y: py, width: pw, height: ph, rx: 14, fill: "#ffffff", stroke: whole ? color : grey, "stroke-width": 4});
+    shape("path", {d: `M${px + pw * .38} ${py + ph - 10}h${pw * .24}`, stroke: whole ? color : grey, "stroke-width": 4, "stroke-linecap": "round"});
+    const tile = pw * .27, gap = pw * .1, left = px + (pw - 2 * tile - gap) / 2, top = py + ph * .1;
+    for (let i = 0; i < 6; i += 1) {
+      const kept = !whole && i > 1 && i < 4;  // the two work applications
+      shape("rect", {x: left + (i % 2) * (tile + gap), y: top + Math.floor(i / 2) * (tile + gap), width: tile, height: tile, rx: 5,
+        fill: whole || kept ? color : "#e2e8f0", opacity: whole ? .28 : 1});
+    }
+    if (!whole) shape("rect", {x: left - 7, y: top + tile + gap - 7, width: 2 * tile + gap + 14, height: tile + 14, rx: 9,
+      fill: "none", stroke: color, "stroke-width": 3, "stroke-dasharray": "7 5"});
+    const s = whole ? ph * .021 : ph * .014;  // the shield: over all of the phone, or beside its applications
+    const sx = whole ? px + pw / 2 - 12 * s : px + pw - 9 * s, sy = whole ? py + ph / 2 - 12 * s : top + tile + gap - 14 * s;
+    shape("path", {d: boardPictograms.shield, "data-pictogram": "shield", fill: "#ffffff", stroke: color, "stroke-width": 2.2,
+      "stroke-linecap": "round", "stroke-linejoin": "round", transform: `translate(${sx} ${sy}) scale(${s})`});
+  }
+
   function buildElement(element) {
     const group = svgNode("g", {
       "data-element-id": element.id,
@@ -465,7 +508,7 @@
           fill: element.color, opacity: 0.10}));
         if (element.pictogram) {
           group.append(svgNode("path", {...stroke, d: boardPictograms[element.pictogram], "data-pictogram": element.pictogram,
-            "stroke-width": 1.8, transform: `translate(${element.x + 14} ${element.y + 12}) scale(1.25)`}));
+            "stroke-width": 1.8, transform: `translate(${element.x + 16} ${element.y + element.h / 2 - 21}) scale(1.75)`}));
         }
       } else {
       const headerX = element.x + 20 + (element.pictogram ? 50 : 0);
@@ -482,6 +525,9 @@
       if (element.body) bodyY = appendLeftText(group, element.x + 20, bodyY, element.body, element.w - 40, element.size || 21, 500, "#111827", 24) + 12;
       if (element.note) appendLeftText(group, element.x + 20, bodyY, "✕ " + element.note, element.w - 40, 19, 600, "#b91c1c", 4);
       }
+    } else if (element.type === "concept-drawing") {
+      group.classList.add("board-concept-drawing");
+      drawConceptPicture(group, element);
     } else if (element.type === "slide-text") {
       group.classList.add("board-slide-text");
       appendLeftText(group, element.x, element.y, element.label, element.w || 1080, element.size || 24,
@@ -546,7 +592,7 @@
     // that explanation, so its wide text ran past the right edge. Each scene keeps its frame.
     const wanted = scene.deckFrame ? (scene.frameWidth || frameWidth) : 1200;
     if (frameWidth !== wanted) setFrameWidth(wanted);
-    const order = {axis: 0, arrow: 1, "line-path": 2, freehand: 3, rectangle: 4, ellipse: 4, node: 5, "cycle-node": 5, "slide-card": 5, bar: 6, "line-point": 7, text: 8, "slide-text": 8};
+    const order = {axis: 0, arrow: 1, "line-path": 2, freehand: 3, rectangle: 4, ellipse: 4, node: 5, "cycle-node": 5, "slide-card": 5, bar: 6, "line-point": 7, text: 8, "slide-text": 8, "concept-drawing": 8};
     const elements = [...scene.elements].sort((a, b) => (order[a.type] || 0) - (order[b.type] || 0));
     ui.layer.replaceChildren(...elements.map(buildElement));
     ui.title.value = scene.title;
@@ -590,8 +636,9 @@
       setGroupProgress(group, step < stepIndex ? 1 : step === stepIndex
         ? (firstLabel ? 1 : effectiveRatio) : 0);
     });
-    const total = Math.max(1, scene.steps.length);
-    const current = clamp(stepIndex + 1, 0, total);
+    // During a lesson the total is the lesson plan, not the steps received so far ("9 / 9").
+    const total = Math.max(1, scene.steps.length, scene.guided ? progressivePlan.length : 0);
+    const current = clamp(stepIndex + 1, 0, Math.min(total, Math.max(1, scene.steps.length)));
     if (ui.step) ui.step.textContent = scene.steps.length
       ? (isEn() ? `Step ${current} / ${total}` : `Étape ${current} / ${total}`)
       : (isEn() ? "Free drawing" : "Dessin libre");
@@ -2335,30 +2382,39 @@
   let deck = null;
   let deckTimers = [];
   let deckTitle = "";
+  let sentenceDeck = null;
   const DECK = {W: 1200, H: 675, M: 48, TOP: 92, BOTTOM: 655, GAP: 14};
-  function fitDeckFrame() {
+  // A tablet held upright: a narrower slide, so its text is larger, drawn from the top of the
+  // board; the professor's window then stands in the free space below it.
+  const upright = window.matchMedia("(pointer: coarse) and (min-width: 600px) and (orientation: portrait)");
+  function fitDeckFrame(narrowest = 1200) {
     // width the board really has at 675 high, up to a readable line length
     const box = svg.getBoundingClientRect();
+    svg.setAttribute("preserveAspectRatio", upright.matches ? "xMidYMin meet" : "xMidYMid meet");
     const aspect = box.width > 0 && box.height > 0 ? box.width / box.height : 16 / 9;
-    DECK.W = Math.round(Math.min(3200, Math.max(1200, 675 * aspect)));  // Agent 4: no dark band at the sides
+    DECK.W = Math.round(Math.min(3200, Math.max(narrowest, 675 * aspect)));  // Agent 4: no dark band at the sides
     if (scene) { scene.deckFrame = true; scene.frameWidth = DECK.W; }
     if (DECK.W !== frameWidth) setFrameWidth(DECK.W);
     // Owner video 13: the teacher's picture sits over the right of the board; keep text clear of it.
     DECK.R = 0;
     const dock = document.getElementById("professorAvatarDock");
     const d = dock && !dock.hidden ? dock.getBoundingClientRect() : null;
-    if (d && box.width > 0 && d.width > 0 && d.left < box.right && d.right > box.left && d.top < box.bottom && d.bottom > box.top) {
+    const drawnBottom = upright.matches ? Math.min(box.bottom, box.top + 675 * box.width / DECK.W) : box.bottom;
+    if (d && box.width > 0 && d.width > 0 && d.left < box.right && d.right > box.left && d.top < drawnBottom && d.bottom > box.top) {
       DECK.R = Math.min(DECK.W * 0.3, Math.max(0, (box.right - d.left) * DECK.W / box.width + 12 - DECK.M));
     }
   }
   function deckTextWidth() { return Math.min(DECK.W - 2 * DECK.M - (DECK.R || 0), 1800); }
   const INK = "#0f172a", SOFT = "#cbd5e1";
+  const RELATION_ROW_HEIGHT = 164;
   function flushDeckTimers() { deckTimers.forEach(clearTimeout); deckTimers = []; }
   function blockHeight(block, w) {
     const inner = w - 40;
     const lines = (t, size) => slideLines(t, inner, size) * size * 1.25;
     switch (block.kind) {
-      case "sentence": return Math.max(52, slideLines(block.sentence, w - 76, 22) * 27.5 + 20);
+      case "relations": return block.relations.length * RELATION_ROW_HEIGHT;
+      case "sentence": return Math.max(60, slideLines(block.sentence, w - 94, 22) * 27.5 + 20);
+      case "concepts": return Math.max(...block.columns.map(column => conceptColumn(column, block.columns.length, w).h));
       case "question": return slideCardHeight({label: "Question", body: block.sentence, w, size: 24, pictogram: "x"});
       case "definition": return 64 + 18 + lines(block.sentence, 23) + 18;
       case "role": return slideCardHeight({label: block.label, body: block.detail, note: block.exclusion || "", w, size: 21, pictogram: "person"});
@@ -2389,16 +2445,75 @@
       default: return lines(block.sentence || "", 22) + 20;
     }
   }
+  // A notion with its abbreviation: drawing, short name, full name, then what the course says of it.
+  function conceptColumn(column, count, w) {
+    const cw = count > 1 ? (w - 30) / 2 : w;
+    const above = cw < 560;  // narrow window: the drawing goes above the words
+    const pic = above ? {w: 150, h: 130} : {w: 150, h: 190};
+    const tx = above ? 20 : 20 + pic.w + 20, tw = cw - tx - 20;
+    const rows = [
+      {label: column.other ? `${column.short} (${column.other})` : column.short, size: 34, width: 6, name: true},
+      {label: column.term, size: 22, width: 6},
+      {label: column.body, size: 20, width: 3},
+      ...column.more.map(item => ({label: item.text, size: 20, width: 3, order: item.order, bar: true})),
+    ];
+    let y = above ? pic.h + 30 : 18;
+    rows.forEach(row => { row.y = y; row.h = slideLines(row.label, tw, row.size) * row.size * 1.25; y += row.h + (row.name ? 4 : 12); });
+    return {cw, pic, tx, tw, rows, above, h: Math.max(y + 8, pic.h + 36)};
+  }
   function drawBlock(block, x, y, w, step, active) {
     const color = active ? "#2563eb" : SOFT;
     const els = [];
     const add = (type, values) => { const el = makeElement(type, {color, ...values}, step); els.push(el); return el; };
     const h = blockHeight(block, w);
     switch (block.kind) {
+      case "concepts": {
+        block.columns.forEach((column, i) => {
+          const box = conceptColumn(column, block.columns.length, w);
+          const cx = x + i * (box.cw + 30), ink = i ? "#c2410c" : "#1d4ed8";
+          const spoken = active && (column.order === block.now || column.more.some(item => item.order === block.now));
+          add("slide-card", {x: cx, y, w: box.cw, h, label: "", body: "", color: spoken ? ink : "#94a3b8"});
+          add("concept-drawing", {x: box.above ? cx + (box.cw - box.pic.w) / 2 : cx + 20, y: y + 18, w: box.pic.w, h: box.pic.h,
+            design: column.drawing, pictogram: slideIcon(column.term + " " + column.body, "network"), color: ink});
+          box.rows.forEach(row => add("slide-text", {x: cx + box.tx, y: y + row.y, w: box.tw, label: row.label, size: row.size,
+            width: row.bar && row.order === block.now && active ? 5 : row.width, color: INK}));
+        });
+        break;
+      }
+      case "relations": {
+        const nodeWidth = w * 0.29;
+        const targetX = x + w - nodeWidth;
+        const linkX = x + nodeWidth + 15;
+        block.relations.forEach((relation, i) => {
+          const top = y + i * RELATION_ROW_HEIGHT;
+          const nodeY = top + 62;
+          const middle = nodeY + 48;
+          const node = (left, label, icon) => {
+            const inset = icon ? 56 : 17;
+            const labelWidth = nodeWidth - inset - 14;
+            const labelHeight = slideLines(label, labelWidth, 20) * 25;
+            add("slide-card", {x: left, y: nodeY, w: nodeWidth, h: 96,
+              pictogram: icon, color: "#0891b2"});
+            add("slide-text", {x: left + inset, y: middle - labelHeight / 2, w: labelWidth,
+              label, size: 20, width: 6, color: INK});
+          };
+          node(x, relation.source, relation.source_icon);
+          node(targetX, relation.target, relation.target_icon);
+          // The words sit just above their arrow; a long clause gets smaller, never onto the line.
+          const linkWidth = targetX - linkX - 12;
+          const size = slideLines(relation.action, linkWidth, 20) > 3 ? 17 : 20;
+          const wordsHeight = slideLines(relation.action, linkWidth, size) * size * 1.25;
+          add("slide-text", {x: linkX, y: Math.max(top, middle - 14 - wordsHeight), w: linkWidth,
+            label: relation.action, size, width: 6, color: INK});
+          add("arrow", {d: `M ${linkX} ${middle} L ${targetX - 10} ${middle}`, width: 5, color: "#0891b2"});
+        });
+        break;
+      }
       case "sentence": {
-        const icon = slideIcon(block.sentence) || (block.support ? "database" : "network");
+        const icon = block.subject ? block.subject.icon : slideIcon(block.sentence, "idea");
         add("slide-card", {x, y, w, h, label: "", body: "", pictogram: icon, color: active ? "#2563eb" : "#94a3b8"});
-        add("slide-text", {x: x + 58, y: y + 10, w: w - 76, label: block.sentence, size: 22, color: INK, width: active ? 5 : 3});
+        const textH = slideLines(block.sentence, w - 94, 22) * 27.5;
+        add("slide-text", {x: x + 76, y: y + (h - textH) / 2 + 3, w: w - 94, label: block.sentence, size: 22, color: INK, width: active ? 5 : 3});
         break;
       }
       case "question":
@@ -2466,11 +2581,86 @@
     }
     return {els, h};
   }
+  function sizeDeck(blocks) {
+    // Beside a picture the drawing is narrower: a narrower slide keeps its text large, as long
+    // as everything still fits in its height. Returns the height the blocks need.
+    const beside = sentenceDeck && document.getElementById("boardNarrationFigure")?.hidden === false;
+    const used = () => {
+      const room = deckTextWidth();
+      return blocks.reduce((sum, block) => sum + blockHeight(block, room) + DECK.GAP, DECK.TOP);
+    };
+    fitDeckFrame(upright.matches ? 900 : beside ? 1000 : 1200);
+    let height = used();
+    if (DECK.W < 1200 && height > DECK.BOTTOM) { fitDeckFrame(); height = used(); }
+    return height;
+  }
+  // Owner videos 9 and 29 Dec: the slide builds up while the teacher speaks. The sentences
+  // already explained stay, the current one is highlighted, a full slide continues on the next.
+  const DRAWN_KINDS = new Set(["concept", "concepts", "relations", "contrast", "steps", "states"]);
+  const rowIsDrawn = row => Boolean(row?.relations?.length || DRAWN_KINDS.has(row?.block?.kind));
+  // Owner 30 Dec: a course drawing takes the whole board, without a photograph beside it.
+  const slideIsDrawn = () => rowIsDrawn(sentenceDeck?.rows[sentenceDeck.index])
+    || Boolean(deck?.blocks.some(block => DRAWN_KINDS.has(block.kind)));
+  const PRONOUN = /^(?:elles?|ils?|cette méthode|it|they|this method)\s/i;
+  function belongsTo(column, text, last) {
+    const says = name => name && new RegExp(`(^|[^\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "u").test(text);
+    return PRONOUN.test(text) ? last : says(column.short) || says(column.other) || fold(text).includes(fold(column.term));
+  }
+  // GPM then GAM: the two notions stand side by side, and what is said next of one goes under it.
+  function placeOnConcepts(block, order, earlier) {
+    const at = earlier.findLastIndex(item => item.kind === "concepts");
+    const host = at >= 0 ? earlier[at] : null;
+    let next = null;
+    if (block.kind === "concept") {
+      const column = {short: block.short, other: block.other, term: block.term, body: block.body, drawing: block.drawing, order, more: []};
+      if (host && host.columns.length < 2 && host.columns[0].short !== column.short) {
+        next = {...host, columns: [...host.columns, column], now: order};
+      } else {
+        const own = {kind: "concepts", columns: [column], now: order, step: block.step, order, visible: true};
+        const all = [...earlier, own];
+        const fits = sizeDeck(all) <= DECK.BOTTOM;
+        if (!fits && earlier.length) deck.part += 1;
+        deck.blocks = fits ? all : [own];
+        return true;
+      }
+    } else if (host && at === earlier.length - 1 && !DRAWN_KINDS.has(block.kind)) {
+      const text = block.sentence || "";
+      const owners = host.columns.filter((column, i) => belongsTo(column, text, i === host.columns.length - 1));
+      if (owners.length !== 1) return false;
+      next = {...host, now: order, columns: host.columns.map(column => column === owners[0]
+        ? {...column, more: [...column.more, {text, order}]} : column)};
+    }
+    if (!next) return false;
+    const all = earlier.map(item => item === host ? next : item);
+    if (sizeDeck(all) <= DECK.BOTTOM) { deck.blocks = all; return true; }
+    if (sizeDeck([next]) <= DECK.BOTTOM) { deck.part += 1; deck.blocks = [next]; return true; }
+    return false;
+  }
+  function showSpokenBlock(block, order) {
+    const earlier = deck.blocks.filter(item => Number.isFinite(item.order) && item.order < order)
+      .map(item => item.kind !== "concepts" ? item : {...item, columns: item.columns.filter(column => column.order < order)
+        .map(column => ({...column, more: column.more.filter(note => note.order < order)}))});
+    if (placeOnConcepts(block, order, earlier)) return;
+    if (block.kind === "concept") {
+      const {order: _order, ...single} = block;
+      block = {kind: "concepts", step: single.step, now: order, columns: [{...single, order, more: []}]};
+    }
+    const current = {...block, order, visible: true};
+    if (earlier.length && sizeDeck([...earlier, current]) > DECK.BOTTOM) {
+      deck.part += 1;
+      deck.blocks = [current];
+    } else {
+      deck.blocks = [...earlier, current];
+    }
+  }
   function renderDeck() {
-    fitDeckFrame();
+    while (sizeDeck(deck.blocks) > DECK.BOTTOM && deck.spoken && deck.blocks.length > 1) deck.blocks.shift();
     const els = [];
     const w = deckTextWidth();  // readable line length, clear of the avatar
-    els.push(makeElement("slide-text", {x: DECK.M, y: 26, w, label: deck.title + (deck.part > 1 ? (isEn() ? " (continued)" : " (suite)") : ""), size: 28, width: 6, color: INK}, deck.firstStep));
+    const heading = deck.title + (deck.part > 1 ? (isEn() ? " (continued)" : " (suite)") : "");
+    let size = 28;
+    while (size > 18 && slideLines(heading, w, size) > 1) size -= 2;  // one line, above its underline
+    els.push(makeElement("slide-text", {x: DECK.M, y: 26, w, label: heading, size, width: 6, color: INK}, deck.firstStep));
     els.push(makeElement("line-path", {d: `M ${DECK.M} 74 L ${DECK.M + 220} 74`, color: "#34d399", width: 5}, deck.firstStep));
     let y = DECK.TOP;
     const shown = deck.blocks.filter(b => b.visible);
@@ -2483,10 +2673,16 @@
     renderScene();
   }
   let deckResize = 0;
-  window.addEventListener("resize", () => {
+  const redrawDeckSoon = () => {
     clearTimeout(deckResize);
-    deckResize = setTimeout(() => { if (deck && scene?.deckFrame) renderDeck(); }, 150);
-  });
+    deckResize = setTimeout(() => {
+      if (!deck || !scene?.deckFrame) return;
+      renderDeck();
+      if (sentenceDeck) applyProgress(sentenceDeck.step, 1);
+    }, 150);
+  };
+  window.addEventListener("resize", redrawDeckSoon);
+  panel.addEventListener("board-teacher-moved", redrawDeckSoon);
   function deckUsedHeight(extra = []) {
     fitDeckFrame();
     const w = deckTextWidth();  // readable line length, clear of the avatar
@@ -2527,6 +2723,162 @@
     renderDeck();
     applyProgress(stepIndex, 1);
     return stepIndex;
+  }
+
+  function appendSentenceDeck(text, rows) {
+    const transcript = ensureSpokenTranscript();
+    if (sentenceDeck) {
+      const recap = document.createElement("details");
+      const title = document.createElement("summary");
+      recap.append(title);
+      title.textContent = sentenceDeck.rows.at(-1).text;
+      sentenceDeck.rows.slice(0, -1).forEach(row => {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = row.text;
+        recap.append(paragraph);
+      });
+      transcript.history.append(recap);
+    }
+    flushDeckTimers();
+    const step = scene.steps.length;
+    scene.steps.push({text});
+    scene.kind = "lesson-slides";
+    if (!deck?.spoken) deck = {title: deckTitle, blocks: [], part: 1, firstStep: step, spoken: true};
+    sentenceDeck = {rows, step, index: -1, word: -1, relationCount: -1};
+    setSentencePlayback(step, 0);
+    return step;
+  }
+
+  function ensureSpokenTranscript() {
+    let host = document.getElementById("boardSpokenTranscript");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "boardSpokenTranscript";
+      const active = document.createElement("p");
+      active.className = "board-spoken-current";
+      // One strip of a fixed height, scrolled to what was said last: the drawing never moves.
+      const strip = document.createElement("div");
+      strip.className = "board-spoken-history";
+      strip.append(document.createElement("div"), document.createElement("div"));
+      host.append(active, strip);
+      ui.caption?.after(host);
+    }
+    const strip = host.lastElementChild;
+    return {active: host.firstElementChild, strip, history: strip.firstElementChild, earlier: strip.lastElementChild};
+  }
+
+  // The picture of the course passage being taught, beside the verified drawing. Without a
+  // picture for this passage the drawing keeps the whole board.
+  function redrawBesidePicture() {
+    // The drawing got narrower or wider: draw it again for its new size, or its text shrinks.
+    if (!deck || !sentenceDeck || !scene?.deckFrame) return;
+    renderDeck();
+    applyProgress(sentenceDeck.step, 1);
+  }
+  let pictureHeld = false;
+  function showSentencePicture(row) {
+    const figure = document.getElementById("boardNarrationFigure");
+    const image = document.getElementById("boardNarrationFigureImage");
+    if (!figure || !image) return;
+    if (row && slideIsDrawn()) row = null;
+    const url = row?.image_url || "";
+    // An example illustrates the idea just explained: it keeps that idea's picture.
+    if (row && !url && row.block?.kind === "example" && !figure.hidden) return;
+    // One short sentence without its own picture (3 or 4 seconds) does not make the board jump
+    // to full width and back; a longer one, or a second one, does remove the picture.
+    if (row && !url && !figure.hidden && row.word_count <= 12 && !pictureHeld) { pictureHeld = true; return; }
+    pictureHeld = false;
+    if (url && image.getAttribute("src") === url) return;
+    if (!url) {
+      const wasShown = !figure.hidden;
+      figure.hidden = true;
+      figure.classList.remove("is-lesson-picture");
+      image.removeAttribute("src");
+      if (wasShown) redrawBesidePicture();
+      return;
+    }
+    const english = document.documentElement.lang === "en";
+    const loader = new Image();
+    loader.onload = () => {
+      // A slower picture never replaces the one of the sentence being spoken now.
+      if (sentenceDeck?.rows[sentenceDeck.index]?.image_url !== url || slideIsDrawn()) return;
+      image.src = url;
+      image.alt = english ? "Generated illustration of this passage" : "Illustration générée pour ce passage";
+      const caption = document.getElementById("boardNarrationFigureCaption");
+      if (caption) caption.textContent = english
+        ? `Illustration · course page ${row.page}` : `Illustration · page ${row.page} du cours`;
+      figure.classList.add("is-lesson-picture");
+      const wasHidden = figure.hidden;
+      figure.hidden = false;
+      if (wasHidden) redrawBesidePicture();
+    };
+    loader.onerror = () => {
+      if (sentenceDeck?.rows[sentenceDeck.index]?.image_url === url) showSentencePicture(null);
+    };
+    loader.src = url;
+  }
+
+  // Pictures finished while the lesson is already playing.
+  function refreshSentencePicture() {
+    const row = sentenceDeck?.rows[sentenceDeck.index];
+    if (row?.image_url) showSentencePicture(row);
+  }
+
+  function setSentencePlayback(step, word) {
+    const current = sentenceDeck;
+    if (!current || !deck || current.step !== step || current.word === word) return;
+    const transcript = ensureSpokenTranscript();
+    let idx = current.rows.findIndex(row => word < row.first_word + row.word_count);
+    if (idx < 0) idx = current.rows.length - 1;
+    const row = current.rows[idx];
+    const activeWord = word - row.first_word;
+    const sentenceChanged = current.index !== idx;
+    const relations = (row.relations || []).filter(relation => relation.word <= activeWord);
+    if (sentenceChanged) {
+      current.index = idx;
+      transcript.earlier.replaceChildren(...current.rows.slice(0, idx).map(entry => {
+        const note = document.createElement("p");
+        note.textContent = entry.text;
+        return note;
+      }));
+      transcript.strip.scrollTop = transcript.strip.scrollHeight;
+      transcript.active.scrollTop = 0;
+      const pieces = row.text.match(/\s+|\S+/g) || [];
+      transcript.active.replaceChildren(...pieces.map(piece => {
+        if (/^\s+$/.test(piece)) return document.createTextNode(piece);
+        const span = document.createElement("span");
+        span.textContent = piece;
+        return span;
+      }));
+      if (rowIsDrawn(row)) showSentencePicture(null);
+    }
+    if (sentenceChanged || current.relationCount !== relations.length) {
+      const shown = row.relations?.length && row.block?.kind !== "concept"
+        // Until the first relation is spoken the board shows the sentence, never an empty canvas.
+        ? (relations.length ? {kind: "relations", relations}
+          : {kind: "sentence", sentence: row.text, subject: row.subject})
+        : row.block && row.block.kind !== "sentence"
+          ? row.block
+          : {kind: "sentence", sentence: row.text, subject: row.subject};
+      showSpokenBlock({...shown, step}, step * 1000 + idx);
+      if (sentenceChanged) showSentencePicture(row);
+      current.relationCount = relations.length;
+      renderDeck();
+      applyProgress(step, 1);
+    }
+    current.word = word;
+    // French puts a space before "?" and ":": a mark alone is not a word, its word stays lit.
+    const spans = Array.from(transcript.active.children);
+    let lit = activeWord;
+    while (lit > 0 && spans[lit] && !/[\p{L}\p{N}]/u.test(spans[lit].textContent)) lit -= 1;
+    spans.forEach((span, i) => span.classList.toggle("is-current", i === lit));
+    const wordElement = spans[lit];
+    if (wordElement) {
+      const top = wordElement.getBoundingClientRect().top - transcript.active.getBoundingClientRect().top;
+      if (top < 0 || top + wordElement.offsetHeight > transcript.active.clientHeight) {
+        transcript.active.scrollTop += top - 8;
+      }
+    }
   }
 
   // Chapter concept map (end of chapter): notions said in the chapter; a link only where one
@@ -2573,6 +2925,10 @@
   function showConceptMap() {
     const map = lastConceptMap;
     if (!map || (map.nodes || []).length < 3 || (map.links || []).length < 2 || !scene) return false;
+    // The map sums up the whole chapter: the last sentence's picture has nothing to do with it.
+    deck = null;
+    sentenceDeck = null;
+    showSentencePicture(null);
     const step = scene.steps.length;
     scene.steps.push({text: isEn() ? "Concept map of the chapter" : "Carte des notions du chapitre"});
     scene.deckFrame = false;  // the map is drawn for 1200 x 675
@@ -2581,8 +2937,9 @@
     return true;
   }
 
-  function appendIllustratedStep({text = "", illustration = null, blocks = null, conceptMap = null, accent = "#2563eb"} = {}) {
+  function appendIllustratedStep({text = "", illustration = null, blocks = null, sentences = null, conceptMap = null, accent = "#2563eb"} = {}) {
     if (conceptMap && Array.isArray(conceptMap.nodes)) lastConceptMap = conceptMap;
+    if (Array.isArray(sentences) && sentences.length) return appendSentenceDeck(text, sentences);
     if (Array.isArray(blocks) && blocks.length) return appendDeckStep({text, blocks});
     if (scene) scene.deckFrame = false;
     if (!illustration || !illustration.kind) return appendNarrationStep({text, label: "", detail: text, accent});
@@ -2833,13 +3190,19 @@
     const active = list.querySelector('[data-state="active"]');
     if (active) list.scrollLeft = Math.max(0, active.offsetLeft - list.offsetLeft - 8);
   }
+  // The server cuts long objectives at a fixed length: end on a whole word, and say it is cut.
+  function planLabel(objective) {
+    const label = String(objective).trim();
+    if (label.length < 80 || (label.length <= 120 && /[.!?…»)]$/.test(label))) return label;
+    return label.slice(0, 120).replace(/[\s,;:]*\s\S*$/, "") + "…";
+  }
   function showProgressivePlan(segments = []) {
     const seen = new Set();
     progressivePlan = (Array.isArray(segments) ? segments : [])
       .filter(item => Number.isInteger(item?.order) && String(item?.objective || "").trim())
       .filter(item => !seen.has(item.order) && seen.add(item.order))
       .sort((a, b) => a.order - b.order)
-      .map(item => ({order: item.order, objective: String(item.objective).trim().slice(0, 120), state: "pending"}));
+      .map(item => ({order: item.order, objective: planLabel(item.objective), state: "pending"}));
     renderProgressivePlan();
     if (progressivePlan.length) {
       setStatus(isEn() ? "Lesson plan shown. The first segment is being prepared."
@@ -2859,7 +3222,9 @@
     return found;
   }
   function progressiveCheckpoint() {
-    return {scene: clone(scene), plan: clone(progressivePlan), guided: panel.classList.contains("is-guided-board")};
+    return {scene: clone(scene), plan: clone(progressivePlan),
+      deck: deck?.spoken ? clone(deck) : null, sentenceDeck: sentenceDeck ? clone(sentenceDeck) : null,
+      deckTitle, guided: panel.classList.contains("is-guided-board")};
   }
   function restoreProgressiveCheckpoint(checkpoint) {
     if (!checkpoint?.scene) return false;
@@ -2867,6 +3232,10 @@
     stopNarrationForEdit();
     scene = clone(checkpoint.scene);
     progressivePlan = clone(checkpoint.plan || []);
+    // The slide of the interrupted lesson comes back, not the one of the answer.
+    deck = checkpoint.deck ? clone(checkpoint.deck) : null;
+    deckTitle = checkpoint.deckTitle || deckTitle;
+    sentenceDeck = checkpoint.sentenceDeck ? {...clone(checkpoint.sentenceDeck), index: -1, word: -1} : null;
     panel.classList.toggle("is-guided-board", Boolean(checkpoint.guided));
     selectedId = "";
     renderScene();
@@ -2880,8 +3249,12 @@
     slideKind = "";
     flushDeckTimers();
     deck = null;
+    sentenceDeck = null;
+    showSentencePicture(null);
+    document.getElementById("boardSpokenTranscript")?.remove();
     lastConceptMap = null;
-    deckTitle = String(title || "").replace(/\s+/g, " ").trim().slice(0, 90);
+    deckTitle = String(title || "").replace(/\s+/g, " ").trim();
+    if (deckTitle.length > 90) deckTitle = `${deckTitle.slice(0, 88).replace(/\s+\S*$/, "")}…`;
     ensureContext();
     progressivePlan = [];
     renderProgressivePlan();
@@ -2958,6 +3331,8 @@
     narrateCourse,
     appendNarrationStep,
     appendIllustratedStep,
+    setSentencePlayback,
+    refreshSentencePicture,
     beginProgressiveLesson,
     presentProgressiveLesson,
     showProgressivePlan,

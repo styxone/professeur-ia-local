@@ -539,7 +539,17 @@ def generate_contextual_image(
                     "items": rich_items,
                 }
 
-    # 1. Optional raster photo/art engines when explicitly requested or configured with paid keys
+    # 1. Local ComfyUI + SDXL-Lightning 4-step photorealistic engine ($0.00, loopback-only)
+    if style == "photo":
+        try:
+            from . import lesson_images
+            local_photo = lesson_images.draw_request(title, context_text or question or title)
+            if local_photo:
+                return {**local_photo, "items": rich_items}
+        except Exception:
+            pass
+
+    # 1b. Optional remote raster photo/art engines when explicitly requested or configured with paid keys
     if allow_remote and style == "photo":
         raster = _call_openai_raster(title, context_text, language) or _call_gemini_raster(title, context_text, language)
         if raster:

@@ -691,8 +691,8 @@ html:where([data-read])[data-skin="aurora"] main > aside .ms-learn-shortcut { ba
 :where(html[data-read]) .ms-chip.is-for-you::before { color: var(--accent, var(--rd-t-teal)); }
 
 /* ---- from interactive-board.css ---- */
-:where(html[data-read]) .is-guided-board #boardSvg { background: var(--rd-sheet); }
-:where(html[data-read]) .interactive-board { --board-canvas: var(--rd-sheet); --board-island: var(--rd-sheet); --board-ink: var(--rd-sheet-ink); --board-muted: var(--rd-sheet-ink); --board-faint: var(--surface-raised); --board-accent: var(--rd-t-blue); --board-teal: var(--rd-s-teal); --board-line: var(--rd-sheet-line); --board-shadow: 0 0 16px var(--rd-veil); }
+:where(html[data-read]) .is-guided-board #boardSvg { background: #ffffff; }
+:where(html[data-read]) .interactive-board { --board-canvas: #ffffff; --board-island: var(--rd-sheet); --board-ink: var(--rd-sheet-ink); --board-muted: var(--rd-sheet-ink); --board-faint: var(--surface-raised); --board-accent: var(--rd-t-blue); --board-teal: var(--rd-s-teal); --board-line: var(--rd-sheet-line); --board-shadow: 0 0 16px var(--rd-veil); }
 :where(html[data-read]) .interactive-board button:focus-visible, :where(html[data-read]) .interactive-board input:focus-visible, :where(html[data-read]) .interactive-board select:focus-visible, :where(html[data-read]) .interactive-board summary:focus-visible, :where(html[data-read]) .interactive-board [tabindex]:focus-visible { outline: 3px solid var(--board-accent); }
 :where(html[data-read]) .board-heading-row p { color: var(--muted); }
 :where(html[data-read]) .board-live-badge { color: var(--accent-2); }
@@ -708,7 +708,7 @@ html:where([data-read])[data-skin="aurora"] main > aside .ms-learn-shortcut { ba
 :where(html[data-read]) .board-color-input { border: 1px solid var(--rd-sheet-line); background: var(--rd-sheet); }
 :where(html[data-read]) #boardTextValue { border: 1px solid var(--rd-sheet-line); background: var(--rd-sheet); color: var(--board-ink); }
 :where(html[data-read]) .board-canvas-island { border: 1px solid var(--board-line); background: var(--board-canvas); box-shadow: var(--board-shadow); }
-:where(html[data-read]) #boardSvg { background: var(--rd-sheet); }
+:where(html[data-read]) #boardSvg { background: #ffffff; }
 :where(html[data-read]) .board-element.is-selected .board-node-shape, :where(html[data-read]) .board-element.is-selected > rect, :where(html[data-read]) .board-element.is-selected > ellipse, :where(html[data-read]) .board-element.is-selected > circle { stroke: var(--rd-sheet-ink); }
 :where(html[data-read]) .board-canvas-help { color: var(--muted); }
 :where(html[data-read]) .board-narration-progress { background: var(--rd-sheet-2); }
@@ -794,7 +794,7 @@ html:where([data-read]) body #boardQuizMount #quizResults { background: var(--pa
 html:where([data-read]) body #boardQuizMount input[type=radio] { outline: 1px solid var(--edge); }
 :where(html[data-read]) #agentRoutingGrid .agent-routing-row { border-bottom: 1px solid var(--rd-line); }
 :where(html[data-read]) #interactiveBoard.is-guided-board #boardUnderstanding:not([hidden]) { background: var(--surface-raised); border: 1px solid var(--rd-line); }
-:where(html[data-read]) #interactiveBoard.is-guided-board #boardSvg { background: var(--rd-sheet); }
+:where(html[data-read]) #interactiveBoard.is-guided-board #boardSvg { background: #ffffff; }
 :where(html[data-read]) #interactiveBoard.is-guided-board #readerRoadmapDock { border-width: 1px; }
 :where(html[data-read]) #boardProgressivePlan.board-progressive-plan { color: var(--rd-sheet-ink); }
 :where(html[data-read]) #boardProgressivePlan li[data-state="active"] { color: var(--rd-st-blue); }
@@ -863,9 +863,10 @@ html[data-read] :is(.nav-ico, .brand-mark, .concept-icon, .mindmap-node-icon, .v
 html:is([data-read="sky"], [data-read="cream"], [data-read="sage"]) .nav-ico {
   background: #131b38; border-radius: .16rem; box-shadow: 0 0 0 .2rem #131b38; margin-inline: .2rem;
 }
-/* Lesson board: the sheet takes the colour of the theme; drawings keep their colours. */
-html[data-read] #interactiveBoard svg :is(rect, path, circle, ellipse, polygon):is([fill="#ffffff"], [fill="#fff"]) { fill: var(--rd-sheet); }
-html[data-read] #interactiveBoard svg text:is([fill="#64748b"], [fill="#94a3b8"], [fill="#888888"]) { fill: var(--rd-sheet-muted); }
+/* Lesson board: keep the teaching sheet pure white with high-contrast dark text in all themes; drawings keep their colours. */
+html[data-read] #interactiveBoard #boardSvg > rect:first-of-type,
+html[data-read] #interactiveBoard svg :is(rect, path, circle, ellipse, polygon):is([fill="#ffffff"], [fill="#fff"]) { fill: #ffffff; }
+html[data-read] #interactiveBoard svg text:is([fill="#64748b"], [fill="#94a3b8"], [fill="#888888"]) { fill: #334155; }
 /* Calm backgrounds (owner, 25 Dec 2026). Drawn as masks, so they take the colours of the theme in use. */
 .calm-backdrop { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: var(--calm-ink); -webkit-mask: var(--calm) center bottom / cover no-repeat; mask: var(--calm) center bottom / cover no-repeat; }
 .calm-backdrop[hidden] { display: none; }
@@ -907,3 +908,4 @@ html[data-read="sage"] :is(#boardQuizMount, #readerQuizBody, #quizResults, #quiz
 html[data-read="dusk"] :is(#boardQuizMount, #readerQuizBody, #quizResults, #quizQuestions, #boardQuizNavigation) { --accent: #ecbb85; }
 html[data-read] :is(#boardQuizMount, #readerQuizBody, #quizResults, #quizQuestions, #boardQuizNavigation) :is(button, button span) { background: var(--accent) !important; color: var(--accent-ink) !important; border-color: var(--accent) !important; }
 html[data-read] :is(p.learner, p.ms-learn-status, .turn p.learner) { color: var(--ink); }
+html[data-read] #interactiveBoard svg :is(.board-slide-card, .board-slide-text) text { fill: #0f172a; }

@@ -1102,6 +1102,8 @@ main:has(> #interactiveBoard.is-guided-board:not([hidden])) {
 }
 #boardProgressivePlan.board-progressive-plan::-webkit-scrollbar { display: none; }
 #boardProgressivePlan[hidden] { display: none; }
+/* Each step keeps its own room: long titles ran over the next one. */
+#boardProgressivePlan li { flex: 0 0 auto; list-style-position: inside; max-width: 32rem; overflow: hidden; text-overflow: ellipsis; }
 #boardProgressivePlan li[data-state="active"] { color: #1d4ed8; font-weight: 600; }
 #boardProgressivePlan li[data-state="done"] { color: #64748b; text-decoration: line-through; text-decoration-color: #cbd5e1; }
 
@@ -1128,3 +1130,156 @@ main:has(> #interactiveBoard.is-guided-board:not([hidden])) {
 .is-guided-board #boardNarrationCaption {
   padding-inline-end: min(44vw, 15.5rem) !important;
 }
+
+/* Agent 4 spoken sentence, independent of SVG geometry and avatar overlap. */
+#boardSpokenTranscript {
+  color: var(--ink, #0f172a);
+  background: var(--surface, #fff);
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: .75rem;
+  margin-block: .5rem;
+  padding: .65rem .9rem;
+  overflow-wrap: anywhere;
+}
+#boardSpokenTranscript .board-spoken-current {
+  font-size: clamp(1rem, 1.6vw, 1.35rem);
+  font-weight: 650;
+  line-height: 1.45;
+  margin: 0;
+  max-height: 6em;
+  overflow-y: auto;
+}
+#boardSpokenTranscript .is-current {
+  border-radius: .2em;
+  background: #0e7490;
+  color: #fff;
+}
+#boardSpokenTranscript .board-spoken-history {
+  max-height: 8rem;
+  overflow-y: auto;
+}
+#boardSpokenTranscript details { margin-top: .35rem; }
+html[data-read="neon"] #boardSpokenTranscript {
+  border-color: var(--line-strong);
+  box-shadow: 0 0 1rem var(--accent-glow);
+}
+
+/* Agent 4: restore white teaching canvas with high-contrast dark labels in all themes
+   (preserving the Neon shell, neon glow, existing icons and their colours). */
+html[data-read] .board-canvas-island,
+html[data-read] #boardSvg,
+html[data-read] .is-guided-board #boardSvg {
+  background: #ffffff;
+  background-color: #ffffff;
+}
+html[data-read="neon"] .board-canvas-island {
+  border-color: rgba(34, 211, 238, .45);
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, .18), 0 12px 32px rgba(2, 6, 23, .38);
+}
+html[data-read] #boardSvg :is(.board-slide-card, .board-slide-text) text {
+  fill: #0f172a;
+}
+
+/* Keep the avatar's name/status cleanly above its buttons without overlap. */
+#boardAvatarMount #professorAvatarDock .avatar-stage {
+  overflow: hidden;
+}
+#boardAvatarMount #professorAvatarDock .avatar-meta {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .28rem;
+  padding-top: .35rem;
+}
+#boardAvatarMount #professorAvatarDock .avatar-state-badge {
+  display: block !important;
+  flex: none;
+  width: 100%;
+  max-width: 100%;
+  text-align: center;
+  margin-bottom: 0;
+  padding-inline: .25rem;
+  line-height: 1.25;
+}
+#boardAvatarMount #professorAvatarDock .avatar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: 100%;
+  gap: .25rem;
+}
+/* Agent 3: the picture of the passage beside the white drawing, same height, never taller than
+   the board. The drawing keeps the whole width when the passage has no picture. */
+#interactiveBoard.is-guided-board #boardNarrationFigure {
+  background: #ffffff;
+  border: 1px solid rgba(34, 211, 238, .35);
+  border-radius: .75rem;
+  padding: .5rem;
+  overflow: hidden;
+}
+#interactiveBoard.is-guided-board #boardNarrationFigure:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+#interactiveBoard.is-guided-board #boardNarrationFigure img {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  border-radius: .5rem;
+}
+#interactiveBoard.is-guided-board #boardNarrationFigure figcaption {
+  flex: 0 0 auto;
+  color: #475569;
+  font-size: .78rem;
+}
+@media (min-width: 920px) {
+  #interactiveBoard.is-guided-board .board-canvas-column:has(#boardNarrationFigure:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+    gap: .3rem .75rem;
+  }
+  #interactiveBoard.is-guided-board .board-canvas-column:has(#boardNarrationFigure:not([hidden])) > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 919px) {
+  #interactiveBoard.is-guided-board #boardNarrationFigure:not([hidden]) { flex: 0 1 34%; min-height: 0; }
+}
+
+/* The spoken transcript already shows the sentence, word by word: the older caption stays in the
+   page for assistive tools and lesson timing, without writing the same sentence twice. */
+#interactiveBoard.is-guided-board .board-canvas-column:has(#boardSpokenTranscript) #boardNarrationCaption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  max-height: 1px !important;
+  margin: -1px;
+  padding: 0 !important;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#interactiveBoard.is-guided-board #boardSpokenTranscript { flex: 0 0 auto; margin-block: .1rem; }
+
+/* Same margin on both sides: the last heading option touched the edge of the screen. */
+#interactiveBoard.is-guided-board:has(#professorAvatarDock:not([hidden])) { padding-inline-end: 1.25rem !important; }
+
+/* Earlier sentences scroll inside two lines: the drawing keeps its size while the lesson goes on. */
+#interactiveBoard.is-guided-board #boardSpokenTranscript .board-spoken-history { height: 1.5rem; max-height: 1.5rem; }
+#interactiveBoard.is-guided-board #boardSpokenTranscript .board-spoken-current { min-height: 2.9em; }
+#interactiveBoard.is-guided-board #boardSpokenTranscript .board-spoken-current { padding-block-end: .15rem; }
+#interactiveBoard.is-guided-board #boardSpokenTranscript .board-spoken-history :is(p, summary) {
+  margin: 0;
+  padding-block: 0;
+  line-height: 1.5rem;
+  font-size: .95rem;
+  font-weight: 400;
+}
+#interactiveBoard.is-guided-board #boardSpokenTranscript .board-spoken-history details { margin: 0; padding: 0; border: 0; }

@@ -107,3 +107,17 @@
 #studentWelcome h2{letter-spacing:normal}
 #studentWelcome h1,#studentWelcome h2,#studentWelcome p{overflow-wrap:normal}
 @media(max-width:860px){#studentWelcome .wl-main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}}
+/* Owner 27 Dec 2026: the profile creation screens use the Néon futuriste look, whatever theme the app has. */
+#studentWelcome{--bg:#05060f;--panel:rgba(14,18,36,.82);--line:#2b2f5a;--ink:#eef1ff;--soft:#a9b0d6;--mint:#22d3ee;--mint-bg:rgba(34,211,238,.12);--pink:#f472b6;
+  background:radial-gradient(ellipse 70% 50% at 15% 0,rgba(124,92,255,.28),transparent 70%),radial-gradient(ellipse 60% 45% at 95% 100%,rgba(34,211,238,.18),transparent 70%),#05060f}
+#studentWelcome::backdrop{background:#05060f}
+#studentWelcome header{border-bottom-color:rgba(139,108,255,.25);backdrop-filter:blur(10px);background:rgba(10,13,30,.55)}
+#studentWelcome .logo{background:linear-gradient(135deg,#7c5cff,#22d3ee);color:#fff;box-shadow:0 0 18px rgba(124,92,255,.55)}
+#studentWelcome .prof{background:radial-gradient(ellipse 90% 45% at 30% 0,rgba(124,92,255,.45),transparent),radial-gradient(ellipse 80% 50% at 90% 100%,rgba(34,211,238,.28),transparent),#080a1c;border-right-color:rgba(139,108,255,.25)}
+#studentWelcome .faces img{border-color:#8b6cff;box-shadow:0 0 34px rgba(124,92,255,.55),0 0 0 6px rgba(34,211,238,.12)}
+#studentWelcome h1{background:linear-gradient(90deg,#eef1ff,#c4b5fd 55%,#67e8f9);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}
+#studentWelcome .opt span,#studentWelcome .field input,#studentWelcome button{backdrop-filter:blur(8px)}
+#studentWelcome .opt input:checked+span{box-shadow:inset 0 0 0 1px var(--mint),0 0 18px rgba(34,211,238,.25)}
+#studentWelcome .go{background:linear-gradient(100deg,#7c5cff,#22d3ee);color:#fff;box-shadow:0 0 22px rgba(124,92,255,.5)}
+#studentWelcome .track i{background:linear-gradient(90deg,#7c5cff,#22d3ee);box-shadow:0 0 10px rgba(34,211,238,.6)}
+#studentWelcome .week div.on{background:linear-gradient(135deg,#7c5cff,#22d3ee);color:#fff}

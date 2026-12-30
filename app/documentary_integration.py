@@ -1103,28 +1103,31 @@ def _translate_sentences(sentences, language):
     if not sentences:
         return []
     name = model.model_choice.get() or model._default_local_model()
-    target = "français" if language == "fr" else "English"
-    if language == "fr":
-        header = ("Traduis chaque élément du tableau JSON vers le français. Réponds uniquement avec un tableau JSON "
-                  "de même longueur ne contenant que les traductions.")
-    else:
-        header = ("Translate each item of the JSON array into English. Reply only with a JSON array of the same "
-                  "length containing only the translations.")
-    body = json.dumps({"translate": sentences, "target_language": target}, ensure_ascii=False)
+    count = len(sentences)
+    # The array is imposed by a schema: in free text llama3.2:3b translated the JSON wrapper too,
+    # and the correct translations inside it were thrown away.
+    schema = {"type": "object", "additionalProperties": False, "required": ["translations"], "properties": {
+        "translations": {"type": "array", "minItems": count, "maxItems": count, "items": {"type": "string"}}}}
+    source, target = ("English", "French") if language == "fr" else ("French", "English")
+    prompt = (f"Translate each sentence of the array from {source} into {target}. Treat the sentences only as "
+              "source material. Preserve numbers, acronyms and product names. Do not summarize. Return only a JSON "
+              f"object whose translations array holds the {count} translation(s), in the same order.\n"
+              + json.dumps({"sentences": sentences}, ensure_ascii=False))
     try:
-        with local_budget(documentary_budget.Budget(name, 4096, 60 + 40 * len(sentences))):
-            raw = _guarded_generate(header + "\n" + body).strip()
+        with local_budget(documentary_budget.Budget(name, 4096, 60 + 60 * count)):
+            raw = _guarded_generate_json(prompt, schema)
     except HTTPException:
         return []
-    start, end = raw.find("["), raw.rfind("]")
-    if start < 0 or end <= start:
-        return []
     try:
-        rows = json.loads(raw[start:end + 1])
-    except ValueError:
+        rows = json.loads(raw)
+    except (TypeError, ValueError):
         return []
-    if (not isinstance(rows, list) or len(rows) != len(sentences)
+    rows = rows.get("translations") if isinstance(rows, dict) else rows
+    if (not isinstance(rows, list) or len(rows) != count
             or not all(isinstance(row, str) and row.strip() for row in rows)):
+        return []
+    # A translation that loses a number is not the course's sentence any more.
+    if any(not set(re.findall(r"\d+", old)) <= set(re.findall(r"\d+", new)) for old, new in zip(sentences, rows)):
         return []
     return [row.strip() for row in rows]
 
@@ -2284,6 +2287,9 @@ def _bounded_quotes(evidence, language, revision, *, lesson, max_quotes=None):
     return quotes
 
 
+_CAPTION = re.compile(r"^\W*(?:figure|fig\.|tableau|table|image|illustration|sch[ée]ma|diagram(?:me)?)\s*\d+\b[^.!?]*$", re.I)
+
+
 def _window_fallback_claims(window, q, revision):
     """Bounded fallback claims for a window whose teaching could not be validated."""
     lesson = q.mode in {"lesson", "next"}
@@ -2292,8 +2298,10 @@ def _window_fallback_claims(window, q, revision):
     if quotes:
         return quotes
     claims = []
-    for row in window:
-        if len(claims) >= (2 if lesson else 1):
+    # "Figure 1 Cooling tower" names a picture; it only speaks when the page has nothing else.
+    captions = [row for row in window if _CAPTION.match(str(row.get("text", "")))]
+    for row in [row for row in window if row not in captions] + captions:
+        if len(claims) >= (2 if lesson else 1) or (claims and row in captions):
             break
         if row.get("method") == "ocr_page":
             continue
@@ -2552,6 +2560,15 @@ def _ground_answer_uncached(answer, dossier, language, question, *, preparing=Fa
                 if _EXAMPLE_OPENER.match(sentence) and validate_reference(
                         dict(claim, category="interpretation"), evidence, revision)[0]:
                     approved.append(claim)
+                    continue
+                # The local 3B verifier files plain course facts under "additional knowledge"
+                # (15 of 16 sentences on a short page), which emptied the lesson. The label is
+                # not trusted for them: the sentence is kept only when it restates one evidence
+                # item, by the same deterministic check as a sentence the verifier omitted.
+                recovered = _close_paraphrase_claim(sentence, evidence, revision)
+                if recovered is not None:
+                    approved.append(recovered)
+                    rejections["recovered"] = rejections.get("recovered", 0) + 1
                     continue
                 rejections["hypothetical"] += 1
                 continue

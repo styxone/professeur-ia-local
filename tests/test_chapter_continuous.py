@@ -34,6 +34,8 @@ def test_chapter_scenes_continuous_then_questions_then_quiz():
                 page = browser.new_page(base_url=f"http://127.0.0.1:{port}")
                 page.goto("/")
                 page.wait_for_function("Boolean(window.ProfesseurBoard)")
+                # The page restores the last session while it starts, and that closes an open board.
+                expect(page.locator("#documents")).to_be_enabled(timeout=20000)
                 recap = page.evaluate("""() => chapterRecap({language: "fr", visual: {
                     items: [
                         {label: "Extrait 1", detail: "Générique"},

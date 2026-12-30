@@ -4,17 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Professeur IA local</title>
-  <link rel="stylesheet" href="/assets/study.css?v=video-avatar-1">
+  <link rel="stylesheet" href="/assets/study.css?v=lesson-images-1">
   <script src="/assets/particle-drift.js?v=reading-themes-1" defer></script>
   <script src="/assets/anime-professor.js?v=originkit-v33" defer></script>
   <script src="/assets/onboarding-tour.js?v=reading-themes-1" defer></script>
   <script src="/assets/welcome/welcome.js?v=welcome-1" defer></script>
   <script src="/assets/video-avatar.js?v=video-avatar-2" defer></script>
-  <script src="/assets/study.js?v=reading-themes-1" defer></script>
-  <link rel="stylesheet" href="/assets/interactive-board.css?v=agent4-2">
-  <link rel="stylesheet" href="/assets/welcome/welcome.css?v=welcome-3">
-  <link rel="stylesheet" href="/assets/reading-themes.css?v=reading-themes-1">
-  <script src="/assets/interactive-board.js?v=video13-2" defer></script>
+  <script src="/assets/study.js?v=tablet-1" defer></script>
+  <link rel="stylesheet" href="/assets/interactive-board.css?v=lesson-images-5">
+  <link rel="stylesheet" href="/assets/welcome/welcome.css?v=welcome-neon-1">
+  <link rel="stylesheet" href="/assets/reading-themes.css?v=lesson-images-1">
+  <link rel="stylesheet" href="/assets/neon-theme.css?v=neon-1">
+  <link rel="stylesheet" href="/assets/tablet.css?v=tablet-1" media="(pointer: coarse) and (min-width: 600px)">
+  <script src="/assets/interactive-board.js?v=tablet-1" defer></script>
   <script src="/assets/interactive-board-adapter.js" defer></script>
 </head>
 <body>
@@ -81,6 +83,12 @@
         </span>
       </a>
     </div>
+    <form id="globalCourseSearch" class="global-course-search" role="search" title="Chercher un cours dans tous les sites à la fois">
+      <label class="sr" for="globalCourseQuery" data-en="Search every course site">Chercher un cours sur tous les sites</label>
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#book-open"></use></svg>
+      <input id="globalCourseQuery" type="search" maxlength="200" autocomplete="off" placeholder="Chercher un cours partout (ex. SQL)">
+      <button type="submit" class="primary" data-en="Search">Chercher</button>
+    </form>
     <div class="top-controls">
       <div class="hud-pill" aria-hidden="true">
         <span class="hud-dot"></span>
@@ -98,6 +106,7 @@
       <label class="theme-picker">
         <span class="sr" data-en="Theme">Thème</span>
         <select id="themeSelect" aria-label="Thème visuel">
+          <option value="neon" data-en="💠 Futuristic Neon">💠 Néon futuriste</option>
           <option value="aurora" data-en="🌌 Northern Lights">🌌 Aurore boréale</option>
           <option value="originkit" data-en="✨ OriginKit Academy">✨ OriginKit Academy</option>
           <option value="emerald" data-en="Emerald Studio">Emerald Studio</option>
@@ -159,6 +168,14 @@
         <button id="openNovaSavo" type="button" class="ms-learn-shortcut novasavo-learn-shortcut" title="NovaSavo — Cours gratuits & Certificats">
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg?v=2#graduation"></use></svg>
           <span data-en="NovaSavo">NovaSavo</span>
+        </button>
+        <button id="openAlison" type="button" class="ms-learn-shortcut site-learn-shortcut" data-course-site="alison" title="Alison — cours gratuits (ouverts sur le site Alison)">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#globe"></use></svg>
+          <span>Alison</span>
+        </button>
+        <button id="openCursa" type="button" class="ms-learn-shortcut site-learn-shortcut" data-course-site="cursa" title="Cursa — cours d’informatique gratuits (ouverts sur le site Cursa)">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#monitor"></use></svg>
+          <span>Cursa</span>
         </button>
       </div>
       <form id="linkForm">
@@ -245,6 +262,14 @@
         <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg?v=2#graduation"></use></svg>
         <span data-en="NovaSavo">NovaSavo</span>
       </button>
+      <button id="navAlison" type="button" class="nav-course-site" data-course-site="alison" aria-pressed="false" title="Alison — cours gratuits (ouverts sur le site Alison)">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#globe"></use></svg>
+        <span>Alison</span>
+      </button>
+      <button id="navCursa" type="button" class="nav-course-site" data-course-site="cursa" aria-pressed="false" title="Cursa — cours d’informatique gratuits (ouverts sur le site Cursa)">
+        <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/course-icons.svg#monitor"></use></svg>
+        <span>Cursa</span>
+      </button>
     </nav>
     <section id="reader" class="workspace pdf-reader" hidden aria-label="Lecteur de document">
       <div class="reader-toolbar">
@@ -260,6 +285,7 @@
         <select id="pdfZoom" title="Zoom"><option value="fit" data-en="Fit width">Ajuster</option><option>125 %</option><option>150 %</option><option>200 %</option></select>
         <button id="studyTimer" type="button" title="Démarrer le minuteur" aria-label="Démarrer le minuteur"><span class="rm-ico" aria-hidden="true">⏱️</span><span class="rm-lbl" data-en="Start timer">Démarrer le minuteur</span></button>
         <output id="studyElapsed" hidden></output>
+        <button id="quickNoteBtn" type="button" class="quick-note-btn" title="Noter quelque chose sur cette page" aria-label="Noter"><span class="rm-ico" aria-hidden="true">📝</span><span class="rm-lbl" data-en="Note">Noter</span></button>
         <button id="focusCourseBtn" type="button" class="focus-course-btn" aria-pressed="false" title="Mode grand écran" aria-label="Mode grand écran"><span class="rm-ico" aria-hidden="true">⛶</span><span class="rm-lbl" data-en="Course focus">Mode grand écran</span></button>
         <button id="pdfDownload" type="button" title="Télécharger le PDF" aria-label="Télécharger le PDF"><span class="rm-ico" aria-hidden="true">⬇️</span><span class="rm-lbl" data-en="Download PDF">Télécharger le PDF</span></button>
       </div>
@@ -269,6 +295,7 @@
         <button id="readerContinueBtn" type="button" class="primary" title="Continuer le cours" aria-label="Continuer le cours"><span class="rm-ico" aria-hidden="true">▶️</span><span class="rm-lbl" data-en="Continue course ▶">Continuer le cours ▶</span></button>
         <button id="readerNextStepBtn" type="button" title="Étape suivante" aria-label="Étape suivante"><span class="rm-ico" aria-hidden="true">⏭️</span><span class="rm-lbl" data-en="Next step ⏭">Étape suivante</span></button>
         <button id="readerQuizBtn" type="button" title="Quiz du chapitre" aria-label="Quiz du chapitre"><span class="rm-ico" aria-hidden="true">📝</span><span class="rm-lbl" data-en="Chapter quiz">Quiz du chapitre</span></button>
+        <button id="readerImagesBtn" type="button" hidden title="Préparer les images de tout le cours sur cet ordinateur" aria-label="Préparer les images"><span class="rm-ico" aria-hidden="true">🖼️</span><span class="rm-lbl" id="readerImagesLabel">Préparer les images</span></button>
         <button id="readerShowRoadmapBtn" type="button" title="Sommaire du cours" aria-label="Sommaire du cours"><span class="rm-ico" aria-hidden="true">🗺️</span><span class="rm-lbl" data-en="Outline">Sommaire</span></button>
         <button id="readerOpenCloudLabBtn" type="button" class="cloud-lab-btn" title="Pratiquer dans Azure Labo Practice, guidé par le professeur" aria-label="Azure Labo Practice"><span class="rm-ico" aria-hidden="true">🧪</span><span class="rm-lbl" data-en="Azure Lab Practice">Azure Labo Practice</span></button>
       </div>
@@ -320,12 +347,16 @@
           <strong id="readerYoutubeTitle" data-en="YouTube video in Professeur IA">▶ Vidéo YouTube sur Professeur IA</strong>
           <div class="actions">
             <button id="readerYoutubeSwitchAiBtn" type="button" class="primary" hidden data-en="🤖 Switch to AI course">🤖 Suivre avec Professeur IA</button>
+            <button id="readerYoutubeNoteBtn" type="button" title="Noter ce moment de la vidéo" data-en="📝 Note this moment">📝 Noter ce moment</button>
+            <button id="readerYoutubePauseBtn" type="button" title="Mettre la vidéo en pause ou la reprendre" data-en="⏸ Pause">⏸ Pause</button>
+            <button id="readerYoutubeEnlargeBtn" type="button" aria-pressed="false" title="Agrandir la vidéo sur toute la page" data-en="⤢ Enlarge">⤢ Agrandir</button>
+            <button id="readerYoutubeFullscreenBtn" type="button" title="Mettre la vidéo en plein écran" data-en="⛶ Full screen">⛶ Plein écran</button>
             <a id="readerYoutubeExtLink" class="ms-card-link" data-external-youtube="1" target="_blank" rel="noopener noreferrer" data-en="Open on YouTube ↗">Ouvrir sur YouTube ↗</a>
             <button id="closeReaderYoutubeBtn" type="button" data-en="Close">✕ Fermer</button>
           </div>
         </div>
         <div class="reader-youtube-frame-box">
-          <iframe id="readerYoutubeIframe" title="Lecteur YouTube intégré" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+          <iframe id="readerYoutubeIframe" title="Lecteur YouTube intégré" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
         </div>
       </section>
       <div class="reader-page" id="readerPageStage"><img id="pdfImage" alt="" hidden><div id="pdfText" hidden></div></div>
@@ -476,6 +507,10 @@
         <button id="continueLesson" type="button" data-en="Continue the lesson" hidden>Continuer la leçon</button>
       </section>
       <section id="cards" class="panel" hidden>
+        <div class="feature-hero feature-hero--cards">
+          <h2 data-en="Review just what you need, right on time.">Révisez juste ce qu’il faut, au bon moment.</h2>
+          <p data-en="Each card comes back just before you would forget it. Space shows the answer, 1 to 4 rates it.">Chaque fiche revient juste avant que vous l’oubliiez. Espace affiche la réponse, 1 à 4 la note.</p>
+        </div>
         <div class="cards-coverage-card">
           <div class="coverage-head">
             <span data-en="Overall syllabus coverage">Couverture globale du programme</span>
@@ -519,6 +554,10 @@
         </details>
       </section>
       <section id="summaryPane" class="panel" hidden>
+        <div class="feature-hero feature-hero--summary">
+          <h2 data-en="The whole course, the essentials in minutes.">Tout le cours, l’essentiel en quelques minutes.</h2>
+          <p data-en="Professeur IA condenses your course into clear sections, with the pages it used.">Professeur IA condense votre support en sections claires, avec les pages utilisées.</p>
+        </div>
         <div class="summary-head-bar">
           <h2 data-en="Summary">Résumé</h2>
           <div class="summary-controls">
@@ -581,6 +620,10 @@
         <button id="stopPodcast" data-en="Stop audio">Arrêter la lecture</button>
       </section>
       <section id="notesPane" class="panel notes-panel" hidden>
+        <div class="feature-hero feature-hero--notes">
+          <h2 data-en="Your notebook, always saved.">Votre cahier, toujours enregistré.</h2>
+          <p data-en="Your notes save themselves as you type. “📝 Note” in the lesson or a video adds the page or the exact moment.">Vos notes s’enregistrent toutes seules pendant que vous écrivez. « 📝 Noter » pendant la leçon ou une vidéo ajoute la page ou le moment exact.</p>
+        </div>
         <div class="notes-topbar">
           <select id="noteSelector" aria-label="Mes notes"></select>
           <div class="notes-topbar-actions">
@@ -613,6 +656,7 @@
           <button type="button" class="tpl-chip" data-note-tpl="article" data-en="Article reading">Lecture d’article</button>
           <button type="button" class="tpl-chip" data-note-tpl="cornell" data-en="Cornell method">Méthode Cornell</button>
         </div>
+        <div id="noteBookmarks" class="note-bookmarks" hidden></div>
         <textarea id="noteContent" class="note-editor" rows="12" maxlength="40000" placeholder="Prenez vos notes ici… (Astuce : utilisez « Terme : Définition » ou « Q: … / R: … » pour créer des fiches automatiquement)"></textarea>
         <div class="actions notes-footer">
           <button id="saveNoteBtn" type="button" class="primary" data-en="Save note">Enregistrer la note</button>
@@ -620,6 +664,7 @@
           <button id="printNoteBtn" type="button" data-en="Print / PDF">🖨️ Imprimer / PDF</button>
           <button id="deleteNoteBtn" type="button" class="danger" data-en="Delete note" hidden>Supprimer</button>
           <span id="noteStatus" role="status"></span>
+          <span id="noteWordCount" class="note-word-count"></span>
         </div>
       </section>
       <section id="mindmap" class="panel" hidden>
@@ -1181,6 +1226,20 @@
       <iframe id="cloudbenchFrame" class="cloudbench-iframe" title="Azure Labo Practice"></iframe>
     </div>
   </section>
+  <dialog id="globalSearchDialog" class="course-mode-dialog global-search-dialog" aria-labelledby="globalSearchTitle">
+    <div class="mindmap-dialog-header">
+      <h2 id="globalSearchTitle" data-en="Search every course site">Chercher un cours sur tous les sites</h2>
+      <button id="closeGlobalSearch" type="button" data-en="Close">Fermer</button>
+    </div>
+    <form id="globalSearchDialogForm" class="ms-learn-search global-search-form" role="search">
+      <label class="sr" for="globalSearchDialogQuery" data-en="Course to search">Cours à chercher</label>
+      <input id="globalSearchDialogQuery" type="search" maxlength="200" autocomplete="off">
+      <button type="submit" class="primary" data-en="Search">Chercher</button>
+    </form>
+    <div id="globalSearchFilters" class="ms-learn-chips global-search-filters" role="group" aria-label="Filtrer par site"></div>
+    <p id="globalSearchStatus" class="ms-learn-meta global-search-status" role="status" aria-live="polite"></p>
+    <div id="globalSearchResults" class="global-search-results"></div>
+  </dialog>
   <dialog id="courseModeDialog" class="course-mode-dialog" aria-labelledby="courseModeTitle">
     <div class="mindmap-dialog-header">
       <h2 id="courseModeTitle" data-en="Watch video or study with AI?">Vidéo YouTube ou cours avec l’IA ?</h2>
@@ -1193,7 +1252,7 @@
     </div>
     <div id="courseVideoPlayerWrap" class="course-video-player-wrap" hidden>
       <div class="course-video-frame-box">
-        <iframe id="courseVideoIframe" title="Cours vidéo YouTube" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+        <iframe id="courseVideoIframe" title="Cours vidéo YouTube" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
       </div>
       <div class="actions course-video-actions">
         <a id="courseVideoExtLink" class="ms-card-link" data-external-youtube="1" target="_blank" rel="noopener noreferrer" data-en="Open on YouTube ↗">Ouvrir sur YouTube ↗</a>
@@ -1231,6 +1290,18 @@
       <button id="closeIllustration" class="mindmap-window mindmap-restore" data-en="Close">Fermer</button>
     </div>
     <div id="illustrationDialogBody"></div>
+  </dialog>
+  <dialog id="quickNoteDialog" class="quick-note-dialog" aria-labelledby="quickNoteTitle">
+    <form method="dialog" id="quickNoteForm">
+      <h2 id="quickNoteTitle" data-en="📝 Note">📝 Noter</h2>
+      <p id="quickNoteWhere" class="quick-note-where"></p>
+      <textarea id="quickNoteText" rows="4" maxlength="4000" placeholder="Ce que vous voulez retenir…"></textarea>
+      <p class="quick-note-hint" data-en="Saved in “📝 My reading notes”. A click on the marker brings you back here.">Enregistré dans « 📝 Mes notes de lecture ». Un clic sur le repère vous ramène ici.</p>
+      <div class="actions">
+        <button id="quickNoteSave" type="submit" value="save" class="primary" data-en="Save">Enregistrer</button>
+        <button type="submit" value="cancel" data-en="Cancel">Annuler</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="mindmapDialog" aria-labelledby="mindmapDialogTitle">
     <div class="mindmap-dialog-header">

@@ -18,7 +18,7 @@ from urllib.parse import urljoin, urlsplit
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, SecretStr, StrictBool
 
-from . import comptia, course_preparation, course_source, credentials, core, diagnostics, gemini_live, kokoro_tts, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, supertonic3_voice, supertonic_voice, updater, voice_consent, voice_fallback, web_study
+from . import comptia, course_preparation, course_sites, course_source, credentials, core, diagnostics, gemini_live, kokoro_tts, learn_import, learning, media, model, novasavo, open_courses, profile_badges, remote_tts, servicenow, storage, study_store as store, supertonic3_voice, supertonic_voice, updater, voice_consent, voice_fallback, web_study
 
 router = APIRouter()
 
@@ -340,6 +340,99 @@ def learn_open_courses(
     )
 
 
+@router.get("/learn/sites")
+def learn_sites(
+    site: Literal["alison", "cursa"],
+    q: str = Query(default="", max_length=200),
+    language: Literal["fr", "en"] = "fr",
+):
+    result = course_sites.query_site_courses(site, q, limit=300)
+    return {**course_sites.site_info(site, language), **result, "search_url": course_sites.search_link(site, q)}
+
+
+def _search_all_microsoft(q, language):
+    catalog, _, stale = learn_import.load_catalog(
+        language,
+        storage.DB_PATH.parent,
+        lambda url: fetch_json_page(url, {learn_import.HOST}),
+    )
+    result = learn_import.query_catalog(catalog, q=q, page=1, page_size=30, imported_routes=_imported_learn_routes())
+    items = [{**item, "provider": "microsoft", "provider_name": "Microsoft Learn"} for item in result["items"]]
+    return {"total": result["total"], "items": items, "stale": stale}
+
+
+def _search_all_open(q, provider):
+    result = open_courses.query_open_courses(provider=provider, q=q, page=1, page_size=30, imported_keys=_imported_open_keys())
+    return {"total": result["total"], "items": result["items"]}
+
+
+def _search_all_novasavo(q):
+    result = novasavo.search_catalog(query=q)
+    items = [{**item, "provider": "novasavo", "provider_name": "NovaSavo"} for item in (result.get("items") or [])[:30]]
+    return {"total": len(result.get("items") or []), "items": items, "source": result.get("source", "")}
+
+
+def _search_all_sites(q, site, language):
+    result = course_sites.query_site_courses(site, q, limit=30)
+    info = course_sites.site_info(site, language)
+    items = [{**item, "provider": site, "provider_name": info["name"]} for item in result["items"]]
+    return {"total": result["total"], "items": items, "home": info["home"], "note": info["note"],
+            "search_url": course_sites.search_link(site, q)}
+
+
+def _search_all_library(q):
+    items = [
+        {"provider": "library", "provider_name": "Professeur IA", "title": row["name"], "imported_id": row["id"], "pages": row.get("pages")}
+        for row in storage.list_documents() if course_sites.matches(row.get("name") or "", q)
+    ]
+    return {"total": len(items), "items": items[:30]}
+
+
+_SEARCH_ALL_POOL = None
+
+
+@router.get("/learn/search-all")
+def learn_search_all(
+    q: str = Query(min_length=1, max_length=200),
+    language: Literal["fr", "en"] = "fr",
+):
+    """One search over every course source: the user's own courses, Microsoft Learn, Google, AWS,
+    CompTIA, open documentation, NovaSavo, Alison and Cursa. A source that fails or is too slow is
+    reported in `errors` and the others are still returned."""
+    global _SEARCH_ALL_POOL
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+
+    q = q.strip()
+    if not q:
+        raise HTTPException(422, "Recherche vide.")
+    if _SEARCH_ALL_POOL is None:
+        _SEARCH_ALL_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="search-all")
+    jobs = {
+        "library": lambda: _search_all_library(q),
+        "microsoft": lambda: _search_all_microsoft(q, language),
+        "google": lambda: _search_all_open(q, "google"),
+        "aws": lambda: _search_all_open(q, "aws"),
+        "comptia": lambda: _search_all_open(q, "comptia"),
+        "open": lambda: _search_all_open(q, "open"),
+        "novasavo": lambda: _search_all_novasavo(q),
+        "alison": lambda: _search_all_sites(q, "alison", language),
+        "cursa": lambda: _search_all_sites(q, "cursa", language),
+    }
+    futures = {key: _SEARCH_ALL_POOL.submit(job) for key, job in jobs.items()}
+    deadline = time.monotonic() + 15
+    groups, errors = [], {}
+    for key, future in futures.items():
+        try:
+            groups.append({"platform": key, **future.result(timeout=max(0.1, deadline - time.monotonic()))})
+        except FutureTimeout:
+            errors[key] = "timeout"
+            groups.append({"platform": key, "total": 0, "items": []})
+        except Exception as exc:  # one source down must not hide the others
+            errors[key] = str(getattr(exc, "detail", "") or exc)[:160]
+            groups.append({"platform": key, "total": 0, "items": []})
+    return {"query": q, "total": sum(g["total"] for g in groups), "groups": groups, "errors": errors}
+
+
 @router.get("/learn/videos")
 def learn_videos(
     q: str = Query(min_length=2, max_length=160),
@@ -612,6 +705,7 @@ def settings():
     }
     return {"models": models, "default_model": model._default_local_model() if models else "llama3.2:3b",
             "progressive_lessons": os.getenv("PROFESSEUR_DOCUMENTARY_INTEGRATION") == "1",
+            "lesson_images": os.getenv("PROFESSEUR_LESSON_IMAGES") == "1",
             "voices": voices, "online": online, "google_search": web_study.google_enabled(), "gemini_read_aloud": online["gemini"],
             "edge_tts": remote_tts.edge_available(),
             "edge_voices": [{"id": vid, "label": lbl} for vid, lbl in remote_tts.EDGE_VOICES],
@@ -1109,10 +1203,17 @@ def podcast(q: Podcast):
     else:
         passages = learning.materials(doc["chunks"])
     word_budget = {"short": 240, "medium": 480, "long": 760}[q.duration]
+    # Owner (27 Dec): the podcast was "pas waouh". Two named hosts, one line each, so the player
+    # can give each host its own voice and show the talk as a conversation.
+    host_a, host_b = ("Emma", "Leo") if str(q.language).lower().startswith("en") else ("Léa", "Hugo")
     task = (
-        "Écris un dialogue vivant à deux intervenants pour un podcast pédagogique. "
-        "Utilise des phrases courtes, des transitions naturelles, des pauses clairement marquées "
-        "et évite les tournures répétitives, les sigles inexpliqués et les propos non étayés."
+        f"Écris un dialogue vivant entre deux animateurs de podcast pédagogique, {host_a} et {host_b}. "
+        f"Chaque réplique tient sur une seule ligne et commence par le prénom suivi de deux-points "
+        f"(« {host_a} : … » puis « {host_b} : … »), en alternant. {host_a} accroche l'auditeur, pose les "
+        f"questions qu'un étudiant se pose et relance ; {host_b} explique simplement avec des exemples "
+        "concrets tirés du cours. Commence par une accroche qui donne envie d'écouter, avance notion par "
+        "notion, et termine par les trois points à retenir. Phrases courtes, ton chaleureux et naturel, "
+        "pas de didascalies ni de bruitages, pas de sigles inexpliqués, rien qui ne soit dans le cours."
         if q.format == "podcast"
         else "Écris un cours audio clair avec une introduction, des explications progressives, "
              "des exemples concrets, des pauses naturelles et une récapitulation."

@@ -9,7 +9,7 @@ from urllib.parse import quote_plus, urljoin, urlsplit, urlunsplit
 
 from fastapi import HTTPException
 
-from . import comptia
+from . import comptia, learn_import
 
 OPEN_COURSE_HOSTS = {
     "web.dev",
@@ -919,7 +919,7 @@ def query_open_courses(*, provider="all", q="", kind="all", level="", page=1, pa
                 item["title"], item["summary"], item["provider_name"],
                 *item["products"], *item["roles"], *item["levels"],
             ]))
-            if any(tok not in haystack for tok in tokens):
+            if any(not learn_import.token_in(tok, haystack) for tok in tokens):
                 continue
         filtered.append(item)
 

@@ -1643,7 +1643,7 @@ def generate(prompt, schema=None):
 def _marked_lease(lease_cm, interactive):
     """Enter a model lease; a learner (P0) call is marked busy until it is released."""
     if interactive:
-        resource_manager.interactive_started()
+        resource_manager.interactive_started(local_model=True)
     try:
         with lease_cm as lease:
             yield lease

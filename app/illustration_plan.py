@@ -5,7 +5,8 @@ the course, nothing invented, complete readable sentences on the board, a board 
 documented slide. These extractors therefore read only course sentences and return
 structures whose every label is a verbatim span of the sentence it comes from (with its
 offsets). No extractor creates a directed arrow, except E5 between steps whose ordinal
-marker ("d'abord", "puis", "then"…) is itself in the cited text.
+marker ("d'abord", "puis", "then"…) is itself in the cited text. The
+sentence storyboard also maps explicit affirmative source-action-target clauses.
 
 E1 definition, E2 enumeration, E3 state set, E4 contrast, E5 sequence, E6 role -> scope,
 E7 condition / qualifier. FR and EN. Pure functions, no model call, no I/O.
@@ -352,6 +353,36 @@ def _top_level_items(fragment):
     return items if kept == whole else None
 
 
+# A notion the course names and abbreviates: "Un exemple de notion, en abrégé EDN (en
+# anglais MDM), applique…" or "Mobile device management (MDM) applies…". The board draws it.
+_ACRONYM = r"[A-Z][A-Z0-9]{1,6}"
+_CONCEPT = re.compile(
+    rf"^(?:(?i:la|le|les|the)\s+|(?i:l)['’])?(?P<term>[^,;:()]{{6,80}}?)"
+    rf"(?:,\s*(?i:en abrégé|abbreviated(?: as)?|or)\s+(?P<short>{_ACRONYM})"
+    rf"(?:\s*\((?i:en anglais|in english),?\s+(?P<other>{_ACRONYM})\))?\s*,?"
+    rf"|\s*\((?P<short2>{_ACRONYM})\))\s+(?P<body>[a-zà-ÿ].{{12,}})$")
+_CONCEPT_NOT = re.compile(
+    r"\b(?:utilise(?:nt)?|est|sont|ont|permet(?:tent)?|gère(?:nt)?|avec|pour|selon|comme|dans|"
+    r"uses?|is|are|has|have|with|for|when|if|as)\b", re.I)
+
+
+def _concept_block(clean):
+    match = _CONCEPT.match(clean)
+    if not match or len(match["term"].split()) < 2 or _CONCEPT_NOT.search(match["term"]):
+        return None
+    if re.match(r"(?:et|ou|and|or|by|par|pour|dans|à|sur|lors|in|on|at|for)\b", match["body"]):
+        return None  # a title or a list, nothing is said of the notion yet
+    article = match.start("term") > 0
+    if not article and not re.match(r"(?:is|are|can|lets?|[a-z]+[^s\W]s)\b", match["body"]):
+        return None  # "Intune installe un certificat … (MDM) sur …": the notion is not the subject
+    term = match["term"].strip()
+    # What is managed decides the drawing: the applications inside a device, or the whole device.
+    drawing = ("apps" if re.search(r"\b(?:applications?|apps?)\b", term, re.I)
+               else "device" if re.search(r"\b(?:appareils?|périphériques?|devices?)\b", term, re.I) else "")
+    return {"kind": "concept", "short": match["short"] or match["short2"], "other": match["other"] or "",
+            "term": term[:1].upper() + term[1:], "body": match["body"], "drawing": drawing, "sentence": clean}
+
+
 def _sentence_block(sentence):
     """One block for one sentence; every visible word comes from the sentence."""
     clean = _clean(sentence, 10_000)
@@ -373,6 +404,9 @@ def _sentence_block(sentence):
         # text; the card keeps its "from the course" mark (support) without the spoken prefix.
         sentence = clean = _SUPPORT.sub("", clean, count=1)
         clean = clean[:1].upper() + clean[1:]
+    concept = _concept_block(clean)
+    if concept:
+        return {**concept, "support": True} if support else concept
     found = [s for s in extract(sentence) if s["extractor"] != "E5"]
     priority = {"E6": 0, "E3": 1, "E4": 2, "E2": 3, "E1": 4}
     found = sorted((s for s in found if s["extractor"] in priority), key=lambda s: priority[s["extractor"]])
@@ -465,6 +499,127 @@ def board_blocks(text):
             blocks[index] = {"kind": "sentence", "sentence": block["steps"][0]}  # one step is not a sequence
     return blocks
 
+
+
+_SENTENCE_BOUNDARY = re.compile(r"""[.!?]+[»”"')\]]*(?=\s|$)|\n+""")
+_VISUAL_SUBJECTS = tuple((kind, re.compile(pattern, re.I)) for kind, pattern in (
+    ("cloud", r"\b(?:cloud|nuage|infonuagique)\b"),
+    ("smartphone", r"\b(?:points de terminaison|endpoints?|smartphones?|phones?|téléphones?|tablettes?|tablets?|appareils mobiles|mobile devices)\b"),
+    ("shield", r"\b(?:protection|protects?|sécurité|security|conformité|compliance)\b"),
+    ("database", r"\b(?:données|data|inventaire|inventory)\b"),
+    ("server", r"\b(?:servers?|serveurs?)\b"),
+    ("person", r"\b(?:administrators?|administrateurs?|identité|identity)\b"),
+    ("building", r"\b(?:entreprises?|compan(?:y|ies)|organizations?|organisations?)\b"),
+    ("network", r"\b(?:Internet|réseaux?|networks?)\b"),
+))
+
+# Only when none of the subjects above is named, so that every such sentence keeps a small drawing.
+_WIDER_SUBJECTS = tuple((kind, re.compile(pattern, re.I)) for kind, pattern in (
+    ("globe", r"\b(?:planètes?|planets?|terre|earth|mondes?|world)\b"),
+    ("sun", r"\b(?:soleil|sun|étoiles?|stars?|solaire|solar)\b"),
+    ("database", r"\b(?:databases?|SQL|requêtes?|quer(?:y|ies))\b"),
+    ("table", r"\b(?:tables?|tableaux?|colonnes?|lignes?|columns?|rows?)\b"),
+    ("chip", r"\b(?:processeurs?|CPU|mémoire|memory|RAM|cartes? mères?|motherboards?|disques?|disks?|SSD|matériel|hardware)\b"),
+    ("key", r"\b(?:mots? de passe|passwords?|clés?|keys?|certificats?|certificates?)\b"),
+    ("document", r"\b(?:documents?|fichiers?|files?|rapports?|reports?|journa(?:l|ux)|logs?)\b"),
+    ("terminal", r"\b(?:applications?|apps?|console|portail|portal|centre d['’]administration|admin center)\b"),
+    ("smartphone", r"\b(?:appareils?|devices?)\b"),
+    ("shield", r"\b(?:stratégies?|polic(?:y|ies)|règles?|rules?|autorisations?|permissions?|conformes?|compliant)\b"),
+    ("settings", r"\b(?:paramètres?|settings?|configur\w*|options?)\b"),
+    ("clock", r"\b(?:heures?|minutes?|secondes?|jours?|durée|hours?|days?|seconds?)\b"),
+    ("chart", r"\b(?:statistiques?|statistics|moyennes?|average|pourcentages?|percentage|scores?)\b"),
+    ("person", r"\b(?:utilisateurs?|users?|employés?|employees?|personnel|collaborateurs?)\b"),
+))
+
+_WORD = r"[\w’'-]+"
+_ACTOR = rf"(?P<source>{_WORD}(?:\s+{_WORD}){{0,6}}?)"
+_RELATION_CLAUSES = (
+    re.compile(
+        rf"{_ACTOR}\s+(?P<action>est un service|is a service|is a)\s+"
+        r"(?P<target>cloud(?: service)?|infonuagique)", re.I),
+    re.compile(
+        rf"{_ACTOR}\s+(?P<action>(?:stocke(?:nt)?|stores?)\s+(?:{_WORD}\s+){{1,16}}?"
+        r"(?:dans|in))\s+(?P<target>(?:le |the )?(?:cloud|nuage|infonuagique))", re.I),
+    re.compile(
+        rf"{_ACTOR}\s+(?P<action>(?:communique(?:nt)?|communicates?)\s+(?:sur|par|via|over|through))\s+"
+        r"(?P<target>(?:(?:le|the) )?(?:Internet|(?:réseau|network)(?: local)?))", re.I),
+)
+_CLAUSE_BREAK = re.compile(r"[,;]\s*(?:(?:et|and)\s+)?", re.I)
+_RELATION_QUALIFIER = re.compile(
+    r"\b(?:ne|pas|jamais|aucun(?:e)?|not|never|no|may|might|peut|pourrait|ni|sans|without)\b|"
+    r"\b[nN]['’]", re.I)
+_VAGUE_ACTOR = re.compile(
+    r"^(?:il|elle|ils|elles|on|ce|cela|je|tu|nous|vous|it|they|he|she|we|you|this|that)(?:\s|$)", re.I)
+_RELATION_CITATION = re.compile(r"\[\s*(?:(?:page|p\.)\s*\d+(?:\s*[-–,]\s*\d+)*|web\s*:[^\]]+)\s*\]", re.I)
+
+
+def _subject_icon(label):
+    return next((kind for kind, pattern in _VISUAL_SUBJECTS if pattern.search(label)), "")
+
+
+def _sentence_relations(sentence):
+    """Only diagram explicit clauses and preserve the exact words at both ends."""
+    sentence = _RELATION_CITATION.sub("", sentence)
+    sentence = re.sub(r"\*{1,3}([^*\n]+?)\*{1,3}", r"\1", sentence).replace("`", "").strip()
+    relations = []
+    if _CONDITION.search(sentence):
+        return relations
+    start = 0
+    for boundary in [*_CLAUSE_BREAK.finditer(sentence), None]:
+        end = boundary.start() if boundary else len(sentence)
+        raw = sentence[start:end]
+        clause = raw.strip().rstrip(".!?").rstrip()
+        offset = start + len(raw) - len(raw.lstrip())
+        start = boundary.end() if boundary else end
+        for pattern in _RELATION_CLAUSES:
+            match = pattern.fullmatch(clause)
+            if not match:
+                continue
+            source = match["source"]
+            if _VAGUE_ACTOR.search(source) or _RELATION_QUALIFIER.search(clause):
+                break
+            target = match["target"]
+            relations.append({
+                "source": source, "source_icon": _subject_icon(source),
+                "action": match["action"],
+                "target": target, "target_icon": _subject_icon(target),
+                "word": len(sentence[:offset + match.start("target")].split()),
+            })
+            break
+        if len(relations) == 3:
+            break
+    return relations
+
+
+def sentence_visuals(text):
+    """Map each spoken sentence to a local visual with literal subject evidence."""
+    text = str(text or "")
+    ends = [match.end() for match in _SENTENCE_BOUNDARY.finditer(text)]
+    if not ends or ends[-1] != len(text):
+        ends.append(len(text))
+    rows = []
+    start = word = 0
+    for end in ends:
+        raw = text[start:end]
+        sentence = raw.strip()
+        start = end
+        if not sentence:
+            continue
+        count = len(sentence.split())
+        subjects = next((named for group in (_VISUAL_SUBJECTS, _WIDER_SUBJECTS) if (named := [
+            (match.start(), kind, match.group()) for kind, pattern in group
+            if (match := pattern.search(sentence))])), [])
+        subject = min(subjects) if subjects else None
+        rows.append({
+            "text": sentence,
+            "first_word": word,
+            "word_count": count,
+            "block": _sentence_block(sentence),
+            "subject": {"icon": subject[1], "label": subject[2]} if subject else None,
+            "relations": _sentence_relations(sentence),
+        })
+        word += count
+    return rows
 
 # --- M2-lite: chapter concept map; a link only where one course sentence names both ---------
 _NAME = re.compile(r"\b(?:Microsoft\s+)?(?P<name>(?:[A-Z][\w-]*|[A-Z]{2,})(?:\s+(?:[A-Z][\w-]*|ID|AD|DS))*)")

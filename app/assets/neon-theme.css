@@ -1,0 +1,146 @@
+/* Néon futuriste (owner, 27 Dec 2026: "futuriste et beau", "tu le mets comme un thème").
+   It rides on the reading-theme system (data-read), so every screen gets the colours,
+   then adds glass panels, neon edges and glow. Other themes are untouched. */
+html[data-read="neon"][data-skin] {
+  color-scheme: dark;
+  --void: #05060f; --paper: #0a0d1c; --surface: #0e1224; --surface-strong: #12172c; --surface-raised: #181e38;
+  --ink: #eef1ff; --muted: #b4bcdc; --accent: #8b6cff; --accent-2: #22d3ee; --accent-3: #f472b6; --accent-ink: #ffffff;
+  --rd-tone: #7c6cf0; --rd-well: #0b0f20; --rd-sheet: #0a0f22; --rd-sheet-2: #10162e;
+  --rd-t-red: #fda4af; --rd-t-amber: #fcd34d; --rd-t-green: #6ee7b7; --rd-t-teal: #67e8f9; --rd-t-blue: #93c5fd; --rd-t-violet: #c4b5fd; --rd-t-pink: #f9a8d4;
+  --rd-st-red: #fda4af; --rd-st-amber: #fcd34d; --rd-st-green: #6ee7b7; --rd-st-teal: #67e8f9; --rd-st-blue: #93c5fd; --rd-st-violet: #c4b5fd; --rd-st-pink: #f9a8d4;
+  --rd-s-red: #fb7185; --rd-s-amber: #fbbf24; --rd-s-green: #34d399; --rd-s-teal: #22d3ee; --rd-s-blue: #60a5fa; --rd-s-violet: #8b6cff; --rd-s-pink: #f472b6;
+  --rd-on-solid: #ffffff; --rd-sheet-ink: #eef1ff; --rd-sheet-muted: #b4bcdc;
+  --rd-mix: var(--surface); --rd-tint: 16%; --rd-edge: 55%;
+  --rd-shadow: rgba(0, 0, 0, .55); --rd-hi: rgba(255, 255, 255, .07);
+  --danger-ink: #fecdd3; --danger-bg: #3b1020; --danger-line: #fb7185;
+}
+/* After the shared block of reading-themes.css: neon versions of the computed values. */
+html[data-read="neon"][data-skin] {
+  --line: rgba(160, 150, 255, .2); --line-strong: rgba(139, 108, 255, .62);
+  --rd-sheet-line: rgba(160, 170, 230, .26);
+  --accent-glow: rgba(139, 108, 255, .45); --violet-glow: rgba(244, 114, 182, .3); --spot: rgba(34, 211, 238, .1);
+  --aurora-a: rgba(124, 92, 255, .32); --aurora-b: rgba(34, 211, 238, .2); --aurora-c: rgba(244, 114, 182, .2);
+  --hero-grad: linear-gradient(135deg, rgba(124, 92, 255, .22), rgba(14, 18, 36, .6) 55%, rgba(34, 211, 238, .14));
+  --cta-grad: linear-gradient(135deg, #7c5cff, #22d3ee);
+  --active-grad: linear-gradient(135deg, rgba(124, 92, 255, .5), rgba(34, 211, 238, .3));
+  --nx-glass: linear-gradient(160deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .02));
+  --nx-edge: linear-gradient(135deg, #7c5cff, #22d3ee 50%, #f472b6);
+}
+
+/* Night sky: aurora glows over a faint neon grid. */
+html[data-read="neon"] body {
+  background:
+    radial-gradient(1100px 620px at 8% -8%, rgba(124, 92, 255, .32), transparent 60%),
+    radial-gradient(900px 600px at 105% 10%, rgba(34, 211, 238, .2), transparent 60%),
+    radial-gradient(900px 700px at 60% 115%, rgba(244, 114, 182, .18), transparent 60%),
+    #05060f;
+  background-attachment: fixed;
+}
+html[data-read="neon"] body::before {
+  background-image:
+    linear-gradient(rgba(124, 92, 255, .07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(124, 92, 255, .07) 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+  mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+}
+
+/* Glass panels with a thin light edge. */
+html[data-read="neon"] :is(aside, .workspace, .study-nav, header.top, .top) {
+  background: radial-gradient(520px circle at var(--mx, 50%) var(--my, -15%), var(--spot), transparent 62%), var(--nx-glass), rgba(10, 13, 28, .72);
+  border: 1px solid rgba(255, 255, 255, .1);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .08);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+}
+html[data-read="neon"] .workspace { border-color: rgba(139, 108, 255, .4); box-shadow: 0 0 0 1px rgba(124, 92, 255, .12), 0 0 60px rgba(124, 92, 255, .16), 0 24px 70px rgba(0, 0, 0, .55); }
+html[data-read="neon"] .top::after { background: linear-gradient(90deg, transparent 5%, #22d3ee 30%, #7c5cff 55%, #f472b6 80%, transparent 95%); box-shadow: 0 0 14px rgba(124, 92, 255, .7); }
+
+/* Gradient titles. */
+html[data-read="neon"] h1 {
+  background: linear-gradient(90deg, #ffffff 0%, #c4b5fd 35%, #22d3ee 65%, #f472b6 100%);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  letter-spacing: -.02em;
+}
+html[data-read="neon"] :is(.feature-hero h2, .workspace-header h2) {
+  background: linear-gradient(90deg, #ffffff, #c4b5fd 45%, #22d3ee);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+html[data-read="neon"] .brand .logo, html[data-read="neon"] .brand-mark {
+  background: linear-gradient(135deg, #7c5cff, #22d3ee 55%, #f472b6); box-shadow: 0 0 26px rgba(124, 92, 255, .6);
+}
+
+/* Menu on the side: glowing active entry. */
+html[data-read="neon"] .study-nav button { border-radius: 14px; }
+html[data-read="neon"] .study-nav button:hover { background: rgba(124, 92, 255, .14); border-color: rgba(139, 108, 255, .35); }
+html[data-read="neon"] .study-nav button[aria-pressed="true"] {
+  color: #fff; background: linear-gradient(135deg, rgba(124, 92, 255, .5), rgba(34, 211, 238, .28));
+  border-color: rgba(255, 255, 255, .22);
+  box-shadow: 0 0 24px rgba(124, 92, 255, .5), inset 0 0 0 1px rgba(255, 255, 255, .12);
+}
+html[data-read="neon"] .study-nav button[aria-pressed="true"]::before { background: linear-gradient(180deg, #22d3ee, #f472b6); box-shadow: 0 0 12px #22d3ee; }
+
+/* Buttons: glass by default, neon gradient for the main actions. */
+html[data-read="neon"] button:not(.study-nav button):not([role="tab"]):not(.mode-pill):not(.icon-btn):not(.hud-btn) {
+  border-radius: 12px;
+}
+html[data-read="neon"] :is(.primary, .cta, button[type="submit"], .btn-primary, #generateBtn, .feature-hero .primary) {
+  background: var(--cta-grad) !important; color: #fff !important; border-color: transparent !important;
+  box-shadow: 0 10px 30px rgba(124, 92, 255, .45), inset 0 1px 0 rgba(255, 255, 255, .3) !important;
+}
+html[data-read="neon"] :is(.primary, .cta, button[type="submit"], .btn-primary):hover { filter: brightness(1.1); box-shadow: 0 12px 38px rgba(34, 211, 238, .45), inset 0 1px 0 rgba(255, 255, 255, .3) !important; }
+html[data-read="neon"] :is(.icon-btn, .hud-btn, .hud-pill) { background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .12); }
+html[data-read="neon"] :is(.icon-btn, .hud-btn)[aria-pressed="true"] { background: var(--cta-grad); color: #fff; box-shadow: 0 0 18px rgba(124, 92, 255, .55); }
+html[data-read="neon"] .hud-dot { background: #34d399; box-shadow: 0 0 .5rem #34d399, 0 0 1rem #34d399; }
+
+/* Fields. */
+html[data-read="neon"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), textarea, select) {
+  background: rgba(3, 5, 14, .55); border: 1px solid rgba(255, 255, 255, .12); color: var(--ink); border-radius: 12px;
+}
+html[data-read="neon"] :is(input, textarea, select):focus { outline: none; border-color: #8b6cff; box-shadow: 0 0 0 3px rgba(124, 92, 255, .25), 0 0 22px rgba(124, 92, 255, .35); }
+html[data-read="neon"] input[type=range] { accent-color: #22d3ee; }
+
+/* Cards, sections and hero blocks of every tool. */
+html[data-read="neon"] :is(.feature-hero, .workspace-header) {
+  background: radial-gradient(ellipse 60% 120% at 90% 0%, rgba(34, 211, 238, .18), transparent 60%),
+    radial-gradient(ellipse 60% 120% at 0% 100%, rgba(244, 114, 182, .14), transparent 60%),
+    linear-gradient(135deg, rgba(124, 92, 255, .24), rgba(14, 18, 36, .5));
+  border: 1px solid rgba(139, 108, 255, .35);
+  box-shadow: 0 0 40px rgba(124, 92, 255, .14), inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+html[data-read="neon"] :is(.card-list-row, .ms-card, .udemy-card, .course-video-item, .figure-card, .settings-group, .did-you-know, .notes-callout, .concept-explanation, .debrief-section, .summary-accordion, .chapter-checklist, details) {
+  background: var(--nx-glass), rgba(14, 18, 36, .6);
+  border-color: rgba(255, 255, 255, .1);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+html[data-read="neon"] :is(.card-list-row, .ms-card, .udemy-card, .course-video-item):hover {
+  border-color: rgba(139, 108, 255, .55); box-shadow: 0 0 28px rgba(124, 92, 255, .3), 0 14px 40px rgba(0, 0, 0, .35);
+}
+html[data-read="neon"] .did-you-know { border-color: rgba(251, 191, 36, .4); background: linear-gradient(135deg, rgba(251, 191, 36, .1), rgba(14, 18, 36, .6)); }
+html[data-read="neon"] .citations a, html[data-read="neon"] .citation { color: #a5f3fc; }
+
+/* Tabs and pills. */
+html[data-read="neon"] :is(nav.tabs, .ai-mode-switch) { background: rgba(3, 5, 14, .5); border-color: rgba(255, 255, 255, .1); }
+html[data-read="neon"] :is([role="tab"][aria-selected="true"], .mode-pill:has(input:checked)) {
+  color: #fff; background: linear-gradient(135deg, rgba(124, 92, 255, .55), rgba(34, 211, 238, .32)); border-color: transparent;
+  box-shadow: 0 0 18px rgba(124, 92, 255, .45);
+}
+
+/* Board and lesson. */
+html[data-read="neon"] :is(.interactive-board, #interactiveBoard, .lesson-visual) {
+  border-color: rgba(34, 211, 238, .3);
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, .08), 0 0 50px rgba(34, 211, 238, .1), inset 0 0 80px rgba(34, 211, 238, .04);
+}
+html[data-read="neon"] .coverage-bar, html[data-read="neon"] progress { accent-color: #22d3ee; }
+
+/* Quiz answers. */
+html[data-read="neon"] .quiz-option-row { border-radius: 16px; background: var(--nx-glass), rgba(14, 18, 36, .5); border-color: rgba(255, 255, 255, .1); }
+html[data-read="neon"] .quiz-option-row:hover { border-color: rgba(139, 108, 255, .5); }
+html[data-read="neon"] .quiz-option-row:has(input:checked) { border-color: rgba(34, 211, 238, .8); background: rgba(34, 211, 238, .12); box-shadow: 0 0 24px rgba(34, 211, 238, .3); }
+
+/* Dialogs. */
+html[data-read="neon"] dialog { background: var(--nx-glass), rgba(10, 13, 28, .94); border: 1px solid rgba(139, 108, 255, .4); box-shadow: 0 0 60px rgba(124, 92, 255, .25), 0 30px 90px rgba(0, 0, 0, .6); color: var(--ink); }
+html[data-read="neon"] dialog::backdrop { background: rgba(3, 4, 12, .6); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+
+/* Scrollbars and selection. */
+html[data-read="neon"] ::-webkit-scrollbar-thumb { background: linear-gradient(180deg, #7c5cff, #22d3ee); border-radius: 10px; }
+html[data-read="neon"] ::selection { background: rgba(34, 211, 238, .4); color: #fff; }

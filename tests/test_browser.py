@@ -73,6 +73,7 @@ def test_study_workflow_in_browser(monkeypatch):
                 page.locator("#rememberGeminiReading").check()
                 page.locator("#applySettings").click()
                 page.reload()
+                expect(page.locator("#documents")).to_be_enabled(timeout=20000)
                 page.get_by_text("Paramètres et données", exact=True).click()
                 expect(page.locator("#rememberGeminiStudy")).to_be_checked()
                 expect(page.locator("#rememberGeminiReading")).to_be_checked()
@@ -102,7 +103,15 @@ def test_study_workflow_in_browser(monkeypatch):
                 classroom = page.locator(".classroom").bounding_box()
                 navigation = page.locator(".study-nav").bounding_box()
                 assert library["x"] < classroom["x"] < navigation["x"]
-                assert page.locator(".study-nav").evaluate("(el) => getComputedStyle(el).display") == "grid"
+                # The right dock is one vertical column of equal buttons, whatever CSS layout the theme uses.
+                tools = page.locator(".study-nav > button[data-panel]").evaluate_all(
+                    """buttons => buttons.map(button => {
+                         const box = button.getBoundingClientRect();
+                         return {x: Math.round(box.x), right: box.right, y: box.y, bottom: box.bottom}; })""")
+                assert len(tools) >= 5 and len({(tool["x"], round(tool["right"])) for tool in tools}) == 1, tools
+                assert all(above["bottom"] <= below["y"] for above, below in zip(tools, tools[1:])), tools
+                assert navigation["x"] <= tools[0]["x"]
+                assert tools[0]["right"] <= navigation["x"] + navigation["width"]
                 page.locator("#file").set_input_files({"name": "cours.pdf", "mimeType": "application/pdf",
                                                        "buffer": make_pdf()})
                 page.get_by_role("button", name="Importer le fichier").click()
@@ -178,7 +187,9 @@ def test_study_workflow_in_browser(monkeypatch):
                 expect(page.locator("#interactiveBoard")).to_be_visible()
                 page.locator("#boardReturn").click()
                 expect(page.locator("#interactiveBoard")).to_be_hidden()
-                if page.locator("#focusCourseBtn").is_visible():
+                # Leaving the board opens the study panel again, whatever the lesson had collapsed.
+                expect(page.locator("main")).not_to_have_class(re.compile(r"right-collapsed"))
+                if page.locator("#focusCourseBtn").get_attribute("aria-pressed") == "true":
                     page.locator("#focusCourseBtn").click()
                 if page.locator("#stopSpeak").is_visible():
                     page.locator("#stopSpeak").click()
@@ -212,7 +223,8 @@ def test_study_workflow_in_browser(monkeypatch):
                         samples.fill(window.interruptFrames-- > 0 || ++frames <= 5 ? 0.05 : 0);
                     };
                 }""")
-                page.locator("#toggleReader").click()
+                if page.locator("#reader").is_visible():
+                    page.locator("#toggleReader").click()
                 expect(page.locator("#reader")).to_be_hidden()
                 page.locator('[data-panel="voiceRoom"]').click()
                 dashboard_requests = []
@@ -268,6 +280,8 @@ def test_study_workflow_in_browser(monkeypatch):
                 expect(page.locator("#followConversationLesson")).to_have_text("Expliquer le cours page par page", timeout=45000)
                 assert page.evaluate("window.followedPages") == [2, 3]
                 assert page.evaluate("window.followedTurns") == 2
+                # Full-width reading shows the page: hidden panels used to keep their grid column (2 px page).
+                assert page.locator("#reader").bounding_box()["width"] > 800
                 page.locator("#focusCourseBtn").click()
                 page.evaluate("state.settings.online.gemini = true")
                 page.locator("#voiceEngine").select_option("gemini")
@@ -321,14 +335,16 @@ def test_study_workflow_in_browser(monkeypatch):
                 page.locator("#generateSummary").click()
                 expect(page.locator("#summaryResults .script")).to_contain_text("plateforme cloud")
                 expect(page.locator("#summaryResults canvas")).to_be_visible()
+                # Owner, 26 Dec 2026: the summary's actions stand beside its text, in the same studio.
+                summary_studio = page.locator("#summaryPane")
                 with page.expect_response(lambda response: response.url.endswith("/speech")) as summary_audio:
-                    page.locator("#summaryResults").get_by_role("button", name="Read summary aloud").click()
+                    summary_studio.get_by_role("button", name="Read summary aloud").click()
                 assert summary_audio.value.ok
                 assert "plateforme cloud" in summary_audio.value.request.post_data_json["text"]
                 assert "[Page 1]" not in summary_audio.value.request.post_data_json["text"]
                 assert summary_audio.value.request.post_data_json["rate"] == 0.9
-                expect(page.locator("#summaryResults .summary-player audio")).to_be_visible()
-                page.locator("#summaryResults").get_by_role("button", name="Stop audio").click()
+                expect(summary_studio.locator(".summary-player audio")).to_be_visible()
+                summary_studio.get_by_role("button", name="Stop audio").click()
                 page.locator("#summaryResults").get_by_role("button", name="Enlarge illustration").click()
                 illustration_dialog = page.locator("#fullscreenVisualStage")
                 expect(illustration_dialog.locator("canvas")).to_be_visible()
@@ -336,26 +352,39 @@ def test_study_workflow_in_browser(monkeypatch):
                 expect(illustration_dialog).to_be_hidden()
                 page.get_by_role("button", name="Mind map", exact=True).click()
                 page.locator("#generateMindmap").click()
-                expect(page.locator(".mindmap-root")).to_have_text("Azure et Cloud")
-                branch = page.locator(".mindmap-branches details").first
-                branch.locator("summary").click()
-                expect(branch.locator("p")).to_be_visible()
-                branch.locator("summary").click()
-                expect(branch.locator("p")).to_be_hidden()
-                page.locator("#mindmapResults").get_by_role("button", name="Expand", exact=True).click()
+                # Owner, 27 Dec 2026: the drawing carries the title and the links, and each step is a
+                # readable card below it, in order. A new map opens large.
                 map_dialog = page.locator("#mindmapDialog")
                 expect(map_dialog).to_be_visible()
+                expect(map_dialog.get_by_role("img", name="Azure et Cloud", exact=True)).to_be_visible()
+                assert map_dialog.locator(".mindmap-visual-canvas").evaluate("""canvas => {
+                    const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+                    const seen = new Set();
+                    for (let i = 0; i < pixels.length; i += 4000) seen.add(pixels[i] + "," + pixels[i + 1] + "," + pixels[i + 2]);
+                    return seen.size > 20; }"""), "The mind map drawing is empty"
+                map_dialog.get_by_role("button", name="Return to panel", exact=True).click()
+                expect(map_dialog).to_be_hidden()
+                expect(page.locator("#mindmapResults").get_by_role("img", name="Azure et Cloud", exact=True)).to_be_visible()
+                branch = page.locator("#mindmapResults .mindmap-branches details").first
+                branch.locator("summary").click()
+                expect(branch.locator("p").first).to_have_text("Plateforme")
+                expect(branch.locator("p").first).to_be_visible()
+                branch.locator("summary").click()
+                expect(branch.locator("p").first).to_be_hidden()
+                page.locator("#mindmapResults").get_by_role("button", name="Expand", exact=True).click()
+                expect(map_dialog).to_be_visible()
                 expect(map_dialog.locator(".mindmap-node-icon")).to_have_count(2)
-                expect(map_dialog.locator(".mindmap-orbit-node")).to_have_count(2)
-                positions = [map_dialog.locator(selector).bounding_box()["x"]
-                             for selector in (".mindmap-left", ".mindmap-root", ".mindmap-right")]
-                assert positions[0] < positions[1] < positions[2]
+                expect(map_dialog.locator(".mindmap-node-label")).to_have_text(["Azure", "Cloud"])
+                first, second = [card.bounding_box() for card in map_dialog.locator(".mindmap-step-cards > li").all()]
+                assert first["x"] + first["width"] <= second["x"] or first["y"] + first["height"] <= second["y"]
                 map_dialog.get_by_role("button", name="Expand all").click()
                 expect(map_dialog.locator(".mindmap-branches details[open]")).to_have_count(2)
                 map_dialog.get_by_role("button", name="Collapse all").click()
                 expect(map_dialog.locator(".mindmap-branches details[open]")).to_have_count(0)
+                drawn = map_dialog.locator(".mindmap-visual-canvas").bounding_box()["width"]
                 map_dialog.get_by_role("button", name="Zoom in").click()
                 expect(map_dialog.locator(".mindmap-tree")).to_have_attribute("data-zoom", "125")
+                assert map_dialog.locator(".mindmap-visual-canvas").bounding_box()["width"] > drawn * 1.2
                 zoom_out = map_dialog.get_by_role("button", name="Zoom out")
                 for _ in range(4):
                     zoom_out.click()
@@ -373,7 +402,7 @@ def test_study_workflow_in_browser(monkeypatch):
                 if not page.locator('[data-panel="mindmap"]').is_visible():
                     page.locator("#toggleRightPanel").click()
                 page.get_by_role("button", name="Mind map", exact=True).click()
-                expect(page.locator("#mindmapResults .mindmap-root")).to_have_text("Azure et Cloud")
+                expect(page.locator("#mindmapResults").get_by_role("img", name="Azure et Cloud", exact=True)).to_be_visible()
                 page.get_by_role("button", name="Quiz", exact=True).click()
                 expect(page.locator("#quizChapter option")).to_have_count(2)
                 page.locator("#createChapterQuiz").click()
