@@ -4974,6 +4974,7 @@ function showConversation(turns) {
 }
 
 async function sendTutor(mode, question, pages = [], visual = false, automatic = false, illustration = false, signal, conversational = Boolean(signal), onReply, chapter, deferVisual = false, generateImage = false, prepareQuiz = false, preparedSourceId = null, preparedLessonId = null) {
+  if (mode === "question" && !automatic) window.showStudyAnswer?.();
   const requestId = newTutorRequestId();
   const epoch = nextTutorEpoch();
   const web_fallback = Boolean(byId("allowWebFallback")?.checked);
@@ -12960,7 +12961,33 @@ byId("settingsDialog")?.addEventListener("click", event => {
     rightBtn.setAttribute("aria-pressed", String(collapsed));
     syncFocusBtn();
   };
-  rightBtn?.addEventListener("click", () => applyRightPanel(!mainEl.classList.contains("right-collapsed")));
+  // Held upright, the study space beside an open course is a drawer too, on the right.
+  const upright = window.matchMedia("(pointer: coarse) and (min-width: 600px) and (orientation: portrait)");
+  const studyTab = byId("studyTab");
+  const studyDrawer = () => upright.matches && mainEl?.classList.contains("reading-layout")
+    && !mainEl.classList.contains("studio-layout") && byId("interactiveBoard")?.hidden !== false;
+  const openStudy = open => {
+    mainEl.classList.toggle("study-open", open);
+    studyTab?.setAttribute("aria-expanded", String(open));
+  };
+  if (studyTab) studyTab.hidden = !tablet.matches;
+  studyTab?.addEventListener("click", () => openStudy(!mainEl.classList.contains("study-open")));
+  document.addEventListener("click", event => {
+    if (!mainEl?.classList.contains("study-open") || !studyDrawer()) return;
+    const path = event.composedPath();
+    if (![document.querySelector(".classroom"), studyTab, rightBtn].some(item => path.includes(item))
+        && !path.some(item => item.tagName === "DIALOG")) openStudy(false);
+  });
+  for (const [id, type] of [["documents", "change"], ["toggleReader", "click"]]) byId(id)?.addEventListener(type, () => openStudy(false));
+  window.showStudyAnswer = () => {
+    if (studyDrawer() && !mainEl.classList.contains("right-collapsed")) openStudy(true);
+  };
+  rightBtn?.addEventListener("click", () => {
+    const hidden = mainEl.classList.contains("right-collapsed");
+    if (!studyDrawer()) return applyRightPanel(!hidden);
+    if (hidden) applyRightPanel(false);
+    openStudy(hidden || !mainEl.classList.contains("study-open"));
+  });
   window.revealStudyPanel = () => applyRightPanel(false);
 
   const enterCourseFocusMode = () => {

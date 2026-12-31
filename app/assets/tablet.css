@@ -126,3 +126,22 @@ main.studio-layout > #reader { display: none !important; }
 /* Conversation panel: the avatar's buttons go to a second line instead of being cut. */
 :root:root:root body #voiceAvatarMount #professorAvatarDock .avatar-controls { flex-wrap: wrap !important; justify-content: center; width: auto !important; max-width: 146px !important; }
 :root:root:root body .classroom :is(label, summary, .field-label) { font-size: max(1em, 13px) !important; }
+/* Held upright the page has one column: the study space is a drawer on the right, like the library
+   on the left (owner, 30 Dec). Its tab stays on the edge; the reader keeps the whole width. */
+#studyTab { display: none; }
+@media (orientation: portrait) {
+  :root:root body main.reading-layout:not(.studio-layout):not(.right-collapsed):not(:has(> #interactiveBoard:not([hidden]))) {
+    grid-template-areas: "navigation" "reader" !important;
+  }
+  :root:root body main.reading-layout:not(.studio-layout):not(.right-collapsed):not(:has(> #interactiveBoard:not([hidden]))) > .classroom {
+    position: fixed !important; inset: 0 0 0 auto !important; z-index: 900; width: min(600px, 84vw) !important; height: 100dvh; max-height: none !important;
+    margin: 0 !important; overflow-y: auto !important; overscroll-behavior: contain; border-radius: 20px 0 0 20px !important;
+    background: var(--paper, #0e1224) !important; box-shadow: 0 0 0 100vmax rgba(2, 6, 23, .55); display: none;
+  }
+  :root:root body main.study-open.reading-layout:not(.studio-layout):not(.right-collapsed):not(:has(> #interactiveBoard:not([hidden]))) > .classroom { display: block; }
+  :root:root:root body main.reading-layout:not(.studio-layout):not(.right-collapsed):not(:has(> #interactiveBoard:not([hidden]))) > #studyTab {
+    display: block; position: fixed; right: 0; bottom: 28px; z-index: 901; writing-mode: vertical-rl; text-orientation: sideways;
+    width: 44px !important; min-height: 150px !important; padding: 14px 0 !important; border-radius: 14px 0 0 14px !important; font-size: 15px !important; text-align: center;
+  }
+  :root:root:root body main.study-open.reading-layout:not(.studio-layout) > #studyTab { right: min(600px, 84vw) !important; }
+}
